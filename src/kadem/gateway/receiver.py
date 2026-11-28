@@ -117,11 +117,12 @@ class Receiver:
             log.warning("[%s] bad binary frame: %s", self.call_id, exc)
             return
         seq = binframes.restore_seq(self._seq_top, bin_frame.seq)
-        self._seq_top = seq if self._seq_top is None else max(self._seq_top, seq)
         t_send = binframes.nearest(rc.epoch_ms(), bin_frame.t_send_ms, binframes.TIME_BITS)
         self._take(Frame(seq, bin_frame.kind, bin_frame.tier, t_send, bin_frame.payload))
 
     def _take(self, frame: Frame) -> None:
+        top = self._seq_top  # JSON and binary frames may mix (4.3)
+        self._seq_top = frame.seq if top is None else max(top, frame.seq)
         self.frames_in += 1
         self._submit(self.reorder.push(frame, self.clock()))
 

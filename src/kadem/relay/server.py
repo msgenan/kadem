@@ -272,7 +272,10 @@ class Relay:
         except (binascii.Error, ValueError):
             log.warning("bad payload_b64 from %s on %s", peer.name, call.call_id)
             return
-        self._carry(peer, call, payload_len, msg.get("tier"), msg.get("seq"), msg, None)
+        seq = msg.get("seq")
+        if isinstance(seq, int) and not isinstance(seq, bool):  # a binary frame may follow (4.3)
+            call.seq_top[peer.name] = max(call.seq_top.get(peer.name, seq), seq)
+        self._carry(peer, call, payload_len, msg.get("tier"), seq, msg, None)
 
     def handle_binary(self, peer: Peer, data: bytes) -> None:
         """A binary frame (4.3): the same link accounting as `_frame`, with `seq` restored."""

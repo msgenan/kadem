@@ -235,3 +235,25 @@ async def test_binary_seq_wraps_without_a_gap() -> None:
     await rx.drain()
     assert rx.frames_in == len(payloads) == 4
     assert rx.concealed_s == 0
+
+
+async def test_binary_after_json_past_65535_plays_like_json() -> None:
+    """JSON and binary frames may mix (4.3): the binary seq is restored from the JSON one."""
+    t0 = rc.epoch_ms()
+    payloads = OpusEncoder().encode_frames(tone_24k(0.18))
+    results = []
+    for binary in (False, True):
+        phone, clock = FakePhone(b""), Clock()
+        rx = make(phone, clock)
+        await rx.handle(rc.frame("p-a-b", 70000, 1, "audio", payloads[0], t_send_ms=t0))
+        for i, payload in enumerate(payloads[1:], 1):
+            seq, t_ms = 70000 + i, t0 + i * 60
+            if binary:
+                await rx.handle_binary(frames.encode(3, seq, 1, "audio", t_ms, payload))
+            else:
+                await rx.handle(rc.frame("p-a-b", seq, 1, "audio", payload, t_send_ms=t_ms))
+        await play_out(rx, clock, 1.0)
+        await rx.drain()
+        results.append((rx.reorder.late, rx.concealed_s, phone.played))
+    assert results[0] == results[1]
+    assert results[1][0] == 0  # no binary frame taken as late

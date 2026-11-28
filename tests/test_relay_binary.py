@@ -197,3 +197,36 @@ def test_all_legs_in_use_leaves_the_call_on_json() -> None:
     assert relay._alloc_leg("one-more") is None  # pyright: ignore[reportPrivateUsage]
     del relay.legs[100]
     assert relay._alloc_leg("again") == 100  # pyright: ignore[reportPrivateUsage]
+
+
+def test_binary_after_json_past_65535_keeps_the_full_seq(client: TestClient) -> None:
+    """A peer may mix JSON and binary frames (4.3): the relay restores from the JSON seq too."""
+    with (
+        client.websocket_connect("/ws/peer") as gw_a,
+        client.websocket_connect("/ws/peer") as gw_b,
+    ):
+        hello(gw_a, "gw-a", "a-b", binary=True)
+        hello(gw_b, "gw-b", "b-a", binary=True)
+        leg = dial(gw_a, "p-a-b", "gw-b")["leg"]
+        gw_b.receive_json()
+        gw_a.send_json(rc.frame("p-a-b", 70000, 1, "audio", PAYLOAD, rc.epoch_ms()))
+        gw_b.receive_json()
+        assert gw_a.receive_json()["seq"] == 70000
+        gw_a.send_bytes(frames.encode(leg, 70001, 1, "audio", rc.epoch_ms(), PAYLOAD))
+        gw_b.receive_bytes()
+        assert gw_a.receive_json()["seq"] == 70001
+
+
+def test_empty_binary_payload_reaches_a_json_callee(client: TestClient) -> None:
+    with (
+        client.websocket_connect("/ws/peer") as gw,
+        client.websocket_connect("/ws/peer") as center,
+    ):
+        hello(gw, "gw-a", "main", binary=True)
+        hello(center, "112", "main")
+        leg = dial(gw, "p-a-b", "112")["leg"]
+        assert "leg" not in center.receive_json()
+        gw.send_bytes(frames.encode(leg, 1, 3, "utterance", rc.epoch_ms(), b""))
+        got = center.receive_json()
+        assert got["payload_b64"] == "" and "t_recv_ms" in got
+        assert gw.receive_json()["delivered"] is True
