@@ -20,11 +20,19 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import sys
 
 from kadem.gateway import audiosocket
 from kadem.gateway.app import Gateway, GatewayConfig
 from kadem.gateway.mimi_pool import DEFAULT_STREAMS, MimiPool
 from kadem.gateway.pairing import Route
+
+# Whisper decodes in a worker thread that mostly holds the GIL. The event loop gives the GIL up at
+# every socket read, write and sleep (phone in, phone out, playout, relay, acks: hundreds of times
+# a second) and with the default 5 ms switch interval waits up to 5 ms to get it back each time,
+# so it falls seconds behind: caller frames dropped, phone playout skipped, the relay ping missed
+# (#137). 1 ms keeps the loop on time.
+SWITCH_INTERVAL_S = 0.001
 
 
 def parse_config(argv: list[str] | None = None) -> tuple[GatewayConfig, argparse.Namespace]:
@@ -65,6 +73,7 @@ def parse_config(argv: list[str] | None = None) -> tuple[GatewayConfig, argparse
 
 def main(argv: list[str] | None = None) -> None:
     cfg, args = parse_config(argv)
+    sys.setswitchinterval(SWITCH_INTERVAL_S)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     from kadem.codecs.tts import Speaker
 

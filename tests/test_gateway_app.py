@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import socket
+import sys
+import threading
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass, field
@@ -20,6 +23,7 @@ import uvicorn
 from kadem.codecs.anlam import Prosody
 from kadem.codecs.stt import Transcriber, Word
 from kadem.edge.meaning import TextChannel
+from kadem.gateway import __main__ as gateway_main
 from kadem.gateway import app as gateway_app
 from kadem.gateway import frames as binframes
 from kadem.gateway.__main__ import parse_config
@@ -154,9 +158,9 @@ async def until(cond: Any, timeout: float = 5.0) -> None:
             await asyncio.sleep(0.02)
 
 
-async def meet(r: Rig) -> tuple[Phone, Phone]:
+async def meet(r: Rig, a_id: str = "leg-a-42", b_id: str = "leg-b-07") -> tuple[Phone, Phone]:
     """Phone 2 waits on B, phone 1 calls A; both directions come up."""
-    phone_b, phone_a = Phone("leg-b-07"), Phone("leg-a-42")
+    phone_b, phone_a = Phone(b_id), Phone(a_id)
     r.call(r.b, phone_b)
     await until(lambda: r.b.pairing.waiting)
     r.call(r.a, phone_a)
@@ -174,6 +178,73 @@ def test_tone_period_and_level() -> None:
     assert not off.any()
     rms_db = 20 * np.log10(np.sqrt(np.mean(on**2)) / 32767)
     assert -21 < rms_db < -19
+
+
+def test_main_shortens_the_gil_switch_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[float] = []
+
+    def run(coro: Any) -> None:
+        seen.append(sys.getswitchinterval())
+        coro.close()
+
+    monkeypatch.setattr(gateway_main.asyncio, "run", run)
+    monkeypatch.setattr("kadem.codecs.tts.Speaker", FakeSpeaker)
+    before = sys.getswitchinterval()
+    try:
+        gateway_main.main(["--name", "a", "--peer-to", "b"])
+    finally:
+        sys.setswitchinterval(before)
+    assert seen == [gateway_main.SWITCH_INTERVAL_S]
+
+
+def test_the_loop_keeps_time_next_to_a_thread_that_holds_the_gil() -> None:
+    """#137: Whisper's thread mostly holds the GIL. Eight 20 ms tasks doing socket I/O (phone in and
+    out, playout, sender, relay, acks) fall seconds behind with the default 5 ms switch interval
+    (the lag grows for as long as the thread runs); with the gateway's interval they keep time."""
+
+    def hog(stop: threading.Event) -> None:
+        x = 0
+        while not stop.is_set():
+            for i in range(1000):
+                x += i * i
+
+    async def lags() -> list[float]:
+        loop = asyncio.get_running_loop()
+        a, b = socket.socketpair()
+        a.setblocking(False)
+        b.setblocking(False)
+        out: list[float] = []
+        end = loop.time() + 2.0
+
+        async def task(k: int) -> None:
+            due = loop.time() + k * 0.0025
+            while loop.time() < end:
+                due += 0.02
+                await asyncio.sleep(max(0.0, due - loop.time()))
+                out.append(loop.time() - due)
+                with contextlib.suppress(BlockingIOError):
+                    a.send(bytes(FRAME_BYTES))
+                with contextlib.suppress(BlockingIOError):
+                    b.recv(65536)
+
+        try:
+            await asyncio.gather(*(task(k) for k in range(8)))
+        finally:
+            a.close()
+            b.close()
+        return out
+
+    before, stop = sys.getswitchinterval(), threading.Event()
+    sys.setswitchinterval(gateway_main.SWITCH_INTERVAL_S)
+    thread = threading.Thread(target=hog, args=(stop,), daemon=True)
+    thread.start()
+    try:
+        late = asyncio.run(lags())
+    finally:
+        stop.set()
+        thread.join()
+        sys.setswitchinterval(before)
+    assert max(late) < 0.25  # over 1 s at 5 ms, about 10 ms at 1 ms; loose for CI and Windows
 
 
 def test_cli_defaults_pair_a_and_b() -> None:
@@ -281,6 +352,36 @@ async def test_shutdown_lets_the_ending_pair_send_its_last_utterance() -> None:
         assert phone_a.hung_up.is_set()
         await until(lambda: r.speakers["b"].said == [TEXT])
         await until(lambda: phone_b.hung_up.is_set(), timeout=5)
+
+
+async def test_a_finished_pair_sends_nothing_once_the_next_call_is_up() -> None:
+    """#137: after `pair over` the old outbound leg must end (rest sent, hangup, done) and never
+    cut or send another utterance, even while Whisper lags and the next pair talks."""
+    async with rig(link_kbps=1, binary=False, whisper=SlowWhisper) as r:  # tier 3, JSON frames
+        sent: list[dict[str, Any]] = []
+        send = r.a.send
+
+        async def record(msg: dict[str, Any]) -> None:
+            sent.append(msg)
+            await send(msg)
+
+        r.a.send = record  # type: ignore[method-assign]
+        phone_a, phone_b = await meet(r)
+        (first,) = r.a.senders.values()
+        phone_a.say(speech(1.5))
+        await asyncio.sleep(1.6)  # hang up mid-utterance, Whisper still to run
+        await phone_a.hangup()
+        await until(lambda: phone_b.hung_up.is_set() and not r.relay.calls, timeout=10)
+        assert first.done.is_set() and not r.a.senders and first.utterances == 1
+        assert r.speakers["b"].said == [TEXT]  # the last sentence still went out
+
+        phone_a2, _ = await meet(r, "leg-a-43", "leg-b-08")
+        phone_a2.say(speech(1.5))
+        await until(lambda: r.speakers["b"].said == [TEXT, TEXT])
+        assert list(r.a.senders) != [first.call_id] and first.utterances == 1
+        own = [m for m in sent if m.get("call_id") == first.call_id]
+        last = max(i for i, m in enumerate(own) if m["type"] == "hangup")
+        assert last == len(own) - 1  # nothing for the old leg after its hangup
 
 
 class StuckWhisper(FakeWhisper):
