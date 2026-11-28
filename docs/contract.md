@@ -55,8 +55,12 @@ WebSocket `ws://<relay>/ws/peer`. All messages are JSON objects with a `type` fi
 - caller → relay `{"type":"call_request","call_id":"mac-1","to":"112","tier":1,"kadem":true,"live":true,"caller":{"id":"mac","label":"Canlı arayan"}}`
   - `live:true` marks the stage call; the center plays it. Synthetic calls send `live:false`.
 - relay → caller `{"type":"call_accepted","call_id":"mac-1","tier":1}` or `{"type":"call_busy","call_id":"mac-1","tier":1,"reason":"no_capacity"}`
-- relay → callee `{"type":"call_incoming", ...same fields as call_request..., "t_ms":...}` (only after acceptance)
-- `reason` in `call_busy` / `tier_busy` is one of `no_capacity` (admission said no), `callee_offline`,
+- relay → callee `{"type":"call_incoming", ...same fields as call_request..., "link":"main", "t_ms":...}` (only after
+  acceptance); `link` is the caller's link from its `hello`.
+- relay → callee `{"type":"call_busy_notice","call_id":"mac-1","link":"kapali","reason":"no_capacity","t_ms":...}` when a
+  call to a connected callee is not accepted (same `reason` as the caller's `call_busy`), so the center can count busy
+  calls per link.
+- `reason` in `call_busy` / `tier_busy` / `call_busy_notice` is one of `no_capacity` (admission said no), `callee_offline`,
   `call_id_in_use`, `bad_tier`, `no_call`. Only `no_capacity` means "line busy"; the others are hard failures.
 - caller → relay `{"type":"tier_change","call_id":"mac-1","tier":2}` → relay answers `tier_accepted` or `tier_busy` (same shape as above); callee receives `tier_changed`.
 - either side → relay `{"type":"hangup","call_id":"mac-1"}` → the other side receives `hangup`.
@@ -138,6 +142,7 @@ Incident: id, lat, lon, report_ids, people, injured, trapped, hazards, priority,
 - **First info** (`t_first_info_ms`): Kadem on → delivery time of the intro packet. Kadem off → delivery time of the
   last audio frame of the caller's first utterance (the operator only knows the address once it was heard).
 - **Reached**: Kadem on → intro packet delivered. Kadem off → call accepted and ≥ 3 s of audio delivered.
+- If the intro packet is lost, the first delivered utterance counts as first info.
 - **Merge**: reports within 60 m and 10 min of each other join one incident (text similarity as tie-breaker).
 - **Priority**: derived from trapped, injured, hazards and report count; the formula lives in `kadem.center.priority`
   with tests. The operator decides; the panel only sorts.
