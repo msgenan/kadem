@@ -158,21 +158,67 @@
   }
 
   /* laptop and narrow windows: one column that scrolls */
-  @media (max-width: 1199px), (max-height: 860px) {
+  /* short screens with room for two columns (MacBook browser, about 1512x850): keep both columns,
+     shrink the vertical sizes so the stair, the graph and what was sent fit without scrolling */
+  @media (min-width: 1200px) and (max-height: 960px) {
+    header { height: 52px; }
+    main { padding: var(--s4) var(--s6); column-gap: var(--s6); grid-template-columns: 420px minmax(0, 1fr); }
+    .call { padding: var(--s5); gap: var(--s4); }
+    .state b { font-size: var(--t-2xl); }
+    .hint, .switch .lbl { font-size: var(--t-md); }
+    .switch-row, .ptt-wrap { padding-top: var(--s4); }
+    #dial { height: 52px; font-size: var(--t-md); }
+    #ptt { width: 150px; height: 150px; font-size: var(--t-md); }
+    .meter { width: 150px; }
+    .tiers-sec { padding-bottom: var(--s3); }
+    .tiers { height: 168px; }
+    .tier[data-tier="3"] { height: 63%; }
+    .tier { padding: var(--s2) var(--s4) 0; }
+    .tier .t { font-size: var(--t-lg); }
+    .tier.on .t { font-size: var(--t-xl); }
+    #auto { padding: var(--s2) var(--s3); }
+    #auto .t { font-size: var(--t-md); }
+    .tier-note { font-size: var(--t-sm); margin-top: var(--s2); }
+    #graphSec { padding: var(--s3) 0; gap: var(--s2); }
+    .graph-body { grid-template-columns: 196px minmax(0, 1fr); }
+    .readout .lead .v { font-size: var(--t-2xl); }
+    .readout .minor .v { font-size: var(--t-md); }
+    #graph { height: clamp(170px, calc(100vh - 580px), 300px); }
+    .legend { padding-left: 220px; }
+    .sent-row { padding-top: var(--s3); gap: var(--s6); }
+    #textSec, .kpis-sec { gap: var(--s2); }
+    .pkt .size { font-size: var(--t-2xl); }
+    .said { -webkit-line-clamp: 2; font-size: var(--t-sm); padding: var(--s2) var(--s3); }
+    .kpis { gap: var(--s2) var(--s4); }
+    .kpi .v { font-size: var(--t-md); }
+  }
+  /* narrow windows: one column that scrolls */
+  @media (max-width: 1199px) {
     body { height: auto; min-height: 100vh; overflow: auto; }
     main { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; row-gap: var(--s5); max-width: 960px; margin: 0 auto; width: 100%; }
-    .call, .tiers-sec, #graphSec, .sent-row { grid-column: 1; grid-row: auto; }
+    .call, .tiers-sec, #graphSec, .sent-row { grid-column: 1; grid-row: auto; min-width: 0; }
     .ptt-wrap { flex: none; padding-bottom: var(--s2); }
   }
+  /* phones: the stair becomes a list stepping to the right, nothing wider than the screen */
   @media (max-width: 720px) {
-    .tiers { grid-template-columns: repeat(3, minmax(0, 1fr)); height: auto; row-gap: var(--s3); }
-    #auto { grid-column: 1 / -1; margin-right: 0; }
-    .tier[data-tier] { height: 120px; } .tier[data-tier="2"] { height: 100px; } .tier[data-tier="3"] { height: 80px; }
+    header { padding: 0 var(--s4); }
+    main { padding: var(--s4); }
+    .call { padding: var(--s4); }
+    .state b { font-size: var(--t-2xl); }
+    .tiers { display: flex; flex-direction: column; align-items: stretch; height: auto; gap: var(--s2); }
+    #auto { margin-right: 0; }
+    .tier[data-tier], .tier[data-tier="2"], .tier[data-tier="3"] { height: auto; border-top: 0; border-left: 4px solid var(--line-strong); padding: var(--s2) var(--s4); }
+    .tier[data-tier] + .tier[data-tier] { border-left: 4px solid var(--line-strong); }
+    .tier[data-tier="2"] { margin-left: var(--s4); }
+    .tier[data-tier="3"] { margin-left: var(--s8); }
+    .tier.on, .tier.on + .tier.on { border-left-color: var(--accent); }
+    .tier .t, .tier.on .t { font-size: var(--t-md); }
     .graph-body { grid-template-columns: minmax(0, 1fr); }
-    .readout .minor { grid-template-columns: repeat(3, 1fr); }
+    .readout .minor { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .legend { padding-left: 0; }
     .sent-row { grid-template-columns: minmax(0, 1fr); }
-    header { padding: 0 var(--s4); }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .graph-head { flex-wrap: wrap; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; }
