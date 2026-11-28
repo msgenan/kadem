@@ -9,6 +9,7 @@ from kadem.codecs import anlam
 from kadem.codecs.anlam import AnlamFields, Prosody
 from kadem.codecs.opus import OpusEncoder
 from kadem.edge import relay_client as rc
+from kadem.gateway import frames
 from kadem.gateway import receiver as receiver_mod
 from kadem.gateway.fakephone import FakePhone
 from kadem.gateway.leg import FRAME_BYTES
@@ -197,3 +198,40 @@ async def test_close_during_a_slow_mimi_load_gives_the_model_back() -> None:
     await rx.close()
     assert pool.in_use == 0
     assert pool.acquire() is not None
+
+
+async def test_binary_frames_play_like_json_ones() -> None:
+    """The same tier-1 frames, one lost, as JSON and as binary (contract 4.3): same playout."""
+    payloads = OpusEncoder().encode_frames(tone_24k(0.6))
+    t0 = rc.epoch_ms()
+    results = []
+    for binary in (False, True):
+        phone, clock = FakePhone(b""), Clock()
+        rx = make(phone, clock)
+        for seq, payload in enumerate(payloads, 1):
+            if seq == 5:
+                continue  # lost on the link
+            t_ms = t0 + seq * 60
+            if binary:
+                await rx.handle_binary(frames.encode(3, seq, 1, "audio", t_ms, payload))
+            else:
+                await rx.handle(rc.frame("p-a-b", seq, 1, "audio", payload, t_send_ms=t_ms))
+        await play_out(rx, clock, 1.0)  # past the reorder wait for the missing frame
+        await rx.drain()
+        results.append((rx.frames_in, rx.concealed_s, phone.played))
+    assert results[0] == results[1]
+    assert results[0][1] == pytest.approx(0.06)  # the lost frame became 60 ms of silence
+
+
+async def test_binary_seq_wraps_without_a_gap() -> None:
+    phone, clock = FakePhone(b""), Clock()
+    rx = make(phone, clock)
+    t0 = rc.epoch_ms()
+    payloads = OpusEncoder().encode_frames(tone_24k(0.24))
+    for i, payload in enumerate(payloads):
+        seq = 65534 + i  # 65534, 65535, then 0 and 1 on the wire
+        await rx.handle_binary(frames.encode(3, seq, 1, "audio", t0 + i * 60, payload))
+    await rx.handle_binary(b"\x01\x02")  # a bad frame is skipped
+    await rx.drain()
+    assert rx.frames_in == len(payloads) == 4
+    assert rx.concealed_s == 0

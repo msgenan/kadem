@@ -1,4 +1,8 @@
-"""Relay server (contract section 4): peers, calls, frames and acks over links, control API."""
+"""Relay server (contract section 4): peers, calls, frames and acks over links, control API.
+
+Frames arrive as JSON or, from peers that asked for it in `hello`, as binary frames
+(`kadem.gateway.frames`, contract 4.3); both go through the same link accounting.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +14,7 @@ import logging
 import random
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +22,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from kadem.gateway import frames
 from kadem.relay.capacity import calls_that_fit, tier3_rate_kbps
 from kadem.relay.link import TIER_KBPS, Link, LinkConfig, Outcome
 from kadem.relay.metrics import LinkWindow
@@ -35,20 +40,24 @@ def epoch_ms() -> int:
 class Peer:
     """One connected peer. Outgoing messages go through a queue so sends never interleave."""
 
-    def __init__(self, name: str, link: str, ws: WebSocket) -> None:
+    def __init__(self, name: str, link: str, ws: WebSocket, binary: bool = False) -> None:
         self.name = name
         self.link = link
         self.ws = ws
-        self.out: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self.binary = binary  # asked for binary frames in `hello` (4.1)
+        self.out: asyncio.Queue[dict[str, Any] | bytes] = asyncio.Queue()
 
-    def send(self, msg: dict[str, Any]) -> None:
+    def send(self, msg: dict[str, Any] | bytes) -> None:
         self.out.put_nowait(msg)
 
     async def run_writer(self) -> None:
         try:
             while True:
                 msg = await self.out.get()
-                await self.ws.send_text(json.dumps(msg, ensure_ascii=False))
+                if isinstance(msg, bytes):
+                    await self.ws.send_bytes(msg)
+                else:
+                    await self.ws.send_text(json.dumps(msg, ensure_ascii=False))
         except (WebSocketDisconnect, RuntimeError) as exc:
             log.info("writer for %s stopped: %s", self.name, exc)
 
@@ -68,6 +77,8 @@ class Call:
     tier3_bytes: int = 0
     tier3_ms: int = 0
     tier3_since_ms: int | None = None
+    leg: int | None = None  # short id for binary frames (4.2), None = JSON frames only
+    seq_top: dict[str, int] = field(default_factory=dict[str, int])  # sender -> highest full seq
 
     def other(self, peer: str) -> str:
         return self.callee if peer == self.caller else self.caller
@@ -100,6 +111,8 @@ class Relay:
         self.calls: dict[str, Call] = {}
         self.windows: dict[str, LinkWindow] = {}
         self.peer_metrics: dict[str, dict[str, Any]] = {}
+        self.legs: dict[int, str] = {}  # binary-frame short id -> call_id
+        self._next_leg = frames.LEG_MIN
 
     # --- links -----------------------------------------------------------------------------
 
@@ -137,13 +150,16 @@ class Relay:
 
     # --- peers -----------------------------------------------------------------------------
 
-    def connect(self, name: str, link: str, ws: WebSocket) -> Peer | None:
+    def connect(self, name: str, link: str, ws: WebSocket, binary: bool = False) -> Peer | None:
         if name in self.peers:
             return None
-        peer = Peer(name, link, ws)
+        peer = Peer(name, link, ws, binary)
         self.peers[name] = peer
         self.link(link)
-        peer.send({"type": "welcome", "peer": name, "link": link})
+        welcome: dict[str, Any] = {"type": "welcome", "peer": name, "link": link}
+        if binary:
+            welcome["binary"] = True
+        peer.send(welcome)
         return peer
 
     def disconnect(self, peer: Peer) -> None:
@@ -159,8 +175,21 @@ class Relay:
         if peer is not None:
             peer.send(msg)
 
+    def _alloc_leg(self, call_id: str) -> int | None:
+        """The next free short id, round robin so a just-freed id is not reused at once."""
+        span = frames.LEG_MAX - frames.LEG_MIN + 1
+        for i in range(span):
+            leg = frames.LEG_MIN + (self._next_leg - frames.LEG_MIN + i) % span
+            if leg not in self.legs:
+                self.legs[leg] = call_id
+                self._next_leg = frames.LEG_MIN + (leg - frames.LEG_MIN + 1) % span
+                return leg
+        return None
+
     def _end_call(self, call: Call, notify: str) -> None:
         self.calls.pop(call.call_id, None)
+        if call.leg is not None:
+            self.legs.pop(call.leg, None)
         self.link(call.link).release(call.call_id)
         self._send_to(notify, {"type": "hangup", "call_id": call.call_id})
 
@@ -205,10 +234,16 @@ class Relay:
         call = Call(call_id, peer.name, callee, peer.link, tier, msg)
         call.set_tier(tier, self.clock())
         self.calls[call_id] = call
-        peer.send({"type": "call_accepted", "call_id": call_id, "tier": tier})
-        self._send_to(
-            callee, {**msg, "type": "call_incoming", "link": peer.link, "t_ms": self.clock()}
-        )
+        if peer.binary:
+            call.leg = self._alloc_leg(call_id)
+        accepted: dict[str, Any] = {"type": "call_accepted", "call_id": call_id, "tier": tier}
+        incoming = {**msg, "type": "call_incoming", "link": peer.link, "t_ms": self.clock()}
+        if call.leg is not None:
+            accepted["leg"] = call.leg
+            if self.peers[callee].binary:
+                incoming["leg"] = call.leg
+        peer.send(accepted)
+        self._send_to(callee, incoming)
 
     def _tier_change(self, peer: Peer, msg: dict[str, Any]) -> None:
         call_id = str(msg["call_id"])
@@ -237,12 +272,42 @@ class Relay:
         except (binascii.Error, ValueError):
             log.warning("bad payload_b64 from %s on %s", peer.name, call.call_id)
             return
+        self._carry(peer, call, payload_len, msg.get("tier"), msg.get("seq"), msg, None)
+
+    def handle_binary(self, peer: Peer, data: bytes) -> None:
+        """A binary frame (4.3): the same link accounting as `_frame`, with `seq` restored."""
+        try:
+            frame = frames.decode(data)
+        except ValueError as exc:
+            log.warning("peer %s sent a bad binary frame: %s", peer.name, exc)
+            return
+        call = self.calls.get(self.legs.get(frame.leg, ""))
+        if not peer.binary or call is None or peer.name not in (call.caller, call.callee):
+            log.debug("binary frame for unknown leg %d from %s", frame.leg, peer.name)
+            return
+        top = call.seq_top.get(peer.name)
+        seq = frames.restore_seq(top, frame.seq)
+        call.seq_top[peer.name] = seq if top is None else max(top, seq)
+        t_send = frames.nearest(self.clock(), frame.t_send_ms, frames.TIME_BITS)
+        msg = frames.to_message(frame, call.call_id, seq, t_send)
+        self._carry(peer, call, len(frame.payload), frame.tier, seq, msg, data)
+
+    def _carry(
+        self,
+        peer: Peer,
+        call: Call,
+        payload_len: int,
+        tier: Any,
+        seq: Any,
+        msg: dict[str, Any],
+        raw: bytes | None,
+    ) -> None:
+        """Put one frame on the call's link; `raw` is the binary message it came as, if any."""
         link = self.link(call.link)
         now = self.clock()
         outcome = link.send(now, payload_len)
         wire = link.wire_bytes(payload_len)
         call.bytes_sent += wire
-        tier = msg.get("tier")
         if isinstance(tier, bool) or not isinstance(tier, int) or tier not in TIER_KBPS:
             tier = call.tier
         self.windows[call.link].record(now, tier, payload_len, wire, outcome)
@@ -250,7 +315,7 @@ class Relay:
             call.tier3_bytes += payload_len
         delay_s = max(0, outcome.t_ms - now) / 1000
         loop = asyncio.get_running_loop()
-        loop.call_later(delay_s, self._settle, peer, call, msg, outcome)
+        loop.call_later(delay_s, self._settle, peer, call, seq, msg, raw, outcome)
 
     def _metrics(self, peer: Peer, msg: dict[str, Any]) -> None:
         """Keep the peer's last view of its calls for the monitor (4.5); not forwarded."""
@@ -259,12 +324,28 @@ class Relay:
             return
         self.peer_metrics[peer.name] = msg
 
-    def _settle(self, sender: Peer, call: Call, msg: dict[str, Any], outcome: Outcome) -> None:
-        """At delivery (or drop) time: forward the frame and ack the sender."""
+    def _settle(
+        self,
+        sender: Peer,
+        call: Call,
+        seq: Any,
+        msg: dict[str, Any],
+        raw: bytes | None,
+        outcome: Outcome,
+    ) -> None:
+        """At delivery (or drop) time: forward the frame and ack the sender.
+
+        A binary frame goes on unchanged to a callee that asked for binary frames, as JSON to
+        any other; a JSON frame stays JSON.
+        """
         if outcome.delivered:
             call.delivered += 1
-            if call.call_id in self.calls:
-                self._send_to(call.other(sender.name), {**msg, "t_recv_ms": outcome.t_ms})
+            dest = self.peers.get(call.other(sender.name))
+            if call.call_id in self.calls and dest is not None:
+                if raw is not None and dest.binary:
+                    dest.send(raw)
+                else:
+                    dest.send({**msg, "t_recv_ms": outcome.t_ms})
         else:
             call.dropped += 1
         if self.peers.get(sender.name) is sender:
@@ -272,7 +353,7 @@ class Relay:
                 {
                     "type": "ack",
                     "call_id": call.call_id,
-                    "seq": msg.get("seq"),
+                    "seq": seq,
                     "delivered": outcome.delivered,
                     "t_deliver_ms": outcome.t_ms,
                 }
@@ -337,7 +418,7 @@ def create_app(relay: Relay | None = None) -> FastAPI:
         if hello.get("type") != "hello" or not isinstance(name, str) or not isinstance(link, str):
             await ws.close(code=1008, reason="expected hello")
             return
-        peer = relay.connect(name, link, ws)
+        peer = relay.connect(name, link, ws, binary=hello.get("binary") is True)
         if peer is None:
             await ws.close(code=1008, reason="peer_in_use")
             return
@@ -347,6 +428,10 @@ def create_app(relay: Relay | None = None) -> FastAPI:
                 message = await ws.receive()
                 if message["type"] == "websocket.disconnect":
                     break
+                data = message.get("bytes")
+                if data is not None:
+                    relay.handle_binary(peer, data)
+                    continue
                 text = message.get("text") or ""
                 try:
                     msg = json.loads(text)
