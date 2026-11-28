@@ -1,8 +1,11 @@
+import asyncio
 import base64
 import json
+import threading
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import pytest
 
 from kadem.center.live import LiveHub
@@ -174,22 +177,58 @@ def _report() -> Report:
     )
 
 
-def test_live_hub_text_and_tier2_unavailable_once() -> None:
-    hub = LiveHub()
+TIER2 = bytes([4]) + b"\0" * 44  # one tier-2 payload (contents do not matter to fakes)
+
+
+class _FakeMimi:
+    """Stands in for `MimiDecoder`: tags its output and records the decoding thread."""
+
+    def __init__(self, tag: bytes, threads: list[int]) -> None:
+        self.tag, self.threads = tag, threads
+
+    def decode_frame(self, payload: bytes) -> bytes:
+        self.threads.append(threading.get_ident())
+        return self.tag * 4
+
+
+def _fake_hub(threads: list[int] | None = None) -> tuple[LiveHub, list[bytes]]:
+    made: list[bytes] = []
+    seen = threads if threads is not None else []
+
+    def decoder(model: Any) -> _FakeMimi:
+        assert model == "mimi"
+        made.append(bytes([len(made) + 1]))
+        return _FakeMimi(made[-1], seen)
+
+    return LiveHub(load_mimi=lambda: "mimi", mimi_decoder=decoder), made
+
+
+async def _next(hub: LiveHub) -> bytes | str:
+    return await asyncio.wait_for(hub.next(), 2)
+
+
+async def test_live_hub_text_and_tier2_unavailable_once() -> None:
+    def broken() -> Any:
+        raise ImportError("No module named 'moshi'")
+
+    hub = LiveHub(load_mimi=broken)
+    hub.warm_up()
     hub.sink(_report(), "intro", 1, INTRO)
-    text = hub.queue.get_nowait()
+    text = await _next(hub)
     assert isinstance(text, str)
     msg = json.loads(text)
     assert msg["type"] == "text" and msg["kind"] == "intro" and msg["trapped"] == 2
     assert msg["lat"] == pytest.approx(40.97901)
-    hub.sink(_report(), "audio", 2, bytes([4]) + b"\0" * 44)
-    hub.sink(_report(), "audio", 2, bytes([4]) + b"\0" * 44)
-    note = hub.queue.get_nowait()
-    assert isinstance(note, str) and json.loads(note)["type"] == "audio_unavailable"
+    await asyncio.sleep(0.05)  # let the failed load finish
+    hub.sink(_report(), "audio", 2, TIER2)
+    hub.sink(_report(), "audio", 2, TIER2)
+    note = await _next(hub)
+    assert isinstance(note, str)
+    assert json.loads(note)["type"] == "audio_unavailable" and "moshi" in json.loads(note)["reason"]
     assert hub.queue.empty()
 
 
-def test_live_hub_decodes_tier1_opus_to_pcm() -> None:
+async def test_live_hub_decodes_tier1_opus_to_pcm() -> None:
     from kadem.codecs.opus import OpusEncoder
 
     enc = OpusEncoder()
@@ -201,10 +240,88 @@ def test_live_hub_decodes_tier1_opus_to_pcm() -> None:
         hub.sink(_report(), "audio", 1, payload)
     out = b""
     while not hub.queue.empty():
-        item = hub.queue.get_nowait()
+        item = await _next(hub)
         assert isinstance(item, bytes)
         out += item
     assert len(out) % 2 == 0 and len(out) > 0
+
+
+async def test_live_hub_decodes_tier2_in_a_worker_thread() -> None:
+    threads: list[int] = []
+    hub, made = _fake_hub(threads)
+    hub.warm_up()
+    await asyncio.sleep(0.05)
+    hub.sink(_report(), "audio", 2, TIER2)
+    hub.sink(_report(), "audio", 2, TIER2)
+    assert await _next(hub) == b"\1" * 4
+    assert await _next(hub) == b"\1" * 4
+    assert made == [b"\1"]  # one decoder for the call while it stays on tier 2
+    assert threads and threading.get_ident() not in threads
+
+
+async def test_live_hub_tier_change_keeps_order_and_starts_a_fresh_mimi_stream() -> None:
+    from kadem.codecs.opus import OpusEncoder
+
+    hub, made = _fake_hub()
+    hub.warm_up()
+    await asyncio.sleep(0.05)
+    opus = OpusEncoder().encode_frames(b"\0\1" * 480 * 3)
+    hub.sink(_report(), "audio", 2, TIER2)
+    hub.sink(_report(), "audio", 1, opus[0])
+    hub.sink(_report(), "audio", 2, TIER2)
+    first, middle, last = await _next(hub), await _next(hub), await _next(hub)
+    assert first == b"\1" * 4 and last == b"\2" * 4  # back on tier 2: a new decoder
+    assert isinstance(middle, bytes) and middle not in (first, last)
+    assert made == [b"\1", b"\2"]
+
+
+async def test_live_hub_skips_tier2_audio_while_mimi_loads() -> None:
+    gate = threading.Event()
+
+    def slow() -> Any:
+        gate.wait(2)
+        return "mimi"
+
+    hub = LiveHub(load_mimi=slow, mimi_decoder=lambda _: _FakeMimi(b"\7", []))
+    hub.warm_up()
+    hub.sink(_report(), "audio", 2, TIER2)
+    hub.sink(_report(), "intro", 2, INTRO)
+    text = await _next(hub)
+    assert isinstance(text, str) and json.loads(text)["type"] == "text"  # no unavailable note
+    gate.set()
+    await asyncio.sleep(0.05)
+    hub.sink(_report(), "audio", 2, TIER2)
+    assert await _next(hub) == b"\7" * 4
+
+
+async def test_live_hub_real_mimi_round_trip() -> None:
+    pytest.importorskip("torch")
+    pytest.importorskip("moshi")
+    from huggingface_hub import hf_hub_download
+
+    from kadem.codecs.neural import (
+        MIMI_REPO,
+        MIMI_WEIGHTS,
+        PAYLOAD_BYTES_PCM,
+        MimiEncoder,
+        load_mimi,
+    )
+
+    try:
+        hf_hub_download(MIMI_REPO, MIMI_WEIGHTS, local_files_only=True)
+    except Exception:
+        pytest.skip("Mimi weights not in the Hugging Face cache")
+    t = np.arange(PAYLOAD_BYTES_PCM // 2) / 24_000
+    pcm = (np.sin(2 * np.pi * 220 * t) * 8000).astype(np.int16).tobytes()
+    payloads = MimiEncoder(model=load_mimi("cpu")).encode_frames(pcm)
+    assert len(payloads) == 1
+    hub = LiveHub(load_mimi=lambda: load_mimi("cpu"))
+    hub.warm_up()
+    assert hub._mimi is not None
+    await asyncio.wait_for(hub._mimi, 120)
+    hub.sink(_report(), "audio", 2, payloads[0])
+    out = await asyncio.wait_for(hub.next(), 60)
+    assert isinstance(out, bytes) and len(out) == PAYLOAD_BYTES_PCM
 
 
 def test_link_decides_the_side_and_other_links_go_by_kadem() -> None:

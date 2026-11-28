@@ -166,7 +166,7 @@
     const ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
     audio = { ctx, next: 0 };
     $("audio-label").textContent = "Sesi kapat";
-    $("audio-note").textContent = unavailable.size ? $("audio-note").textContent : "Kademe 1 (Opus) sesi merkezde çözülüp çalınıyor.";
+    $("audio-note").textContent = unavailable.size ? $("audio-note").textContent : "Kademe 1 (Opus) ve kademe 2 (Mimi) sesi merkezde çözülüp çalınıyor.";
   });
 
   function showBanner(text) {
