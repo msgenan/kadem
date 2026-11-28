@@ -148,10 +148,69 @@ Incident: id, lat, lon, report_ids, people, injured, trapped, hazards, priority,
 - **Merge**: reports within 60 m and 10 min of each other join one incident (text similarity as tie-breaker).
 - **Priority**: derived from trapped, injured, hazards and report count; the formula lives in `kadem.center.priority`
   with tests. The operator decides; the panel only sorts.
+- **Panel sides** (`kadem.center.view`): link `kapali` is the Kadem off side, `acik` the Kadem on side; a call on any
+  other link (the live stage call on `main`) goes by its `kadem` flag. Incidents are merged per side, from reached
+  reports only.
+- **Callers** are counted by `call_id` without its trailing `-<n>` (`lg-kapali-c01-3` → `lg-kapali-c01`), because a
+  redial or a tier step-down uses a new `call_id`.
+- **Busy vs. step-down.** The relay sends `call_busy_notice` for every refused attempt (4.2), including a Kadem-on
+  caller's tier 1 → 2 → 3 step-downs. Only `no_capacity` counts. On the Kadem on side, notices of a caller who is then
+  accepted count as `fallbacks` (the caller never heard "busy"), not as `busy_signals`. On the Kadem off side every
+  notice is a `busy_signal` (the caller heard busy and redialled). `busy` = callers with no accepted call yet.
+- **The live call** is left out of the side counters (it is not one of the synthetic callers) and only shows as
+  `live`; it still joins the incidents.
+- Side `first_info_ms` is measured from the caller's **first dial** (busy notices included); `links.*.first_info_*`
+  keeps measuring from the accepted call (`t_call_ms`).
 
 ### 6.2 HTTP / WebSocket
 - `GET /panel` comparison panel (Kadem off | Kadem on, counters, map); `GET /live` live call view (text + audio).
-- `GET /api/state` → `{"links":{"kapali":{...counters...},"acik":{...}},"incidents":[...],"reports":[...]}`
+- `GET /api/state` → `{"links":{"kapali":{...counters...},"acik":{...}},"sides":{"off":{...},"on":{...}},`
+  `"incidents":[...],"reports":[...],"relay":{"connected":true},"version":17}`
+  - `links.<name>` (unchanged): `calls`, `reached`, `busy` (count of `no_capacity` notices on that link),
+    `first_info_ms` (sorted list), `first_info_median_ms`.
+  - `sides.off` / `sides.on` (panel halves, rules in 6.1):
+
+    | Field | Type | Meaning |
+    |---|---|---|
+    | `callers` | int | distinct callers seen (accepted calls and busy notices), live call excluded |
+    | `calls` | int | accepted calls (reports), live call excluded |
+    | `reached` | int | distinct callers whose call counts as reached |
+    | `busy` | int | callers with busy notices and no accepted call (redialling or gave up) |
+    | `busy_signals` | int | busy notices the callers heard |
+    | `fallbacks` | int | Kadem on only: notices of callers who were then accepted on a lower tier |
+    | `first_info_ms` | int[] | first info minus the caller's first dial, sorted |
+    | `first_info_median_ms` | float \| null | median of `first_info_ms` |
+    | `live` | int | live calls on this side |
+
+  - `incidents[]`: the 6.1 `Incident` fields (`id`, `lat`, `lon`, `report_ids`, `people`, `injured`, `trapped`,
+    `hazards`, `priority`, `updated_ms`) unchanged in meaning, plus `reports` (int, report count) and `first_ms`
+    (earliest `t_call_ms`) from `kadem.center.merge`, plus:
+
+    | Field | Type | Meaning |
+    |---|---|---|
+    | `id` | str | `<side>-<call_id of the first report>`, e.g. `on-lg-acik-c04-1`; stays put when the order changes |
+    | `side` | `"off"` \| `"on"` | panel half |
+    | `priority_parts` | object | `trapped`, `injured`, `hazards`, `reports`: the points that sum to `priority` |
+    | `live` | bool | a `live:true` report is in this incident |
+    | `labels` | str[] | caller labels of the reports |
+    | `tiers` | int[] | tiers the reports were on, sorted |
+    | `text` | str | text of the earliest report that has text, cut at 160 characters |
+
+    Sorted by side (`off`, then `on`), then `priority` descending, then `first_ms`.
+  - `reports[]`, `relay`, `version` unchanged. All existing fields keep their name, type and meaning; the
+    additions above are new keys only.
+
+  Example (one Kadem on incident, counters shortened):
+  ```json
+  {"sides": {"on": {"callers": 40, "calls": 40, "reached": 40, "busy": 0, "busy_signals": 0,
+                    "fallbacks": 64, "first_info_median_ms": 228.0, "live": 0}},
+   "incidents": [{"id": "on-lg-acik-c04-1", "side": "on", "lat": 40.97653, "lon": 28.72371,
+                  "report_ids": ["lg-acik-c04-1", "lg-acik-c17-3", "lg-acik-c26-3"], "reports": 3,
+                  "people": 4, "injured": null, "trapped": 4, "hazards": 0, "priority": 132.0,
+                  "priority_parts": {"trapped": 120.0, "injured": 0.0, "hazards": 0.0, "reports": 12.0},
+                  "live": false, "labels": ["Arayan 04", "Arayan 17", "Arayan 26"], "tiers": [1, 3],
+                  "text": "Denizköşkler Ilgaz Çıkmazı, üç numaralı bina yıkıldı, ..."}]}
+  ```
 - `WS /ws/panel` pushes state changes; `WS /ws/live` pushes the live call's decoded PCM (same format as section 2) and text.
 - `POST /api/reset` clears runs (used between rehearsals).
 

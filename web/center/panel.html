@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kadem · 112 merkezi · karşılaştırma</title>
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/static/center.css">
+</head>
+<body>
+<header class="top">
+  <h1>112 merkezi <small>Aynı tıkalı hat, iki sonuç</small></h1>
+  <span class="spacer"></span>
+  <span id="relay" class="pill">Aktarıcı: bekleniyor</span>
+  <span id="ws" class="pill">Panel: bağlanıyor</span>
+  <a class="button" href="/live" target="_blank">Canlı arama</a>
+  <button id="reset" type="button">Sıfırla</button>
+</header>
+<div id="banner" class="banner" hidden></div>
+
+<main id="sides" class="sides">
+  <template id="side-tpl">
+    <section class="side">
+      <div class="side-head"><h2></h2><p></p></div>
+      <div class="tiles">
+        <div class="tile"><div class="k">Arayan</div><div class="v num" data-f="callers">—</div><div class="s" data-f="calls-s"></div></div>
+        <div class="tile hot"><div class="k">Ulaşan</div><div class="v num" data-f="reached">—</div><div class="bar"><i data-f="reached-bar"></i></div></div>
+        <div class="tile"><div class="k">Meşgul</div><div class="v num" data-f="busy">—</div><div class="s" data-f="busy-s"></div></div>
+        <div class="tile"><div class="k">İlk bilgi · medyan</div><div class="v num" data-f="first">—</div><div class="s" data-f="first-s"></div></div>
+      </div>
+      <div class="map-wrap">
+        <div class="map"></div>
+        <div class="map-note" data-f="map-note">Harita hazırlanıyor…</div>
+        <div class="map-note corner" data-f="tile-note" hidden>Harita karoları yüklenemedi (internet yok). Noktalar ve liste çalışıyor.</div>
+      </div>
+      <div class="legend">
+        <span><i style="background:#ef4444"></i>çok acil</span>
+        <span><i style="background:#f97316"></i>acil</span>
+        <span><i style="background:#eab308"></i>öncelikli</span>
+        <span><i style="background:#64748b"></i>izle</span>
+        <span>· büyüklük = bildirim sayısı</span>
+      </div>
+      <div class="list-head"><h3>Olaylar · öncelik sırası</h3><span data-f="list-s"></span></div>
+      <ol class="incidents" data-f="list"></ol>
+      <div class="empty" data-f="empty">Merkeze bağlanılıyor…</div>
+    </section>
+  </template>
+</main>
+<div class="footnote"><b>Simülasyon:</b> ağ Kadem relay simülatörüyle kuruldu; 40 arayan Avcılar'da kurgusal bir senaryo. Puan yalnız sıralar; kararı operatör verir. Enkaz altı ×30, yaralı ×12 (ikisinde de en çok 10 kişi sayılır), her tehlike türü 8, bildirim sayısı 6·log₂(1+n). Harita © OpenStreetMap katkıcıları.</div>
+
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script src="/static/common.js"></script>
+<script src="/static/panel.js"></script>
+</body>
+</html>
