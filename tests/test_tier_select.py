@@ -307,3 +307,20 @@ def test_clock_offset_between_edge_and_relay_changes_nothing(offset_ms: int) -> 
     same_clock, skewed = Call(), Call(offset_ms=offset_ms)
     assert narrow_and_restore(skewed) == narrow_and_restore(same_clock) == [2, 3, 2, 1]
     assert skewed.changes == same_clock.changes
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_heavy_loss_steps_down_in_order_and_climbs_back_when_it_clears(seed: int) -> None:
+    # Width stays at 64 kbps; only loss changes. Bad loss walks 1 -> 2 -> 3 without skipping
+    # (tier 3 may probe up and back), a clean link brings the call back to tier 1.
+    call = Call(seed=seed)
+    call.run(5000)
+    call.link.update(call.now, loss_pct=50.0)
+    call.run(45_000)
+    assert [tier for _, tier in call.changes][:2] == [2, 3]
+    assert call.changes[0][0] - 5000 <= 6000  # tier 1 sends many frames: it leaves quickly
+    call.link.update(call.now, loss_pct=0.0)
+    cleared = call.now
+    call.run(cleared + 60_000)
+    after = [tier for t, tier in call.changes if t > cleared]
+    assert call.tier == 1 and after[-1] == 1 and after[-2:] in ([2, 1], [1])
