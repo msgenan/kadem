@@ -155,8 +155,8 @@ def test_tier_row_and_markdown() -> None:
 
 def test_sentences_file() -> None:
     sentences = json.loads(SENTENCES.read_text(encoding="utf-8"))
-    assert len(sentences) == 20
-    assert len({s["id"] for s in sentences}) == 20
+    assert len(sentences) == 40
+    assert len({s["id"] for s in sentences}) == 40
     assert all(normalize(s["text"]) for s in sentences)
 
 
