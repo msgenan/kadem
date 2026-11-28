@@ -28,6 +28,7 @@ def _run_in_thread[T](fn: Callable[[], T]) -> T:
     t = threading.Thread(target=target)
     t.start()
     t.join(timeout=120)
+    assert not t.is_alive(), "worker thread did not finish within 120 s"
     if error:
         raise error[0]
     return value[0]
