@@ -46,17 +46,18 @@ PBX can start an outbound one. None of these addresses, numbers or passwords go 
 
 | Tier | Name | Codec | Target rate | Payload of one `frame` |
 |---|---|---|---|---|
-| 1 | Normal ses | Opus, 24 kHz mono, 6 kbps (optional wide rate in the gateway, 8.4), 20 ms packets | 6 kbps | 3 Opus packets (60 ms), each prefixed by its length (u8) |
+| 1 | Normal ses | Opus, 24 kHz mono, narrowband (0-4 kHz), 16 kbps while the link is wide (gateway, 8.4) / 6 kbps floor, 20 ms packets | 6 kbps (floor) | 3 Opus packets (60 ms), each prefixed by its length (u8) |
 | 2 | Yapay zekâ codec'i | Mimi, 8 codebooks × 11 bit per 80 ms | 1.1 kbps | `u8 n_frames` + bit-packed codes of `n_frames` Mimi frames (default 4 = 320 ms) |
 | 3 | Anlam modu | No audio: text + prosody + key fields only (section 5) | ~0.1-0.15 kbps | One `AnlamPacket` |
 
 Tier-2 bit packing (`kadem.codecs.bitpack`): codes are written MSB first, frame by frame, and within a frame
 codebook by codebook (8 × 11 bit, 4 frames = 45 bytes with the header). `n_frames` 0 is invalid.
 
-Tier 1 runs at 6 kbps, the **floor** that admission reserves (4.2). A gateway may be started with an optional
-**wide** rate (12 or 16 kbps, 8.4) that it uses while the link carries it; it is off by default, so by default
-tier 1 is 6 kbps everywhere. The rate is not signalled: the Opus decoder reads it from each packet, and the frame
-layout is the same. The edge and the load generator always send the floor.
+Tier 1's **floor** is 6 kbps, what admission reserves (4.2). The gateway sends tier 1 at a **wide** rate,
+16 kbps by default (8.4, #170), while the link carries it, and at the floor otherwise. Opus is locked to
+narrowband at every rate (libopus max bandwidth NB, the phone band): unlocked, 12 kbps codes wideband and
+16 kbps SWB/CELT, a band the phone leg does not have. The rate is not signalled: the Opus decoder reads it from
+each packet, and the frame layout is the same. The edge and the load generator always send the floor.
 
 **Text side channel.** With Kadem on, the caller's edge transcribes the clean microphone signal locally in
 **every** tier and sends `intro`/`utterance` AnlamPackets (section 5) alongside the audio frames. The listener
@@ -114,8 +115,8 @@ and receive `frame` messages as binary WebSocket messages. Every other message s
   the callee said `"binary":true` too. The id is freed when the call ends. With all 255 in use the call gets no
   `leg` and its frames stay JSON.
 
-**Admission.** Tier 1 reserves 6 kbps (its floor rate, section 3, also while a gateway sends it at an optional wide
-rate: the extra is unreserved, and the sender's measurement steps back to the floor when the link cannot carry
+**Admission.** Tier 1 reserves 6 kbps (its floor rate, section 3, also while a gateway sends it at its wide
+rate, 16 kbps by default: the extra is unreserved, and the sender's measurement steps back to the floor when the link cannot carry
 it), tier 2 reserves 1.1 kbps of the link. A call or tier change is accepted only
 if the sum of reservations stays ≤ 90 % of `link_kbps`; otherwise `busy`. Tier 3 reserves nothing: its packets are
 queued best-effort like SMS. With `kadem:false` a caller only ever asks for tier 1 (today's behaviour).
@@ -419,21 +420,23 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
 - Measurement and tier selection (4.3) only use acks of frames that were sent: a tier step down only follows
   the ack measurement of sent frames. In silence (no acks) the selector tries the next tier up with `tier_change`
   after `up_hold_ms`, and climbs only if the relay accepts it (admission, 4.2); on `tier_busy` it stays where it is.
-- **Tier-1 rate** (#155): by default tier 1 is 6 kbps, as everywhere. Started with `--opus-wide-kbps 12` (or 16;
-  or `KADEM_OPUS_WIDE_KBPS`; the default 6, or less, keeps it off) and with Kadem on, the sending gateway starts a
-  call's tier 1 at that wide rate (used for rounds that compare rates; owner decision C, #160). The ladder is
+- **Tier-1 rate** (#155, #170): with Kadem on, the sending gateway starts a call's tier 1 at its wide rate,
+  16 kbps by default (`--opus-wide-kbps` or `KADEM_OPUS_WIDE_KBPS`: 12 for a comparison, 6 or less turns it
+  off and tier 1 stays at the floor; owner decision, #170). The ladder is
   tier 1 wide → tier 1 floor (6 kbps) → tier 2 → tier 3: the first bad measurement in tier 1 narrows to the floor,
   only the next one asks for tier 2. A sharp drop skips the floor: once a queue has started and the link delivers
   less than 55 % of the wide rate (send span over delivery span of the newest 8 acked frames, relay clock for
-  delivery), the floor would not fit either, so the sender asks for tier 2 at once. While the floor drains the
-  queue a narrowing left (it delivers at least what is sent), it does not step down. Up from the floor it widens
-  after its own hold (20 s, ×4 after each widening that failed, reset only by one that held), and an
-  unproven widening ends as soon as a queue starts under it. A call that climbs back from tier 2 lands on the
-  floor first. On a link between the floor and the wide rate every widening try costs a short queue and some loss,
-  and a sharp drop leaves a bigger relay queue than the floor would, which is why the wide rate is off by default. Rate steps send no relay message (the floor is what admission
-  reserved) and take effect only between two utterances (VAD silence), with a fresh encoder, so the far decoder
-  never hears a rate change inside speech; the measurement starts over when the new rate starts. Kadem off stays at
-  the floor. The gateway's `tx` metrics (4.5) add `opus_kbps` (the current tier-1 rate, `null` outside tier 1).
+  delivery; the newest delivery 100 ms late), the floor would not fit either, so the sender asks for tier 2 at
+  once. While the floor drains the queue a narrowing left (it delivers at least 90 % of what is sent), it does not
+  step down. Up from the floor it widens after its own hold (20 s, ×4 after each widening that failed, reset only
+  by one that held), and an unproven widening ends as soon as a queue starts under it (the newest deliveries
+  100 ms late), without waiting to settle. A call that climbs back from tier 2 lands on the floor first. Rate
+  steps send no relay message (the floor is what admission reserved). The sender keeps a floor encoder warm next
+  to the wide one in tier 1 (both fed the same audio), so a **narrowing takes effect at the next frame, also
+  inside speech**: the far decoder goes on from the floor stream without a seam, and a widening that queues does
+  not fill the relay's queue while it waits for a pause (owner decision A, #170). A **widening** still takes
+  effect only between two utterances (VAD silence). The measurement starts over when the new rate starts. Kadem
+  off stays at the floor with one encoder. The gateway's `tx` metrics (4.5) add `opus_kbps` (the current tier-1 rate, `null` outside tier 1).
 - **Text side channel** (section 3): with Kadem on, the sending gateway transcribes its phone leg (8 kHz,
   resampled to 16 kHz) and sends one `utterance` AnlamPacket per VAD-cut utterance in every tier, alongside the
   audio. The same VAD cuts both. Tier 3 sends no audio frames, only the utterance packets.

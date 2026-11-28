@@ -25,12 +25,13 @@ edge does for a browser caller, with the phone leg as the microphone and no push
   tier, not read; the rest is read. Up from tier 3: audio waits for the first pause within
   `UP_WAIT_S`, the part before it is read and the rest is heard. A part too short to transcribe
   is not cut off: down, the whole utterance is read; up, audio starts with the next utterance.
-- **Tier-1 rate** (contract 8.4, #155): 6 kbps by default. With an optional wide rate
-  (`opus_wide_bps` above 6000) and Kadem on, tier 1 starts at that rate and a mildly bad link first
-  narrows it to the 6 kbps floor before tier 2 (a sharp drop skips the floor, `tier_select.sharp`);
-  the selector widens it again after its hold. The new rate starts at the next pause between
-  utterances with a new encoder. Back up from tier 2 the call lands on the floor. Kadem off stays
-  at 6 kbps.
+- **Tier-1 rate** (contract 8.4, #155, #170): with a wide rate (`opus_wide_bps` above 6000, 16 kbps
+  by default) and Kadem on, tier 1 starts at that rate and a mildly bad link first narrows it to
+  the 6 kbps floor before tier 2 (a sharp drop skips the floor, `tier_select.sharp`); the selector
+  widens it again after its hold. A `TwoRateOpus` keeps both encoders warm on the same audio, so a
+  narrowing starts at the next frame, also inside speech, with no seam; a widening waits for the
+  next pause between utterances. Back up from tier 2 the call lands on the floor. Kadem off, or
+  `opus_wide_bps` 6000, stays at 6 kbps with one encoder.
 - **Mimi**: the tier-2 encoder takes its own model from the gateway's `MimiPool` and gives it back
   when the leg goes up to tier 1 or ends. Through tier 3 it keeps the model, so a return to tier 2
   goes on with the stream the far decoder is in (the far side resets its decoder only after tier-1
@@ -70,7 +71,9 @@ from kadem.codecs.opus import (
     BITRATE,
     PACKET_BYTES_PCM,
     PACKETS_PER_FRAME,
+    WIDE_BITRATE,
     OpusEncoder,
+    TwoRateOpus,
 )
 from kadem.codecs.telephony import PHONE_FRAME_S, PHONE_SAMPLE_RATE, StreamResampler
 from kadem.edge import relay_client as rc
@@ -167,7 +170,7 @@ class SenderLeg:
         monotonic: Callable[[], float] = time.monotonic,
         send_bytes: SendBytes | None = None,
         seal_key: bytes | None = None,
-        opus_wide_bps: int = BITRATE,  # the floor: no wide step (owner decision C, #160)
+        opus_wide_bps: int = WIDE_BITRATE,  # BITRATE: no wide step, one encoder
     ) -> None:
         self._send = send
         self._send_bytes = send_bytes
@@ -292,25 +295,23 @@ class SenderLeg:
     def _new_selector(self, tier: int, now_ms: int) -> TierSelector:
         return TierSelector(tier, now_ms, self._select, wide_step=self._wide_bps is not None)
 
-    def _tier1_bps(self) -> int:
-        """The Opus rate the selector wants now: wide while the link is, else the floor."""
-        return self._wide_bps if self._wide_bps and self._selector.wide else BITRATE
-
     def _retune(self) -> None:
         """Apply the selector's tier-1 rate; call it under the audio lock.
 
-        A new rate takes a new encoder, so it starts only between utterances (no partial frame,
-        the segmenter silent): the far decoder hears a clean start, as after any pause.
+        Both rates' encoders are warm on the same audio (`TwoRateOpus`), so a narrowing starts at
+        the next frame, also inside speech: a widening that queues fills the relay fast, and the
+        floor stream goes on without a seam (#170). A widening waits for a pause between
+        utterances, where nothing is pending.
         """
         encoder = self._encoders.get(1)
-        if self.tier != 1 or not isinstance(encoder, OpusEncoder):
+        if self.tier != 1 or not isinstance(encoder, TwoRateOpus):
             return
-        bps = self._tier1_bps()
-        if encoder.bitrate != bps:
-            if self._segmenter.speaking or self._pending_pcm > 0:
+        wide = self._selector.wide
+        if encoder.wide != wide:
+            if wide and (self._segmenter.speaking or self._pending_pcm > 0):
                 return
-            self._encoders[1] = OpusEncoder(bps)
-            log.info("%s: tier 1 at %d kbps", self.call_id, bps // 1000)
+            encoder.wide = wide
+            log.info("%s: tier 1 at %d kbps", self.call_id, encoder.bitrate // 1000)
         self._selector.rate_applied(rc.epoch_ms())
 
     async def _ensure_encoder(self, tier: int) -> bool:
@@ -319,7 +320,12 @@ class SenderLeg:
             return True
         try:
             if tier == 1:
-                self._encoders[1] = OpusEncoder(self._tier1_bps())
+                if self._wide_bps is None:
+                    self._encoders[1] = OpusEncoder(BITRATE)
+                    return True
+                two = TwoRateOpus(self._wide_bps)
+                two.wide = self._selector.wide
+                self._encoders[1] = two
                 return True
             if self._mimi is None:
                 return False
@@ -597,9 +603,9 @@ class SenderLeg:
     # --- metrics (contract 4.5, role "tx") -------------------------------------------------
 
     def _opus_kbps(self) -> float | None:
-        """Tier 1's current Opus rate in kbps (12 or 6), None outside tier 1."""
+        """Tier 1's current Opus rate in kbps (16 or 6), None outside tier 1."""
         encoder = self._encoders.get(1)
-        if self.tier != 1 or not isinstance(encoder, OpusEncoder):
+        if self.tier != 1 or not isinstance(encoder, (OpusEncoder, TwoRateOpus)):
             return None
         return encoder.bitrate / 1000
 
