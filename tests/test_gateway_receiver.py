@@ -407,3 +407,27 @@ async def test_forged_binary_frames_do_not_move_the_seq_reference() -> None:
         await rx.handle_binary(frames.encode(3, seq, 1, "audio", t0 + seq * 60, sealed))
     assert (rx.frames_in, rx.unopened) == (len(payloads), 2)
     await rx.close()
+
+
+async def test_close_logs_the_drop_counters_once_in_seconds(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    phone, clock = FakePhone(b""), Clock()
+    rx = Receiver(phone, clock=clock, playout=Playout(comfort_db=None, max_audio_s=0.1))
+    frames = OpusEncoder().encode_frames(tone_24k(0.24))
+    for seq in (0, 1, 3):  # seq 2 lost on the link
+        await rx.handle(rc.frame("p-a-b", seq, 1, "audio", frames[seq], t_send_ms=seq * 60))
+    await rx.drain()
+    await rx.tick(0.05)  # seq 2 given up (60 ms concealed); over 100 ms queued, oldest dropped
+    await rx.drain()
+    dropped_s = rx.playout.dropped_bytes / 2 / 8000
+    assert 0.05 < dropped_s < 0.25 and rx.reorder.lost == 1
+    await play_out(rx, clock, 0.5)  # plays the rest and runs dry once
+    with caplog.at_level(logging.INFO, logger=receiver_mod.__name__):
+        await rx.close()
+        await rx.close()
+    lines = [r.getMessage() for r in caplog.records if "played:" in r.getMessage()]
+    assert lines == [
+        f"[{rx.call_id}] played: 3 frames in, 1 lost, 0 late, 1 underruns, "
+        f"{dropped_s:.2f} s audio dropped, 0.06 s concealed"
+    ]
