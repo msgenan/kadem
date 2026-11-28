@@ -107,6 +107,18 @@ def split_recorded(
     return real, other
 
 
+def voice_folder(root: Path, voice: str) -> Path:
+    """Folder of one speaker's measurement recordings (`kadem.eval` reads `<root>/<voice>/`).
+
+    The name must be a plain folder name; `piper-*` is kept for the synthetic placeholders.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", voice):
+        raise ValueError(f"voice name {voice!r}: use letters, digits, '-' or '_' only")
+    if voice.lower().startswith("piper-"):
+        raise ValueError(f"voice name {voice!r}: 'piper-' is for the Piper placeholders")
+    return root / voice
+
+
 def match_devices(devices: Iterable[tuple[int, str]], query: str) -> list[int]:
     """Device numbers named by `query`: the exact (case-insensitive) name if any, else substring."""
     q = " ".join(query.split()).casefold()
