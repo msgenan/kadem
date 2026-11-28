@@ -236,6 +236,12 @@ Port `KADEM_GATEWAY_AUDIO_PORT` (öntanımlı 9092) ya da `--port` ile verilir. 
 | Dışarı arama `404` / `484` | numara biçimi santralin beklediği gibi değil | sahip `kadem.env`'de biçimi düzeltir (`905xxxxxxxxx`); `call.sh` her çalışmada yeniden okur |
 | `pair`: A açıyor, B hiç çalmıyor | `call.sh` A'nın `Up` olduğunu görmedi (45 sn) ya da B'nin aranması hata verdi | `call.sh`'nin çıktısına bakın; o an elle `call.sh b-pair` |
 | B açıyor, ses yok, birkaç saniyede kapanıyor | B, A açıldıktan 30 sn sonra açtı; geçit B bacağı reddetti (`WAIT_LEG_S`) | `pair`'i yeniden çalıştırın; B hızlı açsın (7. bölüm, zamanlama) |
+| `demo status`: `tunnel_a` down, "9092 dinlenmiyor" | Mac tüneli kapalı ya da `ExitOnForwardFailure` ile çıktı (8800 yerelde dolu, sunucuda eski oturum 9092'yi tutuyor) | `out/demo/tunnel.log`; yerelde `lsof -iTCP:8800`; sunucudaki eski oturum için yukarıdaki satır; `demo prepare` yeniden |
+| `demo status`: `gateway_b` down | Salih'in geçidi ya da Windows tüneli kapalı | Salih geçidi ve tüneli yeniden açar (3. bölüm); `tunnel_b` de down ise tünel |
+| `demo status`: `tunnel_a`, `tunnel_b`, `pbx` down, "sunucuya ulaşılamadı (ssh)" | `.env`'de `KADEM_SERVER_HOST` yok/yanlış, anahtar yok, ağ | `ssh -i ~/.ssh/kadem_server root@<sunucu> true` elle; hata metni sayfaya bilerek yazılmaz |
+| Düğme `409` | arama sürüyor (call.sh çalışıyor ya da sunucuda kanal açık) | önce "Kapat" (`POST /api/demo/hangup`), sonra yeniden |
+| Düğme `503` | bir denetim down | cevaptaki `error` hangisi olduğunu söyler; o satırı düzeltin |
+| `call.sh hata (1): telefon A 45 sn içinde açılmadı` | A açmadı | yeniden basın; B aranmadı |
 
 ## 6. Kapatma (hackathon sonu)
 
@@ -331,3 +337,80 @@ yaklaşık 40 sn; bir telefonun kapatması iki tarafı da bitirdi.
    numara biçimi ve görünen arayan numara ne?
 3. **201 = `gw-a`, 202 = `gw-b` eşlemesi** doğru mu (`kadem.env`'deki `PBX_EXT_A` / `PBX_EXT_B`)?
 4. ~~Asterisk'in kullanıcısı~~: çözüldü, B'yi `root` olarak `call.sh` arar (yukarıda).
+
+## 8. Canlı demo: tek komutla hazırlık, tek düğmeyle arama (#150)
+
+Sahnede kimse sunucuya `root` olarak girip `call.sh pair` yazmaz. Mac'teki demo kontrol süreci sunucudaki betiği
+yine ssh ile `root` olarak çalıştırır (dışarı aramayı yine Asterisk başlatır, sözleşme değişmez); numaralar ve
+parolalar sunucudan çıkmaz. Sunucu bağlantısı Mac `.env`'den okunur: `KADEM_SERVER_HOST` (gerekli),
+`KADEM_SERVER_SSH_USER` (öntanımlı `root`), `KADEM_SERVER_SSH_KEY` (öntanımlı `~/.ssh/kadem_server`). Komutlar
+`.env`'in olduğu repo kökünde çalıştırılır.
+
+### Hazırlık
+
+Sıra: sunucuda relay açık, Salih'in geçidi ve tüneli açık (3. bölüm). Sonra Mac'te tek komut:
+
+```sh
+uv run python -m kadem.gateway.demo prepare     # tünel (8800 içeri, 9092 dışarı), geçit A, kontrol süreci
+uv run python -m kadem.gateway.demo status      # aynı tabloyu bir kez daha yazar
+uv run python -m kadem.gateway.demo stop        # yalnız prepare'in açtıklarını kapatır
+```
+
+`prepare` çalışmayanı başlatır, çalışana dokunmaz (tünel düşerse yeniden çalıştırmak yeter). Geçit A modelleri
+ısıtıp relay'e bağlanana, tünel sunucuda 9092'yi açana ve kontrol süreci `127.0.0.1:8700`'de cevap verene kadar
+bekler (en çok 120 sn, `--wait`), sonra tabloyu yazar. Süreçlerin kimliği `out/demo/procs.json`'da, logları
+`out/demo/*.log`'da (git dışı). `stop` kimliği komut satırıyla doğrular, başka bir sürece sinyal göndermez.
+`prepare`/`stop` macOS ve Linux içindir; kontrol süreci (`serve`) her yerde çalışır.
+
+### Uçlar (`python -m kadem.gateway.demo serve`, `prepare` bunu da açar)
+
+Yalnız `127.0.0.1`, port `KADEM_DEMO_PORT` (öntanımlı `8700`). CORS yalnız `http(s)://127.0.0.1` ve
+`localhost` kökenlerine (her port). Başka `Host` başlığı `403`; başka bir kökenden `POST` `403` (yabancı bir
+sayfanın düz form gönderimi CORS'a takılmadan arama başlatamasın diye).
+
+| Uç | Ne yapar | Cevap |
+|---|---|---|
+| `GET /api/demo/status` | relay ve sunucuyu yoklar (1 sn önbellek) | `200`, durum gövdesi |
+| `POST /api/demo/call` | yalnız tüm denetimler `ok` ve arama `idle` iken sunucuda `call.sh pair` başlatır | `202 {"started":true,"status":...}`; arama sürüyorsa `409`, bir denetim down ise `503`, ikisinde de `{"error":"...","status":...}` |
+| `POST /api/demo/hangup` | sunucuda `call.sh`'yi durdurur ve `channel request hangup all` | `200`, durum gövdesi |
+
+Durum gövdesi (alan adları sabit; değişirse #149 ve #150'ye yazılır):
+
+```json
+{
+  "t_ms": 1795898129336, "fake": false, "ready": true,
+  "checks": {
+    "relay":     {"state": "ok", "detail": "açık, 2 eş bağlı"},
+    "gateway_a": {"state": "ok", "detail": "gw-a relay'e bağlı"},
+    "gateway_b": {"state": "ok", "detail": "gw-b relay'e bağlı"},
+    "tunnel_a":  {"state": "ok", "detail": "sunucuda 127.0.0.1:9092 dinleniyor"},
+    "tunnel_b":  {"state": "ok", "detail": "sunucuda 127.0.0.1:9093 dinleniyor"},
+    "pbx":       {"state": "ok", "detail": "asterisk çalışıyor"}
+  },
+  "call": {"state": "idle", "detail": "arama yok"}
+}
+```
+
+- `state`: `ok` ya da `down`; `detail` kısa Türkçe neden, ekranda gösterilebilir (adres, numara, ssh hata metni
+  içermez).
+- `call.state`: `idle` (arama yok; `detail` son sonuç, ör. call.sh'nin son satırı), `dialing` (call.sh çalışıyor:
+  A çalıyor, A açınca B), `active` (sunucuda kanal açık), `unknown` (sunucuya ulaşılamıyor).
+- `ready`: tüm denetimler `ok` ve `call.state` `idle`; düğme yalnız o zaman etkin olmalı.
+- Geçitler relay'in `GET /api/stats` `peers` listesinden (bağlı geçit saniyede 4 ölçüm yollar), tüneller ve
+  Asterisk sunucuda `ss`, `asterisk -rx` ve `pgrep` ile bakılır; sunucudan yalnız sayılar döner.
+
+Kilit: bir basış iki gerçek aramadır. Kontrol süreci call.sh çalışırken, sunucuda herhangi bir kanal açıkken ya da
+sunucuda elle başlatılmış bir call.sh varken ikinci isteği `409` ile reddeder.
+
+### Sahtede deneme (santralsiz, sunucusuz)
+
+```sh
+uv run python -m kadem.gateway.demo prepare --fake    # yerel relay, geçit A ve B, kontrol --fake
+curl -s 127.0.0.1:8700/api/demo/status
+curl -s -X POST 127.0.0.1:8700/api/demo/call          # 202; hemen ikincisi 409
+curl -s -X POST 127.0.0.1:8700/api/demo/hangup
+uv run python -m kadem.gateway.demo stop
+```
+
+`--fake`'te call.sh yerine iki sahte telefon geçitleri arar (A 9092, bir saniye sonra B 9093; sessizlik ya da
+`--fake-wav`); tüneller ve Asterisk `ok` görünür, gövdede `"fake": true`.
