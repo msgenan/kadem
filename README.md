@@ -31,6 +31,14 @@ uv run python scripts/fetch_models.py  # modelleri yerel önbelleğe indirir (~3
 uvx pre-commit install                 # commit öncesi kontroller (gitleaks kurulu olmalı)
 ```
 
+**Windows notları** (RTX dizüstünde denendi, [#35](https://github.com/msgenan/kadem/issues/35)):
+- `--extra cuda` tek başına yetmez, `--extra models` de gerekir: faster-whisper cuBLAS/cuDNN'i torch'un
+  `torch/lib` klasöründen alır ve torch yoksa açık bir hata verir.
+- Kullanıcı klasörü Türkçe karakterliyse (`C:\Users\salih adıgüzzel`) Piper'ın espeak-ng verisi 8.3 kısa yol
+  ile açılır. Birimde 8.3 adları kapalıysa çalışmaz (günlükte uyarı çıkar); projeyi ASCII bir yola kur.
+- Windows'ta PyTorch'ta Triton yoktur: Mimi CUDA'da `torch.compile` olmadan koşar (CUDA graph'lar açık,
+  320 ms için encode + decode ~11 ms). Merkez açılışta Mimi'yi bir kez ısıtmalıdır (ilk çağrı ~300 ms).
+
 ## Çalıştırma
 Çalıştırma komutları her bileşen yazıldıkça burada güncellenir. Bileşenler ve aralarındaki sözleşme:
 [docs/contract.md](docs/contract.md).

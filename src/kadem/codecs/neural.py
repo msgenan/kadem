@@ -12,6 +12,8 @@ model is built.
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, nullcontext
+from importlib.util import find_spec
 from typing import Any
 
 import numpy as np
@@ -33,15 +35,26 @@ def default_device() -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
+def needs_eager(device: Any) -> bool:
+    """True when moshi's `torch.compile` cannot work: CUDA without Triton (Windows wheels)."""
+    return getattr(device, "type", str(device)) == "cuda" and find_spec("triton") is None
+
+
+def compile_guard(device: Any) -> AbstractContextManager[Any]:
+    """Context that runs moshi eagerly where compiling is impossible, else does nothing.
+
+    Unlike the `NO_TORCH_COMPILE` env var (read when moshi is imported) this works even if moshi
+    was already loaded by someone else.
+    """
+    if not needs_eager(device):
+        return nullcontext()
+    from moshi.utils.compile import no_compile
+
+    return no_compile()
+
+
 def load_mimi(device: str | None = None) -> Any:
     """Load Mimi from the Hugging Face cache (see `scripts/fetch_models.py`) in streaming mode."""
-    import os
-    import sys
-
-    if sys.platform == "win32":
-        # PyTorch has no Triton on Windows, so moshi's torch.compile fails on CUDA; run eagerly.
-        os.environ.setdefault("NO_TORCH_COMPILE", "1")
-
     import torch
     from huggingface_hub import hf_hub_download
     from moshi.models import loaders
@@ -79,7 +92,8 @@ class MimiEncoder:
         del self._buf[: n * FRAME_BYTES_PCM]
         audio = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768.0
         x = torch.from_numpy(audio).to(self._device)[None, None]
-        codes = self._model.encode(x)  # [1, K, n]
+        with compile_guard(self._device):
+            codes = self._model.encode(x)  # [1, K, n]
         return codes[0].T.cpu().tolist()
 
     def encode_frames(self, pcm: bytes) -> list[bytes]:
@@ -103,7 +117,8 @@ class MimiDecoder:
         import torch
 
         codes = torch.tensor(frames, dtype=torch.long, device=self._device).T[None]  # [1, K, n]
-        audio = self._model.decode(codes)[0, 0].float().cpu().numpy()
+        with compile_guard(self._device):
+            audio = self._model.decode(codes)[0, 0].float().cpu().numpy()
         return (np.clip(audio, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
 
     def decode_frame(self, payload: bytes) -> bytes:

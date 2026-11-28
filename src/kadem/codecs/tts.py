@@ -8,6 +8,7 @@ Piper is imported lazily; the voice comes from the Hugging Face cache (`scripts/
 
 from __future__ import annotations
 
+import logging
 import sys
 from typing import Any
 
@@ -19,6 +20,8 @@ from kadem.codecs.prosody import tts_segments
 
 PIPER_REPO = "rhasspy/piper-voices"
 DEFAULT_VOICE = "tr_TR-dfki-medium"
+
+log = logging.getLogger(__name__)
 
 
 def voice_files(voice: str) -> tuple[str, str]:
@@ -39,7 +42,24 @@ def _ascii_path(path: Any) -> str:
 
     buf = ctypes.create_unicode_buffer(32768)
     n = ctypes.windll.kernel32.GetShortPathNameW(text, buf, len(buf))  # pyright: ignore[reportAttributeAccessIssue]
-    return buf.value if n else text
+    if not n:
+        log.warning(
+            "no 8.3 short name for %r (short names may be disabled on this volume); "
+            "espeak-ng will probably fail to open its data. Install under an ASCII path.",
+            text,
+        )
+        return text
+    return buf.value
+
+
+def _espeak_kwargs() -> dict[str, Any]:
+    """`espeak_data_dir` for `PiperVoice.load`, only where the default path cannot be opened."""
+    if sys.platform != "win32":
+        return {}
+    from piper.phonemize_espeak import ESPEAK_DATA_DIR
+
+    short = _ascii_path(ESPEAK_DATA_DIR)
+    return {} if short == str(ESPEAK_DATA_DIR) else {"espeak_data_dir": short}
 
 
 class Speaker:
@@ -53,12 +73,9 @@ class Speaker:
     def voice(self) -> Any:
         if self._voice is None:
             from piper import PiperVoice
-            from piper.phonemize_espeak import ESPEAK_DATA_DIR
 
             model, config = voice_files(self.voice_name)
-            self._voice = PiperVoice.load(
-                model, config_path=config, espeak_data_dir=_ascii_path(ESPEAK_DATA_DIR)
-            )
+            self._voice = PiperVoice.load(model, config_path=config, **_espeak_kwargs())
         return self._voice
 
     def synthesize(self, text: str, length_scale: float = 1.0) -> np.ndarray:
