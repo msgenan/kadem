@@ -196,6 +196,17 @@ class Receiver:
         if self._closed:
             return
         self._closed = True
+        log.info(  # sizes and counts only (#144: dropped audio was invisible on the tour)
+            "[%s] played: %d frames in, %d lost, %d late, %d underruns, %.2f s audio dropped, "
+            "%.2f s concealed",
+            self.call_id,
+            self.frames_in,
+            self.reorder.lost,
+            self.reorder.late,
+            self.playout.underruns,
+            self.playout.dropped_bytes / 2 / PHONE_RATE,
+            self.concealed_s,
+        )
         if self._worker is not None:
             self._worker.cancel()
             with contextlib.suppress(asyncio.CancelledError):

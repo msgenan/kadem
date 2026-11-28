@@ -3,11 +3,13 @@
 A sender leg is the outbound relay call of a pair (`call_id` = `<pair>-<dir>`). It does what the
 edge does for a browser caller, with the phone leg as the microphone and no push-to-talk:
 
-- **Audio only while speaking** (owner decision K3): every 20 ms phone frame goes through the
-  streaming `Segmenter` (8 kHz) and a `StreamResampler` (8 -> 24 kHz). While the segmenter is
-  inside an utterance the 24 kHz audio feeds the tier's encoder (Opus in tier 1, Mimi in tier 2),
+- **Tier 1 sends all the time, tier 2 only while speaking** (owner decision K3, changed for tier
+  1 in #176): every 20 ms phone frame goes through the streaming `Segmenter` (8 kHz) and a
+  `StreamResampler` (8 -> 24 kHz). In tier 1 every frame feeds Opus as it comes, like a plain
+  call. In tier 2, while the segmenter is inside an utterance, the 24 kHz audio feeds Mimi,
   starting with a short pre-roll so the first syllable is kept; when the utterance ends the last
-  partial frame is padded with silence. In silence nothing is sent. Tier 3 sends no audio.
+  partial frame is padded with silence, and in silence nothing is sent. Tier 3 sends no audio.
+  The segmenter cuts the text utterances the same way in every tier.
 - **Text in every tier** (Kadem on): each utterance the segmenter cuts (at most `MAX_UTTERANCE_S`)
   is transcribed by the shared `TextChannel` (8 kHz) and sent as an `utterance` AnlamPacket with
   prosody and text only: no location, no counts and no intro between two phones. The frame carries
@@ -239,6 +241,7 @@ class SenderLeg:
         self._leg: int | None = None  # binary-frame short id from `call_accepted`
         self._tx_frames = self._tx_bytes = self._payload_last = 0
         self._settled = 0
+        self.relay_up = True  # the gateway clears it when the relay is gone: no acks to wait for
         self.utterances = 0
         self._text_tasks: set[asyncio.Task[None]] = set()
         self._ticker: asyncio.Task[None] | None = None
@@ -343,8 +346,9 @@ class SenderLeg:
         Both rates' encoders are warm on the same audio (`TwoRateOpus`), so a narrowing starts at
         the next frame, also inside speech: a widening that queues fills the relay fast, and the
         floor stream goes on without a seam (#170). A widening waits for a pause between
-        utterances, where nothing is pending. Tier 2 does the same with its codebooks (one Mimi
-        stream computes 16, #174); a tier just `entering` starts at its step at once.
+        utterances; tier 1 sends all the time (#176), so it does not wait for an empty frame.
+        Tier 2 does the same with its codebooks (one Mimi stream computes 16, #174) at a pause
+        with nothing pending; a tier just `entering` starts at its step at once.
         """
         if self.tier == 2:
             self._retune_k(entering)
@@ -354,7 +358,7 @@ class SenderLeg:
             return
         wide = self._selector.wide
         if encoder.wide != wide:
-            if wide and (self._segmenter.speaking or self._pending_pcm > 0):
+            if wide and self._segmenter.speaking:  # both streams are aligned: no frame to wait for
                 return
             encoder.wide = wide
             log.info("%s: tier 1 at %d kbps", self.call_id, encoder.bitrate // 1000)
@@ -514,7 +518,13 @@ class SenderLeg:
                     self._preroll.clear()  # audio starts with the next frame
                     return
                 self._up_wait = 0  # too short to cut: audio waits for the next utterance
-        if speaking or was:
+        if self.tier == 1:  # all the time, like a plain call (#176); the VAD only cuts the text
+            self._preroll.clear()  # every frame leaves as it comes: no pre-roll, no end padding
+            if self._hold_audio and not speaking:  # up from tier 3, nothing half heard: start now
+                self._hold_audio, self._up_wait = False, 0
+            if self._hold_audio or not await self._encode([wide], end=False):
+                self._covered = False
+        elif speaking or was:
             chunks = list(self._preroll)  # just started: the pre-roll; else only this chunk
             self._preroll.clear()
             if self._hold_audio or not await self._encode(chunks, end=not speaking):
@@ -650,7 +660,7 @@ class SenderLeg:
         """The relay ends a call at once on hangup and drops frames still in its queue."""
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(ACK_DRAIN_S):
-                while self._settled < self._seq and self.state == "connected":
+                while self._settled < self._seq and self.state == "connected" and self.relay_up:
                     await asyncio.sleep(0.02)
 
     async def _end(self, state: str, reason: str | None) -> None:
