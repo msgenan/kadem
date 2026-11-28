@@ -1,35 +1,35 @@
-/* Kadem design tokens (copy of web/center/tokens.css for the relay dashboard; the relay serves its own folder).
+/* Kadem relay dashboard tokens: "Harita" palette, ink and contour colours on warm map paper (light, for projectors).
    Sized for a 1080p projector. Change values here, nowhere else. */
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  /* neutral ramp, graphite lifted for a projector (no true black) */
-  --bg: #141517;
-  --surface: #1c1d20;
-  --raised: #26272b;
-  --sunken: #101113;
-  --line: rgba(243, 243, 241, 0.10);
-  --line-strong: rgba(243, 243, 241, 0.22);
-  --scrim: rgba(20, 21, 23, 0.72);
-  --plate: rgba(28, 29, 32, 0.96);
+  /* neutral ramp */
+  --bg: #f1ead9;
+  --surface: #f7f1e3;
+  --raised: #fbf8ef;
+  --sunken: #e4d9c1;
+  --line: rgba(42, 36, 28, 0.10);
+  --line-strong: rgba(42, 36, 28, 0.26);
+  --scrim: rgba(241, 234, 217, 0.80);
+  --plate: rgba(247, 241, 227, 0.96);
 
   /* text roles */
-  --text: #f3f3f1;
-  --text-2: #c2c2c6;
-  --muted: #9a9aa1;
-  --ink-on-color: #141517;
+  --text: #2a241c;
+  --text-2: #4d4437;
+  --muted: #675c4b;
+  --ink-on-color: #fbf8ef;
 
   /* the two sides of the comparison; "on" is also the one accent */
-  --off: #f06b5d;
-  --on: #5ab8c6;
-  --on-soft: rgba(90, 184, 198, 0.16);
+  --off: #8a4b1f;
+  --on: #1d4f91;
+  --on-soft: rgba(29, 79, 145, 0.16);
   --accent: var(--on);
 
   /* semantic */
-  --ok: #4cc38a;
-  --warn: #e9a23b;
-  --danger: #f06b5d;
-  --danger-soft: rgba(240, 107, 93, 0.14);
+  --ok: #3d6b2f;
+  --warn: #8a5a00;
+  --danger: #a3361f;
+  --danger-soft: rgba(163, 54, 31, 0.14);
 
   /* priority bands, warm sequence (4 most urgent); kept in sync with BAND_COLOR in common.js */
   --p4: #ef5b4c;
