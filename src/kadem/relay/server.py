@@ -1,0 +1,314 @@
+"""Relay server (contract section 4): peers, calls, frames and acks over links, control API."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import json
+import logging
+import random
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from kadem.relay.link import TIER_KBPS, Link, LinkConfig, Outcome
+
+log = logging.getLogger("kadem.relay")
+
+MONITOR_INTERVAL_S = 0.25
+WEB_DIR = Path(__file__).resolve().parents[3] / "web" / "relay"
+
+
+def epoch_ms() -> int:
+    return int(time.time() * 1000)
+
+
+class Peer:
+    """One connected peer. Outgoing messages go through a queue so sends never interleave."""
+
+    def __init__(self, name: str, link: str, ws: WebSocket) -> None:
+        self.name = name
+        self.link = link
+        self.ws = ws
+        self.out: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    def send(self, msg: dict[str, Any]) -> None:
+        self.out.put_nowait(msg)
+
+    async def run_writer(self) -> None:
+        try:
+            while True:
+                msg = await self.out.get()
+                await self.ws.send_text(json.dumps(msg, ensure_ascii=False))
+        except (WebSocketDisconnect, RuntimeError) as exc:
+            log.info("writer for %s stopped: %s", self.name, exc)
+
+
+@dataclass
+class Call:
+    call_id: str
+    caller: str
+    callee: str
+    link: str
+    tier: int
+    request: dict[str, Any]
+    bytes_sent: int = 0
+    delivered: int = 0
+    dropped: int = 0
+
+    def other(self, peer: str) -> str:
+        return self.callee if peer == self.caller else self.caller
+
+
+class Relay:
+    """All relay state. `handle` is synchronous; delayed deliveries use the running event loop."""
+
+    def __init__(
+        self, clock: Callable[[], int] = epoch_ms, rng: random.Random | None = None
+    ) -> None:
+        self.clock = clock
+        self.rng = rng or random.Random()
+        self.links: dict[str, Link] = {}
+        self.peers: dict[str, Peer] = {}
+        self.calls: dict[str, Call] = {}
+
+    # --- links -----------------------------------------------------------------------------
+
+    def link(self, name: str) -> Link:
+        if name not in self.links:
+            self.links[name] = Link(LinkConfig(), self.rng)
+        return self.links[name]
+
+    def stats(self) -> dict[str, Any]:
+        now = self.clock()
+        links: dict[str, Any] = {}
+        for name, link in self.links.items():
+            links[name] = {
+                **link.config.as_dict(),
+                "reserved_kbps": round(link.reserved_kbps, 3),
+                "queued_bytes": link.queued_bytes(now),
+                "calls": {
+                    c.call_id: {
+                        "tier": c.tier,
+                        "caller": c.caller,
+                        "callee": c.callee,
+                        "bytes_sent": c.bytes_sent,
+                        "delivered": c.delivered,
+                        "dropped": c.dropped,
+                    }
+                    for c in self.calls.values()
+                    if c.link == name
+                },
+            }
+        return {"t_ms": now, "links": links}
+
+    # --- peers -----------------------------------------------------------------------------
+
+    def connect(self, name: str, link: str, ws: WebSocket) -> Peer | None:
+        if name in self.peers:
+            return None
+        peer = Peer(name, link, ws)
+        self.peers[name] = peer
+        self.link(link)
+        peer.send({"type": "welcome", "peer": name, "link": link})
+        return peer
+
+    def disconnect(self, peer: Peer) -> None:
+        if self.peers.get(peer.name) is not peer:
+            return
+        del self.peers[peer.name]
+        for call in [c for c in self.calls.values() if peer.name in (c.caller, c.callee)]:
+            self._end_call(call, notify=call.other(peer.name))
+
+    def _send_to(self, name: str, msg: dict[str, Any]) -> None:
+        peer = self.peers.get(name)
+        if peer is not None:
+            peer.send(msg)
+
+    def _end_call(self, call: Call, notify: str) -> None:
+        self.calls.pop(call.call_id, None)
+        self.link(call.link).release(call.call_id)
+        self._send_to(notify, {"type": "hangup", "call_id": call.call_id})
+
+    # --- messages --------------------------------------------------------------------------
+
+    def handle(self, peer: Peer, msg: dict[str, Any]) -> None:
+        kind = msg.get("type")
+        if kind == "call_request":
+            self._call_request(peer, msg)
+        elif kind == "tier_change":
+            self._tier_change(peer, msg)
+        elif kind == "hangup":
+            call = self.calls.get(msg["call_id"])
+            if call is not None and peer.name in (call.caller, call.callee):
+                self._end_call(call, notify=call.other(peer.name))
+        elif kind == "frame":
+            self._frame(peer, msg)
+        else:
+            log.warning("peer %s sent unknown message type %r", peer.name, kind)
+
+    def _call_request(self, peer: Peer, msg: dict[str, Any]) -> None:
+        call_id = str(msg["call_id"])
+        tier = int(msg["tier"])
+        callee = str(msg["to"])
+
+        def busy(reason: str) -> None:
+            peer.send({"type": "call_busy", "call_id": call_id, "tier": tier, "reason": reason})
+
+        if tier not in TIER_KBPS:
+            return busy("bad_tier")
+        if call_id in self.calls:
+            return busy("call_id_in_use")
+        if callee not in self.peers or callee == peer.name:
+            return busy("callee_offline")
+        if not self.link(peer.link).try_reserve(call_id, tier):
+            return busy("no_capacity")
+        self.calls[call_id] = Call(call_id, peer.name, callee, peer.link, tier, msg)
+        peer.send({"type": "call_accepted", "call_id": call_id, "tier": tier})
+        self._send_to(callee, {**msg, "type": "call_incoming", "t_ms": self.clock()})
+
+    def _tier_change(self, peer: Peer, msg: dict[str, Any]) -> None:
+        call_id = str(msg["call_id"])
+        tier = int(msg["tier"])
+        call = self.calls.get(call_id)
+        if call is None or call.caller != peer.name or tier not in TIER_KBPS:
+            reason = "bad_tier" if call is not None and tier not in TIER_KBPS else "no_call"
+            peer.send({"type": "tier_busy", "call_id": call_id, "tier": tier, "reason": reason})
+            return
+        if not self.link(call.link).try_reserve(call_id, tier):
+            peer.send(
+                {"type": "tier_busy", "call_id": call_id, "tier": tier, "reason": "no_capacity"}
+            )
+            return
+        call.tier = tier
+        peer.send({"type": "tier_accepted", "call_id": call_id, "tier": tier})
+        self._send_to(call.callee, {"type": "tier_changed", "call_id": call_id, "tier": tier})
+
+    def _frame(self, peer: Peer, msg: dict[str, Any]) -> None:
+        call = self.calls.get(str(msg["call_id"]))
+        if call is None or peer.name not in (call.caller, call.callee):
+            log.debug("frame for unknown call %r from %s", msg.get("call_id"), peer.name)
+            return
+        try:
+            payload_len = len(base64.b64decode(msg.get("payload_b64", ""), validate=True))
+        except (binascii.Error, ValueError):
+            log.warning("bad payload_b64 from %s on %s", peer.name, call.call_id)
+            return
+        link = self.link(call.link)
+        now = self.clock()
+        outcome = link.send(now, payload_len)
+        call.bytes_sent += link.wire_bytes(payload_len)
+        delay_s = max(0, outcome.t_ms - now) / 1000
+        loop = asyncio.get_running_loop()
+        loop.call_later(delay_s, self._settle, peer, call, msg, outcome)
+
+    def _settle(self, sender: Peer, call: Call, msg: dict[str, Any], outcome: Outcome) -> None:
+        """At delivery (or drop) time: forward the frame and ack the sender."""
+        if outcome.delivered:
+            call.delivered += 1
+            if call.call_id in self.calls:
+                self._send_to(call.other(sender.name), {**msg, "t_recv_ms": outcome.t_ms})
+        else:
+            call.dropped += 1
+        if self.peers.get(sender.name) is sender:
+            sender.send(
+                {
+                    "type": "ack",
+                    "call_id": call.call_id,
+                    "seq": msg.get("seq"),
+                    "delivered": outcome.delivered,
+                    "t_deliver_ms": outcome.t_ms,
+                }
+            )
+
+
+class LinkUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    link_kbps: float | None = Field(default=None, gt=0)
+    latency_ms: int | None = Field(default=None, ge=0)
+    loss_pct: float | None = Field(default=None, ge=0, le=100)
+    queue_ms_max: int | None = Field(default=None, ge=0)
+    overhead_bytes: int | None = Field(default=None, ge=0)
+
+
+def create_app(relay: Relay | None = None) -> FastAPI:
+    relay = relay or Relay()
+    relay.link("main")
+    app = FastAPI(title="Kadem relay")
+    app.state.relay = relay
+
+    @app.get("/")
+    async def control_page() -> FileResponse:
+        return FileResponse(WEB_DIR / "index.html")
+
+    @app.get("/api/links")
+    async def get_links() -> dict[str, Any]:
+        return {name: link.config.as_dict() for name, link in relay.links.items()}
+
+    @app.put("/api/links/{name}")
+    async def put_link(name: str, update: LinkUpdate) -> dict[str, Any]:
+        fields = update.model_dump(exclude_none=True)
+        return relay.link(name).update(relay.clock(), **fields).as_dict()
+
+    @app.get("/api/stats")
+    async def get_stats() -> dict[str, Any]:
+        return relay.stats()
+
+    @app.websocket("/ws/monitor")
+    async def monitor(ws: WebSocket) -> None:
+        await ws.accept()
+        try:
+            while True:
+                await ws.send_text(json.dumps(relay.stats(), ensure_ascii=False))
+                await asyncio.sleep(MONITOR_INTERVAL_S)
+        except (WebSocketDisconnect, RuntimeError):
+            return
+
+    @app.websocket("/ws/peer")
+    async def peer_ws(ws: WebSocket) -> None:
+        await ws.accept()
+        try:
+            hello = json.loads(await ws.receive_text())
+        except WebSocketDisconnect:
+            return
+        except (json.JSONDecodeError, KeyError):  # KeyError: a binary message
+            hello = None
+        if not isinstance(hello, dict):
+            hello = {}
+        name, link = hello.get("peer"), hello.get("link", "main")
+        if hello.get("type") != "hello" or not isinstance(name, str) or not isinstance(link, str):
+            await ws.close(code=1008, reason="expected hello")
+            return
+        peer = relay.connect(name, link, ws)
+        if peer is None:
+            await ws.close(code=1008, reason="peer_in_use")
+            return
+        writer = asyncio.create_task(peer.run_writer())
+        try:
+            while True:
+                message = await ws.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                text = message.get("text") or ""
+                try:
+                    msg = json.loads(text)
+                    if not isinstance(msg, dict):
+                        raise TypeError("message is not a JSON object")
+                    relay.handle(peer, msg)
+                except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+                    log.warning("peer %s sent a bad message (%s): %.200s", name, exc, text)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            relay.disconnect(peer)
+            writer.cancel()
+
+    return app

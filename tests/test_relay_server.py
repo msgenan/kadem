@@ -1,0 +1,226 @@
+import base64
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketTestSession
+from starlette.websockets import WebSocketDisconnect
+
+from kadem.relay.server import create_app
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    # One TestClient context = one event loop shared by every websocket below.
+    with TestClient(create_app()) as c:
+        c.put("/api/links/main", json={"latency_ms": 0})
+        yield c
+
+
+def hello(ws: WebSocketTestSession, peer: str, link: str = "main") -> None:
+    ws.send_json({"type": "hello", "peer": peer, "link": link})
+    assert ws.receive_json() == {"type": "welcome", "peer": peer, "link": link}
+
+
+def call_request(call_id: str, tier: int = 1) -> dict[str, Any]:
+    return {
+        "type": "call_request",
+        "call_id": call_id,
+        "to": "112",
+        "tier": tier,
+        "kadem": True,
+        "live": True,
+        "caller": {"id": "mac", "label": "Canlı arayan"},
+    }
+
+
+def frame(call_id: str, seq: int, payload: bytes = b"x" * 45) -> dict[str, Any]:
+    return {
+        "type": "frame",
+        "call_id": call_id,
+        "seq": seq,
+        "tier": 1,
+        "kind": "audio",
+        "t_send_ms": 0,
+        "payload_b64": base64.b64encode(payload).decode(),
+    }
+
+
+def test_call_frames_and_acks(client: TestClient) -> None:
+    with (
+        client.websocket_connect("/ws/peer") as center,
+        client.websocket_connect("/ws/peer") as mac,
+    ):
+        hello(center, "112")
+        hello(mac, "mac")
+
+        mac.send_json(call_request("mac-1"))
+        assert mac.receive_json() == {"type": "call_accepted", "call_id": "mac-1", "tier": 1}
+        incoming = center.receive_json()
+        assert incoming["type"] == "call_incoming"
+        assert incoming["call_id"] == "mac-1" and incoming["live"] is True
+        assert incoming["caller"] == {"id": "mac", "label": "Canlı arayan"}
+        assert isinstance(incoming["t_ms"], int)
+
+        mac.send_json(frame("mac-1", 17))
+        got = center.receive_json()
+        assert got["seq"] == 17 and got["payload_b64"] == frame("mac-1", 17)["payload_b64"]
+        assert isinstance(got["t_recv_ms"], int)
+        ack = mac.receive_json()
+        assert ack["type"] == "ack" and ack["seq"] == 17 and ack["delivered"] is True
+        assert ack["t_deliver_ms"] == got["t_recv_ms"]
+
+        mac.send_json({"type": "tier_change", "call_id": "mac-1", "tier": 2})
+        assert mac.receive_json() == {"type": "tier_accepted", "call_id": "mac-1", "tier": 2}
+        assert center.receive_json() == {"type": "tier_changed", "call_id": "mac-1", "tier": 2}
+
+        stats = client.get("/api/stats").json()
+        call = stats["links"]["main"]["calls"]["mac-1"]
+        assert call["tier"] == 2 and call["bytes_sent"] == 45 and call["delivered"] == 1
+        assert stats["links"]["main"]["reserved_kbps"] == 1.1
+
+        mac.send_json({"type": "hangup", "call_id": "mac-1"})
+        assert center.receive_json() == {"type": "hangup", "call_id": "mac-1"}
+        assert client.get("/api/stats").json()["links"]["main"]["calls"] == {}
+
+
+def test_busy_when_link_is_full(client: TestClient) -> None:
+    client.put("/api/links/main", json={"link_kbps": 6})  # 90 % = 5.4 kbps < 6
+    with (
+        client.websocket_connect("/ws/peer") as center,
+        client.websocket_connect("/ws/peer") as mac,
+    ):
+        hello(center, "112")
+        hello(mac, "mac")
+        mac.send_json(call_request("mac-1", tier=1))
+        assert mac.receive_json() == {
+            "type": "call_busy",
+            "call_id": "mac-1",
+            "tier": 1,
+            "reason": "no_capacity",
+        }
+        mac.send_json(call_request("mac-2", tier=2))
+        assert mac.receive_json()["type"] == "call_accepted"
+        assert center.receive_json()["call_id"] == "mac-2"
+        mac.send_json({"type": "tier_change", "call_id": "mac-2", "tier": 1})
+        assert mac.receive_json()["type"] == "tier_busy"
+
+
+def test_lost_frame_acks_not_delivered(client: TestClient) -> None:
+    client.put("/api/links/main", json={"loss_pct": 100})
+    with (
+        client.websocket_connect("/ws/peer") as center,
+        client.websocket_connect("/ws/peer") as mac,
+    ):
+        hello(center, "112")
+        hello(mac, "mac")
+        mac.send_json(call_request("mac-1"))
+        mac.receive_json()
+        center.receive_json()
+        mac.send_json(frame("mac-1", 1))
+        ack = mac.receive_json()
+        assert ack["type"] == "ack" and ack["delivered"] is False
+        call = client.get("/api/stats").json()["links"]["main"]["calls"]["mac-1"]
+        assert call["dropped"] == 1 and call["delivered"] == 0
+
+
+def test_callee_offline_and_duplicate_peer(client: TestClient) -> None:
+    with client.websocket_connect("/ws/peer") as mac:
+        hello(mac, "mac")
+        mac.send_json(call_request("mac-1"))
+        assert mac.receive_json()["reason"] == "callee_offline"
+        with client.websocket_connect("/ws/peer") as dup:
+            dup.send_json({"type": "hello", "peer": "mac", "link": "main"})
+            with pytest.raises(WebSocketDisconnect):
+                dup.receive_json()
+
+
+def test_disconnect_hangs_up_calls(client: TestClient) -> None:
+    with client.websocket_connect("/ws/peer") as center:
+        hello(center, "112")
+        with client.websocket_connect("/ws/peer") as mac:
+            hello(mac, "mac")
+            mac.send_json(call_request("mac-1"))
+            mac.receive_json()
+            center.receive_json()
+        assert center.receive_json() == {"type": "hangup", "call_id": "mac-1"}
+        assert client.get("/api/stats").json()["links"]["main"]["reserved_kbps"] == 0
+
+
+def test_links_api_and_monitor(client: TestClient) -> None:
+    links = client.get("/api/links").json()
+    assert links["main"] == {
+        "link_kbps": 64,
+        "latency_ms": 0,
+        "loss_pct": 0,
+        "queue_ms_max": 1500,
+        "overhead_bytes": 0,
+    }
+    r = client.put("/api/links/kapali", json={"link_kbps": 12, "loss_pct": 5})
+    assert r.status_code == 200 and r.json()["link_kbps"] == 12 and r.json()["latency_ms"] == 80
+    assert set(client.get("/api/links").json()) == {"main", "kapali"}
+    assert client.put("/api/links/main", json={"link_kbps": 0}).status_code == 422
+    assert client.put("/api/links/main", json={"bogus": 1}).status_code == 422
+
+    with client.websocket_connect("/ws/monitor") as mon:
+        stats = mon.receive_json()
+        assert stats["links"]["kapali"]["link_kbps"] == 12
+        assert "queued_bytes" in stats["links"]["main"]
+
+
+def test_control_page_is_served(client: TestClient) -> None:
+    r = client.get("/")
+    assert r.status_code == 200 and "/ws/monitor" in r.text
+
+
+def test_bad_messages_keep_the_call_up(client: TestClient) -> None:
+    with (
+        client.websocket_connect("/ws/peer") as center,
+        client.websocket_connect("/ws/peer") as mac,
+    ):
+        hello(center, "112")
+        hello(mac, "mac")
+        mac.send_json(call_request("mac-1"))
+        mac.receive_json()
+        center.receive_json()
+        mac.send_text("[1, 2]")  # valid JSON, not an object
+        mac.send_text("not json")
+        mac.send_bytes(b"\x00\x01")
+        mac.send_json({"type": "call_request", "call_id": "mac-2"})  # missing fields
+        mac.send_json(frame("mac-1", 1))
+        assert center.receive_json()["seq"] == 1
+        assert mac.receive_json()["type"] == "ack"
+
+
+def test_bad_hello_is_closed(client: TestClient) -> None:
+    for first in ("[]", "not json", b"\x00"):
+        with client.websocket_connect("/ws/peer") as ws:
+            if isinstance(first, bytes):
+                ws.send_bytes(first)
+            else:
+                ws.send_text(first)
+            with pytest.raises(WebSocketDisconnect) as exc:
+                ws.receive_json()
+            assert exc.value.code == 1008
+
+
+def test_callee_frames_and_hangup_reach_caller(client: TestClient) -> None:
+    client.put("/api/links/main", json={"latency_ms": 50})
+    with (
+        client.websocket_connect("/ws/peer") as center,
+        client.websocket_connect("/ws/peer") as mac,
+    ):
+        hello(center, "112")
+        hello(mac, "mac")
+        mac.send_json(call_request("mac-1"))
+        mac.receive_json()
+        before = center.receive_json()["t_ms"]
+        center.send_json(frame("mac-1", 5))
+        got = mac.receive_json()
+        assert got["seq"] == 5 and got["t_recv_ms"] - before >= 50
+        assert center.receive_json()["type"] == "ack"
+        center.send_json({"type": "tier_change", "call_id": "mac-1", "tier": 2})
+        assert center.receive_json()["reason"] == "no_call"  # only the caller changes tier
+        center.send_json({"type": "hangup", "call_id": "mac-1"})
+        assert mac.receive_json() == {"type": "hangup", "call_id": "mac-1"}
