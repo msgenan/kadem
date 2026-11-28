@@ -25,6 +25,7 @@ from statistics import fmean, median
 
 HISTORY_MS = 45_000  # settled frames kept: TAIL tier-2 frames take 33 s
 TAIL = 100  # frames in the loss count
+RECENT = 3  # newest deliveries in `recent_ms`: one late frame alone is jitter, not a queue
 TIMEOUT_MS = 2500  # the relay acks within queue_ms_max (1500) + latency; later means lost
 
 
@@ -42,9 +43,11 @@ class Settled:
 class Sample:
     """Link statistics. `delay_ms` and `trend_ms` are None without deliveries in the window.
 
-    `delay_ms` is the median delay over the lowest one seen in the call. `trend_ms` is the mean
-    delay of the newer half of the deliveries (by send time) minus that of the older half: positive
-    while a queue builds up, negative while it drains. `tail_lost` of the newest `tail_frames`
+    `delay_ms` is the median delay over the lowest one seen in the call. `recent_ms` is the same for
+    the newest `RECENT` deliveries only (by send time), so a queue that started building a moment
+    ago shows up before it moves the median. `trend_ms` is the mean delay of the newer half of the
+    deliveries (by send time) minus that of the older half: positive while a queue builds up,
+    negative while it drains. `tail_lost` of the newest `tail_frames`
     frames (up to `tail`, any age within the history) were lost.
     """
 
@@ -53,6 +56,7 @@ class Sample:
     goodput_kbps: float = 0.0
     loss: float = 0.0
     delay_ms: float | None = None
+    recent_ms: float | None = None
     trend_ms: float | None = None
     in_flight: int = 0
     tail_frames: int = 0
@@ -68,6 +72,7 @@ class Sample:
             "goodput_kbps": r(self.goodput_kbps),
             "loss_pct": r(self.loss * 100),
             "delay_ms": r(self.delay_ms),
+            "recent_ms": r(self.recent_ms),
             "trend_ms": r(self.trend_ms),
             "in_flight": self.in_flight,
         }
@@ -133,6 +138,7 @@ class LinkMeter:
             goodput_kbps=sum(s.nbytes for s in ok) * 8 / window,  # 1 kbps = 1 bit/ms
             loss=1 - len(ok) / len(rows),
             delay_ms=median(delays) - base if delays else None,
+            recent_ms=median(delays[-RECENT:]) - base if delays else None,
             trend_ms=trend,
             in_flight=len(self._flight),
             tail_frames=len(tail),
