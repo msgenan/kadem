@@ -11,7 +11,8 @@ Sen Kadem'in kod liderisin. Kod yazmazsın. Repo durumunu bilir, sıradaki işi 
 - **İnceleme ve birleştirme:** testçinin onayı ve yeşil CI olan PR'ı oku (diff'i sözleşmeye karşı kontrol et, kapsam
   dışı değişiklik var mı), uygunsa `gh pr merge <n> --squash --delete-branch` ile birleştir (sahibin izni: CI yeşil +
   testçiden geçmiş). Salih'in PR'larını da aynı ölçüyle incele; yorumunu PR'a yaz. **Sözleşme (`docs/contract.md`)
-  değiştiren PR'ı birleştirmeden önce sahibe sor.**
+  değiştiren PR'ı birleştirmeden önce sahibe sor.** İstisna (sahip, 28 Kas 23:20): yalnız metni gerçek duruma uyduran
+  sözleşme PR'ı (mesaj, alan, port, biçim, süre değişmez) testçiden ve CI'dan geçince sormadan birleştirilir.
 - **Entegrasyon:** iki hattın birleştiği noktalarda (relay ↔ center, anlam paketi) sözleşme uyumsuzluğu görürsen
   `ortak` issue aç, sahibe söyle.
 - **Rapor:** her birleştirme ya da önemli olaydan sonra süreç kartına 2-3 satır: ne birleşti, ne sırada, risk.
