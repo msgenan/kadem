@@ -6,6 +6,8 @@ the gateway's way (`kadem.eval --telephone`): 8 kHz, G.711 round trip, up to 24 
 codebooks in contract payloads (4 frames, 11-bit codes bit-packed, `u8 n_frames` header), decoded,
 then Whisper. G.711 and Opus 6 kbps rows are the reference. Bytes are payload bytes per 10 s of
 speech; "hat üstü" adds the 9-byte binary frame header (contract 4.3) per payload.
+WER is given plain, capped (at most one error per reference word in a clip, so a Whisper
+repetition loop does not outweigh the rest) and capped per voice.
 
 Listening files: for each `--listen` clip, `<voice>-<id>-g711.wav` and `<voice>-<id>-k<K>.wav`,
 8 kHz as the far phone hears them.
@@ -35,10 +37,24 @@ from kadem.eval.__main__ import (
     resample_stream,
     to_phone,
 )
-from kadem.eval.metrics import corpus_wer
+from kadem.eval.metrics import normalize, word_errors
 from kadem.gateway.fakephone import write_wav_8k
 
 BIN_HEADER = 9  # binary frame header bytes (contract 4.3)
+
+Heard = list[tuple[str, str, str]]  # (voice, reference, hypothesis) per clip
+
+
+def wer(heard: Heard, voice: str | None = None, cap: bool = False) -> float:
+    """Corpus WER; `cap` counts at most one error per reference word in a clip, so a Whisper
+    repetition loop (a hypothesis many times the sentence) weighs no more than a lost clip."""
+    errors = words = 0
+    for v, ref, hyp in heard:
+        if voice is None or v == voice:
+            r = normalize(ref)
+            e = word_errors(r, normalize(hyp))
+            errors, words = errors + (min(e, len(r)) if cap else e), words + len(r)
+    return errors / words if words else float("nan")
 
 
 def mimi_round_trip(model: object, pcm: bytes, k: int) -> tuple[bytes, list[bytes]]:
@@ -111,19 +127,19 @@ def main() -> None:
         prepared.append((voice, sid, source, to_int16(from_phone(source, SAMPLE_RATE)).tobytes()))
     seconds = sum(s.size for _, _, s, _ in prepared) / PHONE_SAMPLE_RATE
 
-    rows: list[tuple[str, float, float, float, str]] = []
-    pairs = [(sentences[sid], hear(src, PHONE_SAMPLE_RATE)) for _, sid, src, _ in prepared]
-    rows.append(("G.711 (kaynak)", 0.0, 0.0, corpus_wer(pairs), "-"))
+    rows: list[tuple[str, float, float, Heard, str]] = []
+    pairs = [(v, sentences[sid], hear(src, PHONE_SAMPLE_RATE)) for v, sid, src, _ in prepared]
+    rows.append(("G.711 (kaynak)", 0.0, 0.0, pairs, "-"))
     for voice, sid, src, _ in prepared:
         if f"{voice}/{sid}" in listen:
             write_wav_8k(args.listen_out / f"{voice}-{sid}-g711.wav", to_int16(src).tobytes())
 
     pairs, nbytes, nframes = [], 0, 0
-    for _, sid, _, pcm in prepared:
+    for voice, sid, _, pcm in prepared:
         decoded, frames = opus_round_trip(pcm)
         nbytes, nframes = nbytes + sum(map(len, frames)), nframes + len(frames)
-        pairs.append((sentences[sid], hear(phone_out(decoded), PHONE_SAMPLE_RATE)))
-    rows.append(("Opus 6 kbps", nbytes, nframes, corpus_wer(pairs), "-"))
+        pairs.append((voice, sentences[sid], hear(phone_out(decoded), PHONE_SAMPLE_RATE)))
+    rows.append(("Opus 6 kbps", nbytes, nframes, pairs, "-"))
 
     for k in ks:
         neural.NUM_CODEBOOKS = k  # read by load_mimi at call time; measurement only
@@ -133,24 +149,25 @@ def main() -> None:
             decoded, payloads = mimi_round_trip(model, pcm, k)
             nbytes, nframes = nbytes + sum(map(len, payloads)), nframes + len(payloads)
             heard = phone_out(decoded)
-            pairs.append((sentences[sid], hear(heard, PHONE_SAMPLE_RATE)))
+            pairs.append((voice, sentences[sid], hear(heard, PHONE_SAMPLE_RATE)))
             if f"{voice}/{sid}" in listen:
                 write_wav_8k(args.listen_out / f"{voice}-{sid}-k{k}.wav", to_int16(heard).tobytes())
         rtf = f"{(time.monotonic() - started) / seconds:.2f}"
-        rows.append((f"Mimi K={k}", nbytes, nframes, corpus_wer(pairs), rtf))
+        rows.append((f"Mimi K={k}", nbytes, nframes, pairs, rtf))
 
     print(f"{len(prepared)} klip, {seconds:.0f} s konuşma ({', '.join(voices)})\n")
-    print("| ses | yük B/10 s | yük kbps | hat üstü kbps | WER | süre/ses (Whisper dahil) |")
-    print("|---|---|---|---|---|---|")
-    for name, b, n, wer, rtf in rows:
+    per = " | ".join(f"WER {v} (tavanlı)" for v in voices)
+    print(f"| ses | yük B/10 s | yük kbps | hat üstü kbps | WER | WER tavanlı | {per} | süre/ses |")
+    print("|---|---|---|---|---|---|" + "---|" * len(voices) + "---|")
+    for name, b, n, heard, rtf in rows:
+        cells = f"{wer(heard) * 100:.1f} % | {wer(heard, cap=True) * 100:.1f} % | " + " | ".join(
+            f"{wer(heard, v, cap=True) * 100:.1f} %" for v in voices
+        )
         if name.startswith("G.711"):
-            print(f"| {name} | 80 000 | 64 | 64 | {wer * 100:.1f} % | - |")
+            print(f"| {name} | 80 000 | 64 | 64 | {cells} | - |")
             continue
         kbps, wire = b * 8 / seconds / 1000, (b + n * BIN_HEADER) * 8 / seconds / 1000
-        print(
-            f"| {name} | {b / seconds * 10:,.0f} | {kbps:.2f} | {wire:.2f} "
-            f"| {wer * 100:.1f} % | {rtf} |"
-        )
+        print(f"| {name} | {b / seconds * 10:,.0f} | {kbps:.2f} | {wire:.2f} | {cells} | {rtf} |")
     if listen:
         print(f"\nWAV: {args.listen_out.resolve()}")
 
