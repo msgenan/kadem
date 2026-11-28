@@ -269,3 +269,12 @@ def test_busy_notice_only_reaches_a_connected_callee(client: TestClient) -> None
         notice = center.receive_json()  # the first message the center sees is this one
         assert notice["type"] == "call_busy_notice" and notice["call_id"] == "mac-3"
         assert notice["reason"] == "bad_tier"
+
+
+def test_dashboard_is_served(client: TestClient) -> None:
+    page = client.get("/dashboard")
+    assert page.status_code == 200
+    assert "Kadem · canlı ölçüm" in page.text
+    for name in ("dashboard.js", "dashboard.css", "tokens.css"):
+        assert client.get(f"/dashboard/{name}").status_code == 200
+    assert client.get("/dashboard/server.py").status_code == 404

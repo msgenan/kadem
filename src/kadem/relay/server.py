@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -24,6 +24,7 @@ log = logging.getLogger("kadem.relay")
 
 MONITOR_INTERVAL_S = 0.25
 WEB_DIR = Path(__file__).resolve().parents[3] / "web" / "relay"
+DASHBOARD_ASSETS = ("dashboard.css", "dashboard.js", "tokens.css")
 
 
 def epoch_ms() -> int:
@@ -253,6 +254,16 @@ def create_app(relay: Relay | None = None) -> FastAPI:
     @app.get("/")
     async def control_page() -> FileResponse:
         return FileResponse(WEB_DIR / "index.html")
+
+    @app.get("/dashboard")
+    async def dashboard_page() -> FileResponse:
+        return FileResponse(WEB_DIR / "dashboard.html")
+
+    @app.get("/dashboard/{name}")
+    async def dashboard_asset(name: str) -> FileResponse:
+        if name not in DASHBOARD_ASSETS:
+            raise HTTPException(404)
+        return FileResponse(WEB_DIR / name)
 
     @app.get("/api/links")
     async def get_links() -> dict[str, Any]:
