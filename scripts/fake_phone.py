@@ -3,7 +3,10 @@
   loop WAV OUT   a fake phone says WAV through a `PhoneLeg`; the echo it hears goes to OUT
   serve          AudioSocket echo server on 127.0.0.1: logs each call's UUID and audio frames
                  per second; dial its extension from a phone (or use `dial`) to hear yourself
-  dial WAV OUT   play the PBX: call a running AudioSocket server with WAV, record the reply
+  dial WAV OUT   play the PBX: call a running AudioSocket server with WAV, record the reply;
+                 logs how long the call lasted and how much audio came back. Less audio than
+                 call time means the gateway skipped playout slots (its event loop stalled,
+                 see `skipped` in its `call down` line), not that the phone hung up early.
 
 The port comes from `KADEM_GATEWAY_AUDIO_PORT` (default 9092) unless `--port` is given.
 
@@ -55,9 +58,11 @@ async def run_serve(port: int | None) -> None:
 
 
 async def run_dial(wav: Path, out: Path, port: int | None) -> None:
+    started = time.monotonic()
     received = await dial_audiosocket(read_wav_8k(wav), port=port)
+    call_s = time.monotonic() - started
     write_wav_8k(out, received)
-    log.info("received %.1f s, wrote %s", len(received) / 16_000, out)
+    log.info("call %.1f s, received %.1f s, wrote %s", call_s, len(received) / 16_000, out)
 
 
 def main() -> None:

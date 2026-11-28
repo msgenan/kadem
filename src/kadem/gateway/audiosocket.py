@@ -4,6 +4,8 @@ A message is `type` (u8), `length` (u16 big-endian), `payload`. The PBX sends th
 (`0x01`, 16 bytes), then 8 kHz signed linear audio (`0x10`) both ways, and `0x00` on hangup or
 `0xff` on error. Other types (DTMF, other sample rates) are ignored. The gateway writes one 20 ms
 audio message every 20 ms, silence when it has nothing to play, so the PBX's timing stays steady.
+After a stall of the event loop it does not burst; the 20 ms slots it missed are counted
+(`frames_skipped`) and logged with the caller frames it had to drop when the call goes down.
 """
 
 import asyncio
@@ -99,7 +101,9 @@ class AudioSocketLeg:
         self._closed = False
         self._ignored: set[int] = set()
         self.frames_in = 0
-        self.frames_dropped = 0
+        self.frames_dropped = 0  # caller frames the gateway did not take in time
+        self.frames_out = 0
+        self.frames_skipped = 0  # 20 ms slots the write loop missed (event loop stalled)
         self._tasks = (
             asyncio.create_task(self._read_loop()),
             asyncio.create_task(self._write_loop()),
@@ -169,8 +173,10 @@ class AudioSocketLeg:
                 del self._outbox[:FRAME_BYTES]
                 self._writer.write(encode(KIND_AUDIO, frame))
                 await self._writer.drain()
+                self.frames_out += 1
                 due += FRAME_S
-                if due < loop.time() - 10 * FRAME_S:  # stalled (laptop asleep): restart, no burst
+                if (behind := loop.time() - due) > 10 * FRAME_S:  # stalled: restart, no burst
+                    self.frames_skipped += int(behind / FRAME_S)
                     due = loop.time()
                 await asyncio.sleep(max(0.0, due - loop.time()))
         except ConnectionError as exc:
@@ -223,10 +229,12 @@ async def serve(
             await leg.hangup()
             await leg.wait_closed()
             log.info(
-                "leg %s: call down, %d frames in, %d dropped",
+                "leg %s: call down, %d frames in, %d dropped, %d out, %d skipped",
                 leg_id,
                 leg.frames_in,
                 leg.frames_dropped,
+                leg.frames_out,
+                leg.frames_skipped,
             )
 
     return await asyncio.start_server(on_connect, host, audio_port() if port is None else port)
