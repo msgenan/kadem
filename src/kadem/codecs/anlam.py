@@ -152,7 +152,10 @@ def encode(fields: AnlamFields) -> bytes:
     body = bytearray()
     if (loc := fields.location) is not None:
         flags |= FLAG_LOCATION
-        body += struct.pack(">ii", loc.lat_e5, loc.lon_e5)
+        try:
+            body += struct.pack(">ii", loc.lat_e5, loc.lon_e5)
+        except struct.error as exc:
+            raise ValueError(f"location out of int32 range: {loc}") from exc
     if (c := fields.counts) is not None:
         flags |= FLAG_COUNTS
         body += bytes(
@@ -172,8 +175,11 @@ def encode(fields: AnlamFields) -> bytes:
         body += _pack_bits(p.emphasis)
     if fields.text is not None:
         flags |= FLAG_TEXT
+        raw = fields.text.encode()
+        if len(raw) > MAX_TEXT_BYTES:
+            raise ValueError(f"text longer than MAX_TEXT_BYTES: {len(raw)}")
         if fields.text_codec == TEXT_UTF8:
-            data = fields.text.encode()
+            data = raw
         elif fields.text_codec == TEXT_DEFLATE:
             data = compress_text(fields.text)
         else:

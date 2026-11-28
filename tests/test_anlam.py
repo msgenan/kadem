@@ -4,6 +4,7 @@ import zlib
 import pytest
 
 from kadem.codecs.anlam import (
+    MAX_TEXT_BYTES,
     PRESET_DICT_V1,
     TEXT_DEFLATE,
     TEXT_UTF8,
@@ -134,6 +135,8 @@ def test_preset_dictionary_helps() -> None:
         b"\x01\x02\x00\x00\x00\x00\xff",  # trailing byte
         b"\x01\x08\x07abc",  # unknown text codec
         bytes((1, 0b1000, TEXT_DEFLATE)) + b"\xff\xff",  # bad deflate
+        bytes((1, 0b1000, TEXT_DEFLATE)),  # deflate codec with no data
+        bytes((1, 0b1000, TEXT_UTF8)) + b"\xff\xfe",  # invalid UTF-8
     ],
 )
 def test_decode_rejects_bad_packets(payload: bytes) -> None:
@@ -144,3 +147,29 @@ def test_decode_rejects_bad_packets(payload: bytes) -> None:
 def test_preset_dictionary_is_frozen() -> None:
     digest = hashlib.sha256(PRESET_DICT_V1).hexdigest()
     assert digest == "0002532adb31442e0cd150f0188653b97e8203b52ad61370b693b395345adf5c"
+
+
+@pytest.mark.parametrize("codec", [TEXT_UTF8, TEXT_DEFLATE])
+def test_empty_text_round_trip(codec: int) -> None:
+    fields = AnlamFields(text="", text_codec=codec)
+    assert decode(encode(fields)) == fields
+
+
+def test_decode_rejects_inflate_bomb() -> None:
+    comp = zlib.compressobj(level=9, wbits=-15, zdict=PRESET_DICT_V1)
+    bomb = comp.compress(b"\0" * 1_000_000) + comp.flush()
+    with pytest.raises(ValueError):
+        decode(bytes((1, 0b1000, TEXT_DEFLATE)) + bomb)
+
+
+@pytest.mark.parametrize("codec", [TEXT_UTF8, TEXT_DEFLATE])
+def test_text_size_limit_is_symmetric(codec: int) -> None:
+    fields = AnlamFields(text="a" * MAX_TEXT_BYTES, text_codec=codec)
+    assert decode(encode(fields)) == fields
+    with pytest.raises(ValueError):
+        encode(AnlamFields(text="a" * (MAX_TEXT_BYTES + 1), text_codec=codec))
+
+
+def test_location_out_of_int32_is_value_error() -> None:
+    with pytest.raises(ValueError):
+        encode(AnlamFields(location=Location(lat_e5=2**31, lon_e5=0)))
