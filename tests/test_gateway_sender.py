@@ -7,6 +7,7 @@ import dataclasses
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
@@ -215,24 +216,12 @@ async def test_dial_carries_the_pair_fields(relay: MemoryRelay) -> None:
     await r.close()
 
 
-async def test_a_talk_spurt_starts_with_a_short_pre_roll(relay: MemoryRelay) -> None:
-    """The far side plays a whole spurt as late as its pre-roll is long (#144): 60 ms + onset."""
-    r = await rig(relay)
-    await until(lambda: r.leg.state == "connected")
-    await say(r.leg, silence(1.0), speech(0.3))  # still speaking: no hangover, no flush yet
-    audio = relay.frames("audio")
-    # 120 ms of pre-roll (60 ms before the onset, the 60 ms onset) + the 240 ms after it, in
-    # 60 ms Opus frames; the old 210 ms pre-roll made 7 frames
-    assert round(sender_mod.AUDIO_PAD_S + ONSET_S, 3) == 0.12
-    assert len(audio) == 6
-    await r.close()
-
-
-async def test_audio_only_while_speaking_and_one_text_packet(relay: MemoryRelay) -> None:
+async def test_tier1_sends_all_the_time_like_a_plain_call(relay: MemoryRelay) -> None:
+    """#176: no VAD gating in tier 1, so the far side never hears the line switch on and off."""
     r = await rig(relay)
     await until(lambda: r.leg.state == "connected")
     await say(r.leg, silence(1.0))
-    assert relay.of_type("frame") == []  # silence sends nothing
+    assert len(relay.frames("audio")) == 16  # silence too: 1.0 s in 60 ms frames, 40 ms pending
 
     await say(r.leg, speech(1.0), silence(1.0))
     await until(lambda: len(relay.frames("utterance")) == 1)
@@ -243,12 +232,36 @@ async def test_audio_only_while_speaking_and_one_text_packet(relay: MemoryRelay)
     )
     decoder = OpusDecoder()
     played = sum(len(decoder.decode_frame(rc.frame_payload(f))) for f in audio) / 2 / 24_000
-    assert 1.0 <= played <= 1.9  # the speech with its pre-roll and hangover, not the silences
+    assert played == pytest.approx(3.0, abs=0.02)  # everything that was said, no pre-roll
+    assert r.leg._preroll == deque()  # pyright: ignore[reportPrivateUsage]
 
     packet = anlam.decode(rc.frame_payload(relay.frames("utterance")[0]))
     assert packet.text == TEXT and packet.prosody is not None
     assert packet.location is None and packet.counts is None
     assert relay.frames("intro") == []
+    await r.close()
+
+
+async def test_tier2_sends_only_while_speaking_with_a_short_pre_roll(relay: MemoryRelay) -> None:
+    """Tier 2 keeps the VAD gating (K3); a spurt starts with 60 ms + the onset of pre-roll (#144),
+    which the far side plays the whole spurt late by."""
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+    await say(r.leg, speech(0.6))
+    await until(lambda: r.leg.tier == 2)
+    relay.drop = False
+    await say(r.leg, silence(1.0))  # the utterance ends (hangover), its last frame is padded
+    sent = len(relay.frames("audio"))
+    assert r.leg._pending_pcm == 0  # pyright: ignore[reportPrivateUsage]
+    await say(r.leg, silence(1.0))
+    assert len(relay.frames("audio")) == sent  # silence sends nothing in tier 2
+    await say(r.leg, speech(0.3))  # still speaking: no hangover, no flush yet
+    # 120 ms of pre-roll (60 ms before the onset, the 60 ms onset) + the 240 ms after it:
+    # one 320 ms Mimi payload out, 40 ms pending
+    assert round(sender_mod.AUDIO_PAD_S + ONSET_S, 3) == 0.12
+    assert len(relay.frames("audio")) == sent + 1
+    assert r.leg._pending_pcm == round(0.04 * 48_000)  # pyright: ignore[reportPrivateUsage]
     await r.close()
 
 
@@ -259,7 +272,10 @@ async def test_echo_gate_keeps_the_far_side_out(relay: MemoryRelay) -> None:
     gate.played(0.0, 10.0)  # the far side is being played into this phone
     await say(r.leg, speech(1.0), silence(1.0))
     await asyncio.sleep(0.05)
-    assert relay.of_type("frame") == [] and r.whisper.calls == 0
+    assert relay.frames("utterance") == [] and r.whisper.calls == 0
+    decoder = OpusDecoder()  # tier 1 goes on sending (#176), but the echo leaves as silence
+    pcm = b"".join(decoder.decode_frame(rc.frame_payload(f)) for f in relay.frames("audio"))
+    assert pcm and np.abs(np.frombuffer(pcm, dtype="<i2")).max() < 100
     await r.close()
 
 
