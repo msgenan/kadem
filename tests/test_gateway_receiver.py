@@ -1,4 +1,5 @@
 import asyncio
+import time
 from typing import Any
 
 import numpy as np
@@ -182,3 +183,17 @@ async def test_run_writes_one_frame_every_20ms() -> None:
     frames = len(phone.played) // FRAME_BYTES
     assert len(phone.played) % FRAME_BYTES == 0
     assert LEAD_FRAMES + 12 <= frames <= LEAD_FRAMES + 17  # 15 ticks in 0.3 s
+
+
+async def test_close_during_a_slow_mimi_load_gives_the_model_back() -> None:
+    def slow_load() -> FakeModel:
+        time.sleep(0.2)
+        return FakeModel()
+
+    pool = MimiPool(size=1, load=slow_load)
+    rx = Receiver(FakePhone(b""), mimi=pool)
+    await rx.handle(rc.frame("p-a-b", 0, 2, "audio", b"\0" * 10, t_send_ms=0))
+    await asyncio.sleep(0.05)  # the worker is inside acquire
+    await rx.close()
+    assert pool.in_use == 0
+    assert pool.acquire() is not None

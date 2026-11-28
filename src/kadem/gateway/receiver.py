@@ -79,6 +79,7 @@ class Receiver:
         self._mimi_failed = False
         self._queue: asyncio.Queue[Frame] = asyncio.Queue()
         self._worker: asyncio.Task[None] | None = None
+        self._inflight: asyncio.Future[Any] | None = None  # model call running in a thread
         self._closed = False
         self.frames_in = 0
         self.concealed_s = 0.0
@@ -136,6 +137,9 @@ class Receiver:
             self._worker.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._worker
+        if self._inflight is not None:  # a thread may still hold the model: let it finish first
+            with contextlib.suppress(Exception):
+                await self._inflight
         self.playout.clear()
         if self._mimi_model is not None and self.mimi is not None:
             self.mimi.release(self._mimi_model)
@@ -191,7 +195,7 @@ class Receiver:
             decoder = await self._decoder()
             if decoder is None:
                 return
-            pcm = await asyncio.to_thread(decoder.decode_frame, frame.payload)
+            pcm = await self._in_thread(decoder.decode_frame, frame.payload)
         else:
             return
         self.concealed_s += len(gap) / 2 / SAMPLE_RATE
@@ -205,10 +209,10 @@ class Receiver:
                 self._mimi_failed = True
             else:
                 try:
-                    self._mimi_model = await asyncio.to_thread(self.mimi.acquire)
+                    await self._in_thread(self._acquire, self.mimi)
                     if self._mimi_model is None:
                         raise RuntimeError("every Mimi model is in use")
-                    self._mimi_decoder = await asyncio.to_thread(_mimi_decoder, self._mimi_model)
+                    self._mimi_decoder = await self._in_thread(_mimi_decoder, self._mimi_model)
                 except Exception as exc:
                     log.warning("[%s] no Mimi, tier 2 is spoken from text: %s", self.call_id, exc)
                     if self._mimi_model is not None:
@@ -216,6 +220,15 @@ class Receiver:
                         self._mimi_model = None
                     self._mimi_failed = True
         return self._mimi_decoder
+
+    def _acquire(self, pool: MimiPool) -> None:
+        # Stored in the thread itself, so a close during a slow load still gives the model back.
+        self._mimi_model = pool.acquire()
+
+    async def _in_thread(self, fn: Callable[..., Any], *args: Any) -> Any:
+        """`fn` in a thread; a cancelled caller leaves it running and `close` waits for it."""
+        self._inflight = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+        return await asyncio.shield(self._inflight)
 
     async def _speak(self, text: str, prosody: Prosody | None) -> None:
         if self.speaker is None:
