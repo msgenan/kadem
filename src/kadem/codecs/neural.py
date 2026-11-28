@@ -1,0 +1,103 @@
+# pyright: reportMissingImports=false
+"""Tier 2 codec: Mimi neural codec, streaming (contract sections 2 and 3).
+
+Audio is PCM s16le, mono, 24 kHz. Mimi turns every 80 ms (1920 samples) into 8 codes of 11 bits.
+One contract frame payload is `FRAMES_PER_PAYLOAD` Mimi frames (320 ms) packed by
+`kadem.codecs.bitpack` (45 bytes, 1.125 kbps).
+
+Encoder and decoder each hold their own model in streaming mode, so they keep state across calls
+like `OpusEncoder`/`OpusDecoder`. `torch` and `moshi` are optional extras, imported only when a
+model is built.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from kadem.codecs.bitpack import FRAMES_PER_PAYLOAD, NUM_CODEBOOKS, pack_codes, unpack_codes
+
+SAMPLE_RATE = 24_000
+FRAME_SAMPLES = 1920  # 80 ms
+FRAME_BYTES_PCM = FRAME_SAMPLES * 2
+PAYLOAD_BYTES_PCM = FRAME_BYTES_PCM * FRAMES_PER_PAYLOAD  # 320 ms of PCM per tier-2 frame
+MIMI_REPO = "kyutai/moshiko-pytorch-bf16"
+MIMI_WEIGHTS = "tokenizer-e351c8d8-checkpoint125.safetensors"
+
+
+def default_device() -> str:
+    """CUDA when present (Windows RTX), otherwise CPU (on Apple Silicon CPU beats MPS here)."""
+    import torch
+
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def load_mimi(device: str | None = None) -> Any:
+    """Load Mimi from the Hugging Face cache (see `scripts/fetch_models.py`) in streaming mode."""
+    import torch
+    from huggingface_hub import hf_hub_download
+    from moshi.models import loaders
+
+    torch.set_grad_enabled(False)
+    model = loaders.get_mimi(
+        hf_hub_download(MIMI_REPO, MIMI_WEIGHTS),
+        device=device or default_device(),
+        num_codebooks=NUM_CODEBOOKS,
+    )
+    if int(model.frame_size) != FRAME_SAMPLES:
+        raise RuntimeError(f"unexpected Mimi frame size {model.frame_size}")
+    model.streaming_forever(1)
+    return model
+
+
+class MimiEncoder:
+    """Buffers PCM of any length and emits tier-2 payloads of `FRAMES_PER_PAYLOAD` Mimi frames."""
+
+    def __init__(self, device: str | None = None, model: Any = None) -> None:
+        self._model = model if model is not None else load_mimi(device)
+        self._device = next(self._model.parameters()).device
+        self._buf = bytearray()
+        self._pending: list[list[int]] = []
+
+    def encode(self, pcm: bytes) -> list[list[int]]:
+        """Feed PCM s16le mono 24 kHz; return 8 codes per Mimi frame completed by this call."""
+        import torch
+
+        self._buf += pcm
+        n = len(self._buf) // FRAME_BYTES_PCM
+        if n == 0:
+            return []
+        chunk = bytes(self._buf[: n * FRAME_BYTES_PCM])
+        del self._buf[: n * FRAME_BYTES_PCM]
+        audio = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768.0
+        x = torch.from_numpy(audio).to(self._device)[None, None]
+        codes = self._model.encode(x)  # [1, K, n]
+        return codes[0].T.cpu().tolist()
+
+    def encode_frames(self, pcm: bytes) -> list[bytes]:
+        """Like `encode`, but groups frames into contract payloads; leftovers wait for later."""
+        self._pending.extend(self.encode(pcm))
+        payloads: list[bytes] = []
+        while len(self._pending) >= FRAMES_PER_PAYLOAD:
+            payloads.append(pack_codes(self._pending[:FRAMES_PER_PAYLOAD]))
+            del self._pending[:FRAMES_PER_PAYLOAD]
+        return payloads
+
+
+class MimiDecoder:
+    """Decodes one tier-2 payload to PCM s16le mono 24 kHz (1920 samples per Mimi frame)."""
+
+    def __init__(self, device: str | None = None, model: Any = None) -> None:
+        self._model = model if model is not None else load_mimi(device)
+        self._device = next(self._model.parameters()).device
+
+    def decode_codes(self, frames: list[list[int]]) -> bytes:
+        import torch
+
+        codes = torch.tensor(frames, dtype=torch.long, device=self._device).T[None]  # [1, K, n]
+        audio = self._model.decode(codes)[0, 0].float().cpu().numpy()
+        return (np.clip(audio, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+
+    def decode_frame(self, payload: bytes) -> bytes:
+        return self.decode_codes(unpack_codes(payload))
