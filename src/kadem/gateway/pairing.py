@@ -17,6 +17,7 @@ no I/O and no clock of its own, so every rule here is tested without a relay or 
 
 from __future__ import annotations
 
+import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -121,8 +122,12 @@ class Pair:
 
 
 def clock_id(name: str) -> str:
-    """`a-153402`: the gateway's name and the local time (contract 8.3 example)."""
-    return f"{name}-{time.strftime('%H%M%S')}"
+    """`a-153402-7f3c9a1e`: the gateway's name, the local time and a random suffix.
+
+    The seal derives its key from the pair id and its nonce from direction and seq, so a pair id
+    must never repeat; the time alone repeats every day and within one second.
+    """
+    return f"{name}-{time.strftime('%H%M%S')}-{secrets.token_hex(4)}"
 
 
 class Pairing:

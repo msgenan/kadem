@@ -1,5 +1,7 @@
 """Gateway pairing state machine (contract 8.3): meet-me in both orders, hangup, busy, sink."""
 
+import re
+import time
 from typing import Any
 
 import pytest
@@ -16,6 +18,7 @@ from kadem.gateway.pairing import (
     Reject,
     Route,
     Sink,
+    clock_id,
 )
 
 PAIR = "a-153402"
@@ -382,3 +385,18 @@ def test_relay_loss_drops_a_leg_that_had_no_phone() -> None:
     b.incoming(first_leg(), 0.0)
     assert b.reset() == [] and b.pairs == {}
     assert b.tick(WAIT_LEG_S) == []
+
+
+def test_two_pairs_in_the_same_second_get_different_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "strftime", lambda _fmt: "153402")  # same second, any day
+    ids = {clock_id("a") for _ in range(100)}
+    assert len(ids) == 100
+    assert all(re.fullmatch(r"a-153402-[0-9a-f]{8}", i) for i in ids)
+
+
+def test_fresh_gateways_do_not_repeat_a_pair_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "strftime", lambda _fmt: "153402")
+    route = Route("201", "call", dial="202")
+    dials = [Pairing("a", "b", route).phone_up("201", 0.0)[0] for _ in range(2)]
+    assert isinstance(dials[0], Dial) and isinstance(dials[1], Dial)
+    assert dials[0].pair != dials[1].pair
