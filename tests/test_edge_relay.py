@@ -378,7 +378,13 @@ async def test_tier3_call_sends_intro_and_utterance_but_no_audio(relay: FakeRela
     await edge.handle_text({"type": "tier", "tier": 3})
     assert page.last["pick"] == 3
     await edge.handle_text({"type": "call", "kadem": True})
-    await until(lambda: page.last["last_kind"] == "intro" and frames(relay, "intro"))
+    await until(
+        lambda: (
+            page.last["last_kind"] == "intro"
+            and relay.of_type("call_request")
+            and frames(relay, "intro")
+        )
+    )
     (req,) = relay.of_type("call_request")
     assert req["tier"] == 3 and req["kadem"] is True
     (intro,) = frames(relay, "intro")
