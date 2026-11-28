@@ -1,0 +1,206 @@
+import base64
+import json
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+
+from kadem.center.live import LiveHub
+from kadem.center.state import CenterState, Report
+from kadem.center.view import BusyNotice, caller_key, incidents, side_counters
+from kadem.codecs import anlam
+
+LAT, LON = 40.97901, 28.72553
+
+
+@dataclass
+class R:
+    call_id: str
+    kadem: bool
+    link: str = "acik"
+    live: bool = False
+    tier: int = 3
+    t_call_ms: int = 1_000
+    t_first_info_ms: int | None = None
+    lat: float | None = None
+    lon: float | None = None
+    people: int | None = None
+    injured: int | None = None
+    trapped: int | None = None
+    hazards: int = 0
+    text: str = ""
+    label: str = ""
+    reached: bool = True
+
+
+def test_caller_key_strips_redial_counter() -> None:
+    assert caller_key("lg-kapali-c01-3") == "lg-kapali-c01"
+    assert caller_key("mac-1") == "mac"
+    assert caller_key("c05") == "c05"
+    assert caller_key("-1") == "-1"
+    assert caller_key("lg-acik-c01-x") == "lg-acik-c01-x"
+
+
+def test_side_counters_split_by_kadem_and_count_busy_callers() -> None:
+    reports = [
+        R("lg-kapali-c01-3", kadem=False, link="kapali", t_call_ms=10_000, t_first_info_ms=14_000),
+        R("lg-acik-c01-1", kadem=True, t_call_ms=1_000, t_first_info_ms=1_400, live=False),
+        R("mac-1", kadem=True, link="main", t_call_ms=2_000, t_first_info_ms=2_200, live=True),
+        R("lg-acik-c02-1", kadem=True, reached=False),
+    ]
+    busy = [
+        BusyNotice("lg-kapali-c01-1", "kapali", 0),  # c01 redialled twice, then got through
+        BusyNotice("lg-kapali-c01-2", "kapali", 5_000),
+        BusyNotice("lg-kapali-c02-1", "kapali", 1_000),  # c02 never got through
+        BusyNotice("lg-kapali-c02-2", "kapali", 6_000),
+        BusyNotice("x-1", "elsewhere", 0),  # unknown link, no report: not on either side
+    ]
+    s = side_counters(reports, busy)
+    off, on = s["off"], s["on"]
+    assert off["callers"] == 2 and off["calls"] == 1 and off["reached"] == 1
+    assert off["busy"] == 1 and off["busy_signals"] == 4
+    # first info is measured from the first dial (t=0), not from the accepted call (t=10 s)
+    assert off["first_info_ms"] == [14_000] and off["first_info_median_ms"] == 14_000
+    assert on["callers"] == 3 and on["reached"] == 2 and on["busy"] == 0 and on["live"] == 1
+    assert on["first_info_ms"] == [200, 400] and on["first_info_median_ms"] == 300
+
+
+def test_busy_side_falls_back_to_link_names_and_reports_on_the_link() -> None:
+    s = side_counters([], [BusyNotice("a-1", "kapali", 0), BusyNotice("b-1", "acik", 0)])
+    assert s["off"]["busy"] == 1 and s["on"]["busy"] == 1
+    # a Kadem-on caller busy on tier 1 that then got tier 3 is not busy
+    s = side_counters([R("b-2", kadem=True, link="x")], [BusyNotice("b-1", "x", 0)])
+    assert s["on"]["busy"] == 0 and s["on"]["busy_signals"] == 1
+    assert s["off"] == {**s["off"], "callers": 0, "busy": 0, "first_info_median_ms": None}
+
+
+def test_incidents_merge_per_side_sorted_by_priority_with_parts() -> None:
+    near = 0.0002  # ~20 m
+    reports = [
+        R("a-1", kadem=True, lat=LAT, lon=LON, trapped=1, text="Yelkovan Sokak 14 çöktü"),
+        R("b-1", kadem=True, lat=LAT + near, lon=LON, injured=2, label="Arayan B", live=True),
+        R("c-1", kadem=True, lat=LAT + 0.01, lon=LON, trapped=4, hazards=anlam.Hazard.GAS),
+        R("d-1", kadem=True, lat=LAT + 0.02, lon=LON, reached=False),  # not reached: left out
+        R("e-1", kadem=False, link="kapali", label="Arayan E"),  # Kadem off: no location
+    ]
+    out = incidents(reports)
+    assert [i["side"] for i in out] == ["off", "on", "on"]
+    off, top, second = out
+    assert top["report_ids"] == ["c-1"] and top["id"].startswith("on-")
+    assert top["priority_parts"] == {
+        "trapped": 120.0,
+        "injured": 0.0,
+        "hazards": 8.0,
+        "reports": 6.0,
+    }
+    assert top["priority"] == 134.0
+    assert second["report_ids"] == ["a-1", "b-1"] and second["reports"] == 2
+    assert second["live"] and second["labels"] == ["Arayan B"]
+    assert second["text"] == "Yelkovan Sokak 14 çöktü"
+    assert off["lat"] is None and off["report_ids"] == ["e-1"] and off["id"].startswith("off-")
+    assert len({i["id"] for i in out}) == 3
+
+
+def _incoming(call_id: str, kadem: bool, link: str, live: bool = False) -> dict[str, Any]:
+    return {
+        "type": "call_incoming",
+        "call_id": call_id,
+        "tier": 1,
+        "kadem": kadem,
+        "live": live,
+        "caller": {"id": call_id, "label": "Canlı arayan"},
+        "link": link,
+        "t_ms": 1_000,
+    }
+
+
+def _frame(call_id: str, kind: str, payload: bytes, tier: int = 1) -> dict[str, Any]:
+    return {
+        "type": "frame",
+        "call_id": call_id,
+        "tier": tier,
+        "kind": kind,
+        "t_recv_ms": 1_200,
+        "payload_b64": base64.b64encode(payload).decode(),
+    }
+
+
+INTRO = anlam.encode(
+    anlam.AnlamFields(
+        location=anlam.Location(lat_e5=4_097_901, lon_e5=2_872_553),
+        counts=anlam.Counts(people=3, injured=1, trapped=2, hazards=anlam.Hazard(0)),
+    )
+)
+
+
+def test_state_counts_busy_notices_and_snapshot_has_sides_and_incidents() -> None:
+    s = CenterState()
+    notice = {"type": "call_busy_notice", "link": "kapali", "t_ms": 500}
+    s.handle({**notice, "call_id": "lg-kapali-c01-1", "reason": "no_capacity"}, now_ms=0)
+    s.handle({**notice, "call_id": "lg-kapali-c02-1", "reason": "callee_offline"}, now_ms=0)
+    s.handle(_incoming("lg-acik-c01-1", kadem=True, link="acik"), now_ms=0)
+    s.handle(_frame("lg-acik-c01-1", "intro", INTRO), now_ms=0)
+    snap = s.snapshot()
+    assert snap["links"]["kapali"]["busy"] == 1  # a hard failure is not "line busy"
+    assert snap["sides"]["off"]["busy"] == 1 and snap["sides"]["on"]["reached"] == 1
+    assert [i["side"] for i in snap["incidents"]] == ["on"]
+    assert snap["incidents"][0]["trapped"] == 2
+    s.reset()
+    assert s.snapshot()["sides"]["off"]["busy_signals"] == 0 and s.busy_notices == []
+
+
+def test_live_sink_sees_only_live_calls() -> None:
+    s = CenterState()
+    seen: list[tuple[str, str, int]] = []
+    s.live_sink = lambda report, kind, tier, payload: seen.append((report.call_id, kind, tier))
+    s.handle(_incoming("mac-1", kadem=True, link="main", live=True), now_ms=0)
+    s.handle(_incoming("lg-acik-c01-1", kadem=True, link="acik"), now_ms=0)
+    s.handle(_frame("mac-1", "intro", INTRO), now_ms=0)
+    s.handle(_frame("lg-acik-c01-1", "intro", INTRO), now_ms=0)
+    assert seen == [("mac-1", "intro", 1)]
+
+    def boom(*_: object) -> None:
+        raise RuntimeError("view gone")
+
+    s.live_sink = boom
+    s.handle(_frame("mac-1", "intro", INTRO), now_ms=0)  # must not raise
+    assert s.reports["mac-1"].reached
+
+
+def _report() -> Report:
+    return Report(
+        call_id="mac-1", caller_id="mac", link="main", kadem=True, live=True, tier=1, t_call_ms=0
+    )
+
+
+def test_live_hub_text_and_tier2_unavailable_once() -> None:
+    hub = LiveHub()
+    hub.sink(_report(), "intro", 1, INTRO)
+    text = hub.queue.get_nowait()
+    assert isinstance(text, str)
+    msg = json.loads(text)
+    assert msg["type"] == "text" and msg["kind"] == "intro" and msg["trapped"] == 2
+    assert msg["lat"] == pytest.approx(40.97901)
+    hub.sink(_report(), "audio", 2, bytes([4]) + b"\0" * 44)
+    hub.sink(_report(), "audio", 2, bytes([4]) + b"\0" * 44)
+    note = hub.queue.get_nowait()
+    assert isinstance(note, str) and json.loads(note)["type"] == "audio_unavailable"
+    assert hub.queue.empty()
+
+
+def test_live_hub_decodes_tier1_opus_to_pcm() -> None:
+    from kadem.codecs.opus import OpusEncoder
+
+    enc = OpusEncoder()
+    pcm_in = b"\0\1" * 480 * 3  # 60 ms of 24 kHz mono s16le
+    packets = enc.encode_frames(pcm_in)
+    assert packets
+    hub = LiveHub()
+    for payload in packets:
+        hub.sink(_report(), "audio", 1, payload)
+    out = b""
+    while not hub.queue.empty():
+        item = hub.queue.get_nowait()
+        assert isinstance(item, bytes)
+        out += item
+    assert len(out) % 2 == 0 and len(out) > 0

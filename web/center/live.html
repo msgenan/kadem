@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kadem · 112 merkezi · canlı arama</title>
+<link rel="stylesheet" href="/static/center.css">
+<style>
+  main.live { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; gap: 1rem; padding: .8rem 1.2rem 1rem; min-height: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.2rem; display: flex; flex-direction: column; gap: .8rem; min-height: 0; }
+  .call-head { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+  .call-head h2 { margin: 0; font-size: 1.6rem; }
+  .tier { font-size: 1rem; padding: .25rem .7rem; border-radius: 5px; background: var(--panel-2); }
+  .tier[data-t="1"] { border-left: 4px solid #3b82f6; } .tier[data-t="2"] { border-left: 4px solid #a855f7; } .tier[data-t="3"] { border-left: 4px solid var(--on); }
+  .transcript { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: .7rem; min-height: 0; }
+  .utt { font-size: 1.75rem; line-height: 1.35; }
+  .utt small { display: block; font-size: .8rem; color: var(--muted); margin-bottom: .1rem; }
+  .utt:last-child { color: #fff; } .utt:not(:last-child) { color: var(--muted); }
+  dl.fields { display: grid; grid-template-columns: auto 1fr; gap: .55rem 1rem; margin: 0; font-size: 1.15rem; }
+  dl.fields dt { color: var(--muted); }
+  dl.fields dd { margin: 0; font-weight: 600; }
+  .note { color: var(--muted); font-size: .95rem; }
+  .incident { background: var(--panel-2); border-radius: 6px; padding: .7rem .9rem; border-left: 4px solid var(--pc, var(--p1)); }
+  .incident b.big { font-size: 1.8rem; color: var(--pc, var(--p1)); }
+  .audio-row { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+  .meter { flex: 1; min-width: 8rem; height: 10px; background: #0006; border-radius: 5px; overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--on); transition: width .1s; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>112 merkezi <small>Canlı arama</small></h1>
+  <span class="spacer"></span>
+  <span id="relay" class="pill">Aktarıcı: bekleniyor</span>
+  <span id="ws" class="pill">Durum: bağlanıyor</span>
+  <span id="wsl" class="pill">Ses akışı: bağlanıyor</span>
+  <a class="button" href="/panel">Karşılaştırma paneli</a>
+</header>
+<div id="banner" class="banner" hidden></div>
+<main class="live">
+  <section class="card">
+    <div class="call-head">
+      <span class="chip live" id="live-chip" hidden>CANLI</span>
+      <h2 id="who">Canlı arama bekleniyor</h2>
+      <span class="tier" id="tier" hidden></span>
+    </div>
+    <div class="transcript" id="transcript"><div class="empty" id="empty">Merkeze bağlanılıyor…</div></div>
+  </section>
+  <section class="card">
+    <h3 style="margin:0">Anlam paketi</h3>
+    <dl class="fields">
+      <dt>Konum</dt><dd id="f-loc">—</dd>
+      <dt>Kişi</dt><dd id="f-people">—</dd>
+      <dt>Enkaz altında</dt><dd id="f-trapped">—</dd>
+      <dt>Yaralı</dt><dd id="f-injured">—</dd>
+      <dt>Tehlike</dt><dd id="f-hazards">—</dd>
+      <dt>İlk bilgi</dt><dd id="f-first">—</dd>
+    </dl>
+    <h3 style="margin:.4rem 0 0">Olay</h3>
+    <div id="incident" class="note">Arama henüz bir olaya katılmadı.</div>
+    <h3 style="margin:.4rem 0 0">Ses</h3>
+    <div class="audio-row">
+      <button id="audio-btn" type="button">Sesi aç</button>
+      <div class="meter"><i id="meter"></i></div>
+    </div>
+    <div id="audio-note" class="note">Tarayıcı sesi ancak tıklamayla başlatır.</div>
+  </section>
+</main>
+<script src="/static/common.js"></script>
+<script src="/static/live.js"></script>
+</body>
+</html>

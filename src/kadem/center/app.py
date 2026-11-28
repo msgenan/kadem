@@ -1,4 +1,4 @@
-"""Center HTTP/WebSocket app (contract 6.2): state API, panel push, reset, temporary list page."""
+"""Center HTTP/WebSocket app (contract 6.2): state API, panel push, live call, reset, pages."""
 
 from __future__ import annotations
 
@@ -13,7 +13,9 @@ from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
+from kadem.center.live import LiveHub
 from kadem.center.relay_client import monotonic_ms, run_relay_client
 from kadem.center.state import CenterState
 
@@ -32,6 +34,9 @@ def create_app(
     state = state or CenterState()
     relay_url = relay_url or os.environ.get("KADEM_RELAY_URL", DEFAULT_RELAY_URL)
     panels: set[WebSocket] = set()
+    listeners: set[WebSocket] = set()
+    hub = LiveHub()
+    state.live_sink = hub.sink
 
     async def push_loop() -> None:
         """Close quiet utterances and push the snapshot to every panel when something changed."""
@@ -48,10 +53,23 @@ def create_app(
                 sent = state.version
             await asyncio.sleep(PUSH_INTERVAL_S)
 
+    async def live_loop() -> None:
+        """Fan the live call's PCM and text out to every `/ws/live` listener."""
+        while True:
+            item = await hub.queue.get()
+            for ws in list(listeners):
+                try:
+                    if isinstance(item, bytes):
+                        await ws.send_bytes(item)
+                    else:
+                        await ws.send_text(item)
+                except (WebSocketDisconnect, RuntimeError):
+                    listeners.discard(ws)
+
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         stop = asyncio.Event()
-        tasks = [asyncio.create_task(push_loop())]
+        tasks = [asyncio.create_task(push_loop()), asyncio.create_task(live_loop())]
         if connect_relay:
             tasks.append(asyncio.create_task(run_relay_client(relay_url, state, stop=stop)))
         try:
@@ -71,8 +89,11 @@ def create_app(
 
     @app.get("/panel")
     async def panel_page() -> FileResponse:
-        # Temporary list page; the comparison panel replaces it in #16.
-        return FileResponse(WEB_DIR / "index.html")
+        return FileResponse(WEB_DIR / "panel.html")
+
+    @app.get("/live")
+    async def live_page() -> FileResponse:
+        return FileResponse(WEB_DIR / "live.html")
 
     @app.get("/api/state")
     async def get_state() -> dict[str, Any]:
@@ -81,6 +102,7 @@ def create_app(
     @app.post("/api/reset")
     async def reset() -> dict[str, Any]:
         state.reset()
+        hub.reset()
         return state.snapshot()
 
     @app.websocket("/ws/panel")
@@ -96,4 +118,17 @@ def create_app(
         finally:
             panels.discard(ws)
 
+    @app.websocket("/ws/live")
+    async def live_ws(ws: WebSocket) -> None:
+        await ws.accept()
+        listeners.add(ws)
+        try:
+            while True:
+                await ws.receive_text()
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            listeners.discard(ws)
+
+    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return app

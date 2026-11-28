@@ -56,3 +56,18 @@ def test_panel_websocket_pushes_changes(client: TestClient, state: CenterState) 
 def test_panel_page_served(client: TestClient) -> None:
     resp = client.get("/panel")
     assert resp.status_code == 200 and "112 merkezi" in resp.text
+
+
+def test_live_page_and_vendored_leaflet_served(client: TestClient) -> None:
+    assert "Canlı arama" in client.get("/live").text
+    panel = client.get("/panel").text
+    assert "/static/vendor/leaflet/leaflet.js" in panel and "unpkg" not in panel
+    for path in ("/static/vendor/leaflet/leaflet.js", "/static/vendor/leaflet/leaflet.css"):
+        assert client.get(path).status_code == 200
+    for path in ("/static/panel.js", "/static/live.js", "/static/common.js", "/static/center.css"):
+        assert client.get(path).status_code == 200
+
+
+def test_live_ws_accepts_listener(client: TestClient) -> None:
+    with client.websocket_connect("/ws/live") as ws:
+        ws.send_text("hi")
