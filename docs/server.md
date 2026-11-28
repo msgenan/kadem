@@ -40,6 +40,20 @@ kendi makinesinden ekler:
 Aşağıdaki komutlarda `ssh root@<sunucu>` yazan yerde anahtarı verin:
 `ssh -i ~/.ssh/kadem_server -o IdentitiesOnly=yes root@<sunucu>` (Windows'ta `$env:USERPROFILE\.ssh\kadem_server`).
 
+### Yalnız tünel anahtarı (Windows)
+
+Windows makinesinin yalnız tünel açması yeterlidir; kabuk gerekmez. Onun açık anahtarını yukarıdaki `cat >>`
+komutuyla değil, sunucuda `~/.ssh/authorized_keys` dosyasına başına kısıt koyarak ekleyin (tek satır):
+
+```
+restrict,port-forwarding,permitopen="127.0.0.1:8800",command="/bin/false" ssh-ed25519 AAAA... kadem-windows
+```
+
+Bu anahtarla yalnız `-L 8800:127.0.0.1:8800` tüneli açılır; `restrict` diğer yönlendirmeleri ve terminali kapatır,
+`command="/bin/false"` kabuk ve komutu keser (`-N` komut çalıştırmadığı için tünel etkilenmez).
+Doğrulama (1. bölümdeki `... true` komutu bu anahtarla çalışmaz, beklenen budur): 3. bölümdeki tünel komutu açık
+kalmalı. Bu anahtarla 2., 5. ve 6. bölümler yapılamaz; onları kabuk erişimi olan Mac yapar.
+
 ## 2. Sunucuda ilk kurulum (bir kez)
 
 ```sh
