@@ -332,3 +332,53 @@ def test_paired_legs_do_not_time_out() -> None:
     a, b = up_pair()
     assert a.tick(1e6) == [] and b.tick(1e6) == []
     assert PAIR in a.pairs and PAIR in b.pairs
+
+
+# --- malformed input and leftovers -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "msg",
+    [
+        {},
+        {"type": "call_incoming"},
+        {"call_id": A_B, "live": True, "pair": 5, "dir": "a-b", "dial": "202"},
+        {"call_id": A_B, "live": "yes", "dir": "a-b", "dial": "202"},
+    ],
+)
+def test_malformed_incoming_is_sunk_not_rung(msg: dict[str, Any]) -> None:
+    b = gw_b()
+    b.phone_up("p2", 0.0)
+    actions = b.incoming(msg, 1.0)
+    assert len(actions) == 1 and isinstance(actions[0], Sink)
+    assert b.pairs == {} and "p2" in b.waiting
+
+
+@pytest.mark.parametrize("dial", [202, None, ""])
+def test_first_leg_with_a_bad_dial_is_rejected(dial: Any) -> None:
+    b = gw_b()
+    b.phone_up("p2", 0.0)
+    assert b.incoming(first_leg() | {"dial": dial}, 1.0) == [Reject(A_B)]
+    assert b.pairs == {} and "p2" in b.waiting
+
+
+def test_hangup_on_a_sunk_leg_is_forgotten() -> None:
+    b = gw_b()
+    b.incoming(incoming("load-1", live=False), 0.0)
+    assert b.in_hangup("load-1") == [] and b.sinks == set()
+    assert b.in_hangup("load-1") == []
+
+
+def test_timed_out_leg_is_not_answered_by_a_later_phone() -> None:
+    b = gw_b()
+    b.incoming(first_leg(), 0.0)
+    b.tick(WAIT_LEG_S)
+    assert b.phone_up("p2", WAIT_LEG_S + 1) == [] and "p2" in b.waiting
+    assert b.incoming(first_leg(), WAIT_LEG_S + 2) == [Reject(A_B)]  # same pair id, already used
+
+
+def test_relay_loss_drops_a_leg_that_had_no_phone() -> None:
+    b = gw_b()
+    b.incoming(first_leg(), 0.0)
+    assert b.reset() == [] and b.pairs == {}
+    assert b.tick(WAIT_LEG_S) == []
