@@ -107,7 +107,7 @@ systemctl daemon-reload
 systemctl enable --now kadem-relay     # açılışta da kalkar; çökerse 2 sn sonra yeniden başlar
 ```
 
-`KADEM_RELAY_HOST=127.0.0.1` şarttır: relay'in varsayılanı `0.0.0.0`'dır.
+Relay'in varsayılanı zaten `127.0.0.1`'dir; `KADEM_RELAY_HOST=127.0.0.1` satırı bunu açıkça sabitler, kaldırmayın.
 
 ### Sunucuda doğrulama
 
@@ -187,6 +187,7 @@ ssh root@<sunucu> timedatectl             # "System clock synchronized: yes" olm
 
 ## 8. Geri dönüş: relay Mac'te
 
-Ağ 22'yi keserse ya da sunucuya ulaşılamazsa: tünelleri kapatın, Mac'te `uv run python -m kadem.relay` başlatın,
-Windows'ta `KADEM_RELAY_URL=ws://<mac-ip>:8800` verin (iki makine aynı ağda ve birbirini görüyor olmalı; yoksa
+Ağ 22'yi keserse ya da sunucuya ulaşılamazsa: tünelleri kapatın, Mac'te
+`KADEM_RELAY_HOST=0.0.0.0 uv run python -m kadem.relay` başlatın (varsayılan yalnız `127.0.0.1`; Windows'un bağlanması
+için ağa açık olmalı, demodan sonra kapatın), Windows'ta `KADEM_RELAY_URL=ws://<mac-ip>:8800` verin (iki makine aynı ağda ve birbirini görüyor olmalı; yoksa
 telefon hotspot'u).

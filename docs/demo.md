@@ -359,7 +359,8 @@ Kendi seslerimizle kaydedince tabloyu yeniden üretin; sunumdaki sayılar gerçe
 - **Tünel düştü.** Tünel penceresinde komutu yeniden çalıştırın. Merkez relay'e kendisi yeniden bağlanır; arayan
   sayfasını yenileyin ("aktarıcı yok" yazıyorsa).
 - **Sunucuya ulaşılamıyor ya da ağ 22'yi kesiyor.** Relay Mac'te (`docs/server.md` 8): tünelleri kapatın, Mac'te
-  `uv run python -m kadem.relay` (varsayılan `0.0.0.0:8800`, macOS güvenlik duvarı sorarsa izin verin), Windows'ta
+  `KADEM_RELAY_HOST=0.0.0.0 uv run python -m kadem.relay` (varsayılan yalnız `127.0.0.1:8800`'dür; Windows'un
+  bağlanması için ağa açmak gerekir, macOS güvenlik duvarı sorarsa izin verin, demodan sonra relay'i kapatın), Windows'ta
   `$env:KADEM_RELAY_URL = "ws://<mac-ip>:8800"` ile merkezi ve yük üreticiyi yeniden başlatın. Linkler varsayılandır;
   Sahne 2'nin linklerini yeniden kurun.
 - **Merkez `112` olarak bağlanamıyor (`peer_in_use`).** Bir dinleyici ya da ikinci merkez açık; kapatın.
