@@ -1,4 +1,4 @@
-"""Edge against a fake relay: hello/welcome, call accept/busy, tier-1 frames, acks, hangup."""
+"""Edge against a fake relay: calls, busy, tier frames, acks, hangup, intro and utterance."""
 
 from __future__ import annotations
 
@@ -14,14 +14,24 @@ import pytest
 from fastapi.testclient import TestClient
 from websockets.asyncio.server import ServerConnection, serve
 
+from kadem.codecs import anlam
+from kadem.codecs.anlam import Location
+from kadem.codecs.neural import PAYLOAD_BYTES_PCM
 from kadem.codecs.opus import SAMPLE_RATE, OpusDecoder, OpusEncoder
+from kadem.codecs.stt import Transcriber, Transcript, Word
+from kadem.edge import meaning
 from kadem.edge import relay_client as rc
-from kadem.edge.app import FRAME_PCM_BYTES, CallState, EdgeSession, create_app
+from kadem.edge.app import FRAME_PCM_BYTES, CallState, EdgeSession, create_app, default_encoder
+from kadem.edge.meaning import TextChannel, intro_packet, utterance_fields
 
 
 @dataclass
 class FakeRelay:
     busy: str | None = None
+    tier_busy: str | None = None
+    ack_delay: float = 0.0  # like the real relay, which acks after latency + queue wait
+    acked: int = 0
+    acked_at_hangup: int | None = None
     received: list[dict[str, Any]] = field(default_factory=list)
     url: str = ""
     conn: ServerConnection | None = None
@@ -40,9 +50,28 @@ class FakeRelay:
                     else {"type": "call_accepted"}
                 )
                 await ws.send(json.dumps({**reply, "call_id": msg["call_id"], "tier": msg["tier"]}))
+            elif msg["type"] == "tier_change":
+                reply = (
+                    {"type": "tier_busy", "reason": self.tier_busy}
+                    if self.tier_busy
+                    else {"type": "tier_accepted"}
+                )
+                await ws.send(json.dumps({**reply, "call_id": msg["call_id"], "tier": msg["tier"]}))
             elif msg["type"] == "frame":
                 ack = {"type": "ack", "call_id": msg["call_id"], "seq": msg["seq"]}
-                await ws.send(json.dumps({**ack, "delivered": True, "t_deliver_ms": 0}))
+                ack |= {"delivered": True, "t_deliver_ms": 0}
+                if self.ack_delay:
+                    asyncio.get_running_loop().call_later(
+                        self.ack_delay, lambda a=ack: asyncio.ensure_future(self._ack(ws, a))
+                    )
+                else:
+                    await self._ack(ws, ack)
+            elif msg["type"] == "hangup":
+                self.acked_at_hangup = self.acked
+
+    async def _ack(self, ws: ServerConnection, ack: dict[str, Any]) -> None:
+        self.acked += 1
+        await ws.send(json.dumps(ack))
 
     def of_type(self, kind: str) -> list[dict[str, Any]]:
         return [m for m in self.received if m["type"] == kind]
@@ -234,3 +263,225 @@ def test_page_and_worklet_are_served() -> None:
     assert page.status_code == 200 and "Bas-konuş" in page.text
     worklet = client.get("/static/audio-worklet.js")
     assert worklet.status_code == 200 and "kadem-capture" in worklet.text
+
+
+# --- text side channel (contract 3 and 5): intro, utterance, tier picking, tier 3 ----------
+
+TEXT = "Atatürk Caddesi 14 numarada bina çöktü, 3 kişi enkaz altında, yardım edin."
+HERE = Location(lat_e5=4098100, lon_e5=2872150)
+
+
+class FakeWhisper:
+    def __init__(self, text: str = TEXT) -> None:
+        self.text = text
+        self.calls = 0
+
+    def transcribe(self, audio16k: np.ndarray) -> tuple[str, list[Word]]:
+        self.calls += 1
+        return self.text, []
+
+
+class FakeMimi:
+    """Stands in for the tier-2 encoder: one 45-byte payload per 320 ms of PCM."""
+
+    def __init__(self) -> None:
+        self.buf = 0
+
+    def encode_frames(self, pcm: bytes) -> list[bytes]:
+        self.buf += len(pcm)
+        n, self.buf = divmod(self.buf, PAYLOAD_BYTES_PCM)
+        return [b"\x04" + bytes(44)] * n
+
+
+def encoders(tier: int):
+    return FakeMimi() if tier == 2 else default_encoder(tier)
+
+
+def session(relay: FakeRelay, whisper: FakeWhisper | None = None) -> tuple[Browser, EdgeSession]:
+    page = Browser()
+    text = TextChannel(Transcriber(backend=whisper or FakeWhisper()))
+    edge = EdgeSession(
+        page.send_json, page.send_bytes, relay.url, text=text, make_encoder=encoders, location=HERE
+    )
+    return page, edge
+
+
+async def speak(edge: EdgeSession, seconds: float = 1.0) -> None:
+    await edge.handle_text({"type": "ptt", "down": True})
+    pcm = tone(seconds)
+    for i in range(0, len(pcm), 960):
+        await edge.handle_pcm(pcm[i : i + 960])
+    await edge.handle_text({"type": "ptt", "down": False})
+
+
+def frames(relay: FakeRelay, kind: str) -> list[dict]:
+    return [f for f in relay.of_type("frame") if f["kind"] == kind]
+
+
+# --- pure packet builders --------------------------------------------------------------------
+
+
+def test_intro_has_location_and_unknown_counts_only() -> None:
+    out = anlam.decode(intro_packet(HERE))
+    assert out.location == HERE
+    assert out.counts == anlam.Counts()  # nothing said yet: every count unknown
+    assert out.prosody is None and out.text is None
+
+
+def test_utterance_fields_fill_every_section() -> None:
+    audio = (np.sin(np.arange(24_000) / 24_000 * 2 * np.pi * 200) * 0.3).astype(np.float32)
+    fields = utterance_fields(Transcript(TEXT, (), audio), HERE)
+    payload = anlam.encode(fields)
+    out = anlam.decode(payload)
+    assert out.location == HERE and out.text == TEXT
+    assert out.counts is not None and out.counts.trapped == 3
+    assert out.prosody is not None and len(out.prosody.emphasis) == len(TEXT.split())
+    assert len(payload) <= 200  # contract 5 target
+
+
+def test_caller_location_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("KADEM_CALLER_LAT", raising=False)
+    monkeypatch.delenv("KADEM_CALLER_LON", raising=False)
+    assert meaning.caller_location() == Location(4098100, 2872150)
+    monkeypatch.setenv("KADEM_CALLER_LAT", "40.97918")
+    monkeypatch.setenv("KADEM_CALLER_LON", "28.7256")
+    assert meaning.caller_location() == Location(4097918, 2872560)
+
+
+async def test_text_channel_drops_silence_and_model_errors() -> None:
+    whisper = FakeWhisper()
+    channel = TextChannel(Transcriber(backend=whisper))
+    assert await channel.utterance(bytes(48_000), HERE) is None  # silence never reaches Whisper
+    assert whisper.calls == 0
+
+    class Broken:
+        def transcribe(self, audio16k: np.ndarray) -> tuple[str, list[Word]]:
+            raise RuntimeError("model gone")
+
+    assert await TextChannel(Transcriber(backend=Broken())).utterance(tone(1.0), HERE) is None
+
+
+# --- edge session ----------------------------------------------------------------------------
+
+
+async def test_tier3_call_sends_intro_and_utterance_but_no_audio(relay: FakeRelay) -> None:
+    page, edge = session(relay)
+    await edge.handle_text({"type": "tier", "tier": 3})
+    assert page.last["pick"] == 3
+    await edge.handle_text({"type": "call", "kadem": True})
+    await until(lambda: page.last["last_kind"] == "intro")
+    (req,) = relay.of_type("call_request")
+    assert req["tier"] == 3 and req["kadem"] is True
+    (intro,) = frames(relay, "intro")
+    assert intro["tier"] == 3 and anlam.decode(rc.frame_payload(intro)).location == HERE
+
+    await speak(edge)
+    await until(lambda: page.last["utterances"] == 1)
+    assert not frames(relay, "audio")  # tier 3: the phone sends no audio at all
+    (utt,) = frames(relay, "utterance")
+    payload = rc.frame_payload(utt)
+    assert anlam.decode(payload).text == TEXT
+    assert page.last["last_bytes"] == len(payload) and page.last["last_text"] == TEXT
+    assert page.last["text_bytes"] == len(payload) + len(rc.frame_payload(intro))
+    assert page.last["bytes_sent"] == page.last["text_bytes"]
+    assert [f["seq"] for f in relay.of_type("frame")] == [1, 2]
+    await edge.close()
+
+
+async def test_tier1_kadem_on_sends_text_beside_the_audio(relay: FakeRelay) -> None:
+    page, edge = session(relay)
+    await edge.handle_text({"type": "call", "kadem": True})
+    await until(lambda: page.last["last_kind"] == "intro")
+    await speak(edge)
+    await until(lambda: page.last["utterances"] == 1)
+    assert frames(relay, "audio") and all(f["tier"] == 1 for f in frames(relay, "audio"))
+    assert frames(relay, "utterance")[0]["seq"] > frames(relay, "audio")[-1]["seq"]
+    await edge.close()
+
+
+async def test_kadem_off_sends_no_text_and_ignores_the_pick(relay: FakeRelay) -> None:
+    whisper = FakeWhisper()
+    page, edge = session(relay, whisper)
+    await edge.handle_text({"type": "tier", "tier": 3})
+    await edge.handle_text({"type": "call", "kadem": False})
+    await until(lambda: page.last["state"] == "connected")
+    assert relay.of_type("call_request")[0]["tier"] == 1
+    await speak(edge)
+    await until(lambda: page.last["delivered"] == len(relay.of_type("frame")) > 0)
+    assert {f["kind"] for f in relay.of_type("frame")} == {"audio"}
+    assert whisper.calls == 0
+    await edge.close()
+
+
+async def test_tier_change_during_the_call(relay: FakeRelay) -> None:
+    page, edge = session(relay)
+    await edge.handle_text({"type": "call", "kadem": True})
+    await until(lambda: page.last["state"] == "connected")
+    await edge.handle_text({"type": "tier", "tier": 2})
+    await until(lambda: page.last["tier"] == 2)
+    (change,) = relay.of_type("tier_change")
+    assert change["tier"] == 2
+    await speak(edge, 1.0)
+    await until(lambda: page.last["utterances"] == 1)
+    audio = frames(relay, "audio")
+    assert len(audio) == 4 and all(f["tier"] == 2 for f in audio)  # 1 s padded to 4 × 320 ms
+
+    await edge.handle_text({"type": "tier", "tier": 3})
+    await until(lambda: page.last["tier"] == 3)
+    await speak(edge, 0.5)
+    await until(lambda: page.last["utterances"] == 2)
+    assert len(frames(relay, "audio")) == 4  # nothing more after tier 3
+
+    relay.tier_busy = "no_capacity"
+    await edge.handle_text({"type": "tier", "tier": 1})
+    await until(lambda: page.last["note"] == "tier_busy:no_capacity")
+    assert page.last["tier"] == 3 and page.last["pick"] == 3
+    await edge.close()
+
+
+async def test_missing_tier2_codec_is_a_note_not_a_crash(relay: FakeRelay) -> None:
+    def no_mimi(tier: int):
+        if tier == 2:
+            raise ImportError("No module named 'torch'")
+        return default_encoder(tier)
+
+    page = Browser()
+    edge = EdgeSession(page.send_json, page.send_bytes, relay.url, make_encoder=no_mimi)
+    await edge.handle_text({"type": "tier", "tier": 2})
+    await edge.handle_text({"type": "call", "kadem": True})
+    await until(lambda: page.last["state"] == "connected")
+    assert relay.of_type("call_request")[0]["tier"] == 1
+    assert page.last["note"] == "codec_unavailable:2" and page.last["pick"] == 1
+    await edge.close()
+
+
+async def test_hangup_waits_for_the_last_utterance(relay: FakeRelay) -> None:
+    page, edge = session(relay)
+    await edge.handle_text({"type": "tier", "tier": 3})
+    await edge.handle_text({"type": "call", "kadem": True})
+    await until(lambda: page.last["state"] == "connected")
+    await edge.handle_text({"type": "ptt", "down": True})
+    pcm = tone(1.0)
+    for i in range(0, len(pcm), 960):
+        await edge.handle_pcm(pcm[i : i + 960])
+    await edge.handle_text({"type": "hangup"})  # still holding push-to-talk
+    await until(lambda: bool(relay.of_type("hangup")))
+    kinds = [m.get("kind", m["type"]) for m in relay.received if m["type"] in ("frame", "hangup")]
+    assert kinds == ["intro", "utterance", "hangup"]
+    await edge.close()
+
+
+async def test_hangup_waits_until_the_relay_settled_every_frame(relay: FakeRelay) -> None:
+    # The relay ends a call at once on hangup and drops frames still in flight, so a hangup
+    # sent right behind the last utterance would lose it (seen with the real relay).
+    relay.ack_delay = 0.2
+    page, edge = session(relay)
+    await edge.handle_text({"type": "tier", "tier": 3})
+    await edge.handle_text({"type": "call", "kadem": True})
+    await until(lambda: page.last["state"] == "connected")
+    await speak(edge)
+    await edge.handle_text({"type": "hangup"})
+    await until(lambda: relay.acked_at_hangup is not None)
+    assert len(frames(relay, "utterance")) == 1
+    assert relay.acked_at_hangup == len(relay.of_type("frame")) == 2
+    await edge.close()
