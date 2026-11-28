@@ -357,8 +357,9 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   (minimum speech, hangover, maximum length; for example 0.3 s / 0.7 s / 8 s, with a short pre-roll so the first
   syllable is kept) gates the `audio` frames. In silence no frames are sent; the receiving gateway plays soft
   comfort noise so the line does not sound dead.
-- Measurement and tier selection (4.3) only use acks of frames that were sent: with no acks there is no new
-  verdict and the tier stays where it is.
+- Measurement and tier selection (4.3) only use acks of frames that were sent: a tier step down only follows
+  the ack measurement of sent frames. In silence (no acks) the selector tries the next tier up with `tier_change`
+  after `up_hold_ms`, and climbs only if the relay accepts it (admission, 4.2); on `tier_busy` it stays where it is.
 - **Text side channel** (section 3): with Kadem on, the sending gateway transcribes its phone leg (8 kHz,
   resampled to 16 kHz) and sends one `utterance` AnlamPacket per VAD-cut utterance in every tier, alongside the
   audio. The same VAD cuts both. Tier 3 sends no audio frames, only the utterance packets.
