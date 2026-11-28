@@ -400,6 +400,10 @@ class SenderLeg:
         """Opus on the loop; Mimi in a thread that a cancelled caller leaves running."""
         if self.tier != 2:
             return encoder.encode_frames(pcm)
+        if self._inflight is not None and not self._inflight.done():
+            # A cancelled caller left its thread on this encoder: never two at once.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(self._inflight)
         self._inflight = asyncio.ensure_future(asyncio.to_thread(encoder.encode_frames, pcm))
         return await asyncio.shield(self._inflight)
 
