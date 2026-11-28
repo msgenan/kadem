@@ -20,8 +20,9 @@ the PBX and the mobile networks (they come from the real tour).
 
 Knobs (defaults = the code's values, relay latency = the stage's 20 ms): `--latency-ms` (relay
 link), `--reorder-ms` and `--prebuffer-ms` (receiver), `--onset-ms` (VAD) and `--pad-ms` (sender
-audio pre-roll before the onset), `--bitrate` and `--packets`
-(Opus per frame; both outside the contract today, for the `ortak` proposal only), `--jitter-ms`
+audio pre-roll before the onset), `--bitrate` (tier 1 at one fixed rate; the code runs 6 kbps with
+Kadem off, 16/6 kbps with it on, #170), `--opus-cutoff` (band limit, the code's is 4 kHz),
+`--packets` (Opus packets per frame, outside the contract), `--jitter-ms`
 (extra in-order delay per frame before gateway B, like a tunnel over the Internet).
 
 Usage: uv run python scripts/bench_tier1.py
@@ -35,6 +36,7 @@ import argparse
 import asyncio
 import contextlib
 import random
+import socket
 import statistics
 import time
 from collections.abc import AsyncIterator
@@ -49,6 +51,7 @@ from kadem.gateway import receiver as receiver_mod
 from kadem.gateway import segmenter as segmenter_mod
 from kadem.gateway import sender as sender_mod
 from kadem.gateway.app import Gateway, GatewayConfig
+from kadem.gateway.fakephone import dial_audiosocket
 from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
 from kadem.gateway.pairing import Route
 from kadem.relay.server import Relay, create_app
@@ -150,7 +153,14 @@ class Probe:
 
 def install(args: argparse.Namespace, probe: Probe) -> None:
     """Patch the knobs and the timing hooks in (bench only, nothing is written)."""
-    opus.BITRATE = args.bitrate
+    if args.bitrate is not None:  # one encoder at this rate, Kadem on or off (no wide step)
+        sender_mod.BITRATE = args.bitrate
+        leg_init = sender_mod.SenderLeg.__init__
+
+        def leg(self: Any, *a: Any, **kw: Any) -> None:
+            leg_init(self, *a, **(kw | {"opus_wide_bps": args.bitrate}))
+
+        sender_mod.SenderLeg.__init__ = leg  # type: ignore[method-assign]
     opus.PACKETS_PER_FRAME = args.packets
     sender_mod.TIER_FRAME_PCM[1] = opus.PACKET_BYTES_PCM * args.packets
     sender_mod.PREROLL_FRAMES = round((args.pad_ms + args.onset_ms) / 20)  # audio pre-roll only
@@ -161,6 +171,10 @@ def install(args: argparse.Namespace, probe: Probe) -> None:
         seg_init(self, sample_rate, **kw)
 
     segmenter_mod.Segmenter.__init__ = segmenter  # type: ignore[method-assign]
+    if args.no_vad:  # every frame counts as voiced: audio flows all the time, like a plain call
+        segmenter_mod.VAD_ABS_DB = segmenter_mod.NOISE_MARGIN_DB = -1e9
+    if args.opus_cutoff is not None:
+        opus.CUTOFF_HZ = args.opus_cutoff  # read when an encoder opens; 0: no band limit
 
     send_frame = sender_mod.SenderLeg._send_frame
 
@@ -177,6 +191,8 @@ def install(args: argparse.Namespace, probe: Probe) -> None:
         rx_init(self, *a, **kw)
         self.reorder.wait_s = args.reorder_ms / 1000
         self.playout.prebuffer_s = args.prebuffer_ms / 1000
+        if args.comfort_db is not None:
+            self.playout._comfort = 10 ** (args.comfort_db / 20) * 32768
         probe.receivers.append(self)
 
     receiver_mod.Receiver.__init__ = rx  # type: ignore[method-assign]
@@ -209,15 +225,29 @@ def install(args: argparse.Namespace, probe: Probe) -> None:
         receiver_mod.Receiver.handle_binary = jittered  # type: ignore[method-assign]
 
 
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+async def dial_as(phone: Phone, pcm: bytes, port: int) -> None:
+    """`fakephone.dial_audiosocket` for `phone`: what the gateway played lands in `played`."""
+    phone.played += await dial_audiosocket(pcm, port=port)
+
+
 async def until(cond: Any, timeout: float = 10.0) -> None:
     async with asyncio.timeout(timeout):
         while not cond():
             await asyncio.sleep(0.02)
 
 
-async def run(args: argparse.Namespace) -> dict[str, Any]:
-    probe = Probe()
-    install(args, probe)
+async def talk(
+    args: argparse.Namespace, pcm: bytes, *, kadem: bool = False
+) -> tuple[Phone, Phone, list[float]]:
+    """One call: phone A (on gateway A) says `pcm`, which must start with `LEAD_S` of silence;
+    phone B is silent. Returns both phones and the relay's a-b `delay_ms_p50` samples. With
+    `kadem`, gateway A loads Whisper first and sends utterance packets beside the audio."""
     relay = Relay()
     for name in ("a-b", "b-a"):
         relay.link(name).update(relay.clock(), link_kbps=args.link_kbps, latency_ms=args.latency_ms)
@@ -226,21 +256,32 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     while not server.started:
         await asyncio.sleep(0.01)
     port = server.servers[0].sockets[0].getsockname()[1]
+    url, phones_as = f"ws://127.0.0.1:{port}", getattr(args, "audiosocket", False)
+    audio = (free_port(), free_port())
+    routes = (("a", "b", Route("a", "call", "b")), ("b", "a", Route("b", "meet")))
     gws = [
-        Gateway(GatewayConfig(n, f, r, kadem=False, relay_url=f"ws://127.0.0.1:{port}"))
-        for n, f, r in (("a", "b", Route("a", "call", "b")), ("b", "a", Route("b", "meet")))
+        Gateway(GatewayConfig(n, f, r, kadem=kadem, relay_url=url, audio_port=ap))
+        for (n, f, r), ap in zip(routes, audio, strict=True)
     ]
-    tasks = [asyncio.create_task(gw.run(warm=False, serve_phones=False)) for gw in gws]
-    pcm, starts = script(args.bursts)
+    tasks = [asyncio.create_task(gw.run(warm=False, serve_phones=phones_as)) for gw in gws]
     phone_a, phone_b = Phone("leg-a", pcm), Phone("leg-b")
     p50s: list[float] = []
     try:
         for gw in gws:
             await asyncio.wait_for(gw.connected.wait(), 5)
-        calls = [asyncio.create_task(gws[1].handle_phone(phone_b))]
+        if kadem:
+            await gws[0].text.warm_up()
+        if phones_as:  # the PBX's part: B waits silent for the whole call, then A says `pcm`
+            silent = bytes(len(pcm) + 4 * SAMPLE_RATE)  # outlasts A; ends when A hangs up
+            calls = [asyncio.create_task(dial_as(phone_b, silent, audio[1]))]
+        else:
+            calls = [asyncio.create_task(gws[1].handle_phone(phone_b))]
         await until(lambda: gws[1].pairing.waiting)
         t_dial = time.monotonic()
-        calls.append(asyncio.create_task(gws[0].handle_phone(phone_a)))
+        if phones_as:
+            calls.append(asyncio.create_task(dial_as(phone_a, pcm, audio[0])))
+        else:
+            calls.append(asyncio.create_task(gws[0].handle_phone(phone_a)))
         await until(lambda: len(relay.calls) == 2 and gws[0].inbound and gws[1].inbound)
         if time.monotonic() - t_dial > LEAD_S - 0.3:
             raise RuntimeError("pairing took longer than the lead silence")
@@ -258,6 +299,14 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         await asyncio.gather(*tasks, return_exceptions=True)
         server.should_exit = True
         await serving
+    return phone_a, phone_b, p50s
+
+
+async def run(args: argparse.Namespace) -> dict[str, Any]:
+    probe = Probe()
+    install(args, probe)
+    pcm, starts = script(args.bursts)
+    phone_a, phone_b, p50s = await talk(args, pcm)
     return analyse(args, phone_a, phone_b, starts, probe, p50s)
 
 
@@ -321,10 +370,9 @@ def ms(values: list[float]) -> str:
     return f"{med:.0f} ({hi:.0f})"
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+def knobs(p: argparse.ArgumentParser) -> None:
+    """The bench's knobs, also used by `diag_tier1.py`."""
     p.add_argument("--label", default="main")
-    p.add_argument("--bursts", type=int, default=8)
     p.add_argument("--link-kbps", type=float, default=64.0)
     p.add_argument("--latency-ms", type=int, default=20)
     p.add_argument("--reorder-ms", type=int, default=round(receiver_mod.Reorder().wait_s * 1000))
@@ -332,16 +380,28 @@ def main() -> None:
     p.add_argument("--prebuffer-ms", type=int, default=prebuffer_ms)
     p.add_argument("--onset-ms", type=int, default=round(segmenter_mod.ONSET_S * 1000))
     p.add_argument("--pad-ms", type=int, default=round(sender_mod.AUDIO_PAD_S * 1000))
-    p.add_argument("--bitrate", type=int, default=opus.BITRATE)
+    p.add_argument("--bitrate", type=int, help="tier 1 at this fixed rate (code: 6/16 kbps)")
     p.add_argument("--packets", type=int, default=opus.PACKETS_PER_FRAME)
     p.add_argument("--jitter-ms", type=int, default=0)
+    p.add_argument("--opus-cutoff", type=int, help="Opus band limit in Hz (code: 4000; 0: none)")
+    p.add_argument("--comfort-db", type=float, default=None, help="comfort noise dBFS")
+    p.add_argument("--no-vad", action="store_true", help="send audio all the time")
+    p.add_argument(
+        "--audiosocket", action="store_true", help="phones over AudioSocket TCP, as from Asterisk"
+    )
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    knobs(p)
+    p.add_argument("--bursts", type=int, default=8)
     args = p.parse_args()
     out = asyncio.run(run(args))
     rows = out["rows"]
     col = {k: ms([r[k] for r in rows]) for k in ("vad", "relay", "rx", "onset", "steady")}
-    knobs = (
+    setting = (
         f"latency {args.latency_ms}, reorder {args.reorder_ms}, prebuffer {args.prebuffer_ms}, "
-        f"onset {args.onset_ms}, pad {args.pad_ms}, {args.bitrate // 1000} kbps x{args.packets}, "
+        f"onset {args.onset_ms}, pad {args.pad_ms}, {args.bitrate or 'code'} bps x{args.packets}, "
         f"jitter {args.jitter_ms}"
     )
     print(
@@ -350,7 +410,7 @@ def main() -> None:
     )
     print("|---|---|---|---|---|---|---|---|---|---|")
     print(
-        f"| {args.label}: {knobs} | {col['vad']} | {col['relay']} | {col['rx']} | {col['onset']} "
+        f"| {args.label}: {setting} | {col['vad']} | {col['relay']} | {col['rx']} | {col['onset']} "
         f"| {col['steady']} | {out['relay_p50']:.0f} | {len(rows)}/{args.bursts} "
         f"| {out['underruns']} | {out['lost']} |"
     )
