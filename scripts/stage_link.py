@@ -15,6 +15,7 @@ Usage: uv run python scripts/stage_link.py --dry-run
 
 import argparse
 import json
+import math
 import os
 import queue
 import sys
@@ -41,6 +42,9 @@ class Step:
     latency_ms: int | None = None
 
     def __post_init__(self) -> None:
+        values = (self.duration_s, self.link_kbps, self.loss_pct, self.latency_ms)
+        if not all(v is None or math.isfinite(v) for v in values):
+            raise ValueError(f"step values must be finite numbers, got {values}")
         if self.duration_s < 0:
             raise ValueError(f"step duration must be >= 0, got {self.duration_s}")
         if self.link_kbps <= 0:
@@ -94,14 +98,17 @@ def steps_from_json(data: Any) -> list[Step]:
             raise ValueError(f"step {i} needs süre_s and link_kbps")
         loss = raw.get("loss")
         latency = raw.get("latency_ms")
-        steps.append(
-            Step(
-                float(duration),
-                float(raw["link_kbps"]),
-                None if loss is None else float(loss),
-                None if latency is None else int(latency),
+        try:
+            steps.append(
+                Step(
+                    float(duration),
+                    float(raw["link_kbps"]),
+                    None if loss is None else float(loss),
+                    None if latency is None else int(latency),
+                )
             )
-        )
+        except TypeError as e:
+            raise ValueError(f"step {i}: values must be numbers ({e})") from e
     return steps
 
 

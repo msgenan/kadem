@@ -38,7 +38,10 @@ def test_parse_steps_optional_fields():
     assert steps[2] == sl.Step(7, 3, None, 120)
 
 
-@pytest.mark.parametrize("spec", ["", "10", "10:0", "-1:64", "1:64:101", "1:2:3:4:5", "x:64"])
+@pytest.mark.parametrize(
+    "spec",
+    ["", "10", "10:0", "-1:64", "1:64:101", "1:2:3:4:5", "x:64", "nan:64", "1:inf", "1:3:nan"],
+)
 def test_parse_steps_rejects_bad_input(spec: str):
     with pytest.raises(ValueError):
         sl.parse_steps(spec)
@@ -54,7 +57,19 @@ def test_steps_from_json_accepts_both_duration_keys():
     assert steps == [sl.Step(20, 64), sl.Step(15, 0.6, 5.0, 200)]
 
 
-@pytest.mark.parametrize("data", [[], {}, [1], [{"link_kbps": 3}], [{"süre_s": 3}]])
+@pytest.mark.parametrize(
+    "data",
+    [
+        [],
+        {},
+        [1],
+        [{"link_kbps": 3}],
+        [{"süre_s": 3}],
+        [{"süre_s": 3, "link_kbps": None}],
+        [{"süre_s": 3, "link_kbps": [3]}],
+        [{"süre_s": 3, "link_kbps": 3, "latency_ms": {}}],
+    ],
+)
 def test_steps_from_json_rejects_bad_input(data: Any):
     with pytest.raises(ValueError):
         sl.steps_from_json(data)
