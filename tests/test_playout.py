@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from kadem.gateway.leg import FRAME_BYTES
 from kadem.gateway.playout import Frame, Playout, Reorder
@@ -118,6 +119,19 @@ def test_audio_depth_is_bounded_from_the_front() -> None:
     for _ in range(4):
         p.pull(0.0)
     assert p.pull(0.0)[0] == tone(0.02, 2)
+
+
+def test_audio_after_queued_speech_waits_and_does_not_cut_it() -> None:
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.2, max_s=30.0, comfort_db=None)
+    p.add(tone(5.0, 1), 0.0, speech=True)
+    p.pull(0.0)  # TTS is playing
+    for _ in range(20):  # 400 ms of tier 1 audio arrives while it plays
+        p.add(tone(0.02, 2), 0.0)
+    assert p.queued_s == pytest.approx(5.18)  # the TTS is whole, the audio behind it is bounded
+    assert p.dropped_bytes == round(0.2 * 8000) * 2
+    for _ in range(249):
+        assert p.pull(0.0) == (tone(0.02, 1), True)
+    assert p.pull(0.0) == (tone(0.02, 2), False)
 
 
 def test_speech_is_marked_and_bounded_by_max_s_only() -> None:

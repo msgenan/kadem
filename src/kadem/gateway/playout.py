@@ -10,8 +10,9 @@ Two pure stages per inbound leg; times are seconds on one monotonic clock, passe
 - `Playout` holds decoded 8 kHz PCM and gives exactly one 20 ms frame per `pull`. After an
   underrun it waits `prebuffer_s` before playing again, which absorbs arrival jitter; with the VAD
   on the sending side (K3) every talk spurt starts this way. An empty queue plays soft comfort
-  noise, so the line does not sound dead. Audio queued past `max_audio_s` is dropped from the
-  front to bound the delay; TTS speech is bounded by `max_s` only.
+  noise, so the line does not sound dead. Decoded audio queued past `max_audio_s` is dropped,
+  oldest first, to bound the delay; queued TTS speech is never cut by it (audio that arrives while
+  TTS is queued waits behind it), and the whole queue is bounded by `max_s`.
 """
 
 from __future__ import annotations
@@ -126,6 +127,7 @@ class Playout:
         self._chunks: deque[tuple[bytes, bool]] = deque()  # (pcm, is TTS speech)
         self._head = 0  # bytes of the first chunk already played
         self._bytes = 0
+        self._audio_bytes = 0  # queued bytes that are not TTS speech
         self._playing = False
         self._since: float | None = None  # when audio arrived in an empty, stopped queue
         self.underruns = 0
@@ -148,8 +150,12 @@ class Playout:
             self._since = now
         self._chunks.append((pcm, speech))
         self._bytes += len(pcm)
-        limit = self.max_s if speech else self.max_audio_s
-        excess = self._bytes - round(limit * SAMPLE_RATE) * 2
+        if not speech:
+            self._audio_bytes += len(pcm)
+            excess = self._audio_bytes - round(self.max_audio_s * SAMPLE_RATE) * 2
+            if excess > 0:
+                self._drop_audio(excess)
+        excess = self._bytes - round(self.max_s * SAMPLE_RATE) * 2
         if excess > 0:
             self._take(excess)
             self.dropped_bytes += excess
@@ -171,7 +177,7 @@ class Playout:
 
     def clear(self) -> None:
         self._chunks.clear()
-        self._head = self._bytes = 0
+        self._head = self._bytes = self._audio_bytes = 0
         self._playing = False
         self._since = None
 
@@ -183,12 +189,32 @@ class Playout:
             part = chunk[self._head : self._head + n - len(out)]
             out += part
             speech = speech or is_speech
+            if not is_speech:
+                self._audio_bytes -= len(part)
             self._head += len(part)
             if self._head >= len(chunk):
                 self._chunks.popleft()
                 self._head = 0
         self._bytes -= len(out)
         return bytes(out), speech
+
+    def _drop_audio(self, n: int) -> None:
+        """Drop the oldest `n` bytes of non-speech audio, leaving TTS chunks whole."""
+        kept: deque[tuple[bytes, bool]] = deque()
+        for i, (chunk, is_speech) in enumerate(self._chunks):
+            if i == 0:
+                chunk = chunk[self._head :]
+            if n > 0 and not is_speech:
+                cut = min(n, len(chunk))
+                chunk = chunk[cut:]
+                n -= cut
+                self._bytes -= cut
+                self._audio_bytes -= cut
+                self.dropped_bytes += cut
+            if chunk:
+                kept.append((chunk, is_speech))
+        self._chunks = kept
+        self._head = 0
 
     def _noise(self, n_bytes: int) -> bytes:
         if self._comfort == 0.0:
