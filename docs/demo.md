@@ -4,7 +4,8 @@ Sahnede hangi makinede hangi komutun hangi sırayla koşacağı, tarayıcıda ha
 kaydırıcıların hangi değere çekileceği. Relay'in sunucuda kurulumu ve tünel ayrıntıları `docs/server.md`'de;
 burada yalnız bölüm numarasıyla anılır. Sunucu adresi bu belgede yoktur, `<sunucu>` yazılır.
 
-Beklenen sayılar `main` d34a939 üzerinde Mac'te ölçüldü (28 Kas 2026, senaryo sesleri Piper yer tutucusu).
+Beklenen sayılar `main` d34a939 üzerinde Mac'te ölçüldü (28 Kas 2026, senaryo sesleri Piper yer tutucusu);
+Sahne 1 d532a3c'de (#56 dahil) yeniden ölçüldü, aynı.
 Gerçek kayıtlarla ve Windows'ta değişebilir; prova sonunda bu belgedeki sayıları ölçülenle güncelleyin.
 
 Henüz `main`'de olmayan ve sahneyi etkileyen işler:
@@ -12,7 +13,6 @@ Henüz `main`'de olmayan ve sahneyi etkileyen işler:
   `/panel` geçici bir listedir ve canlı aramanın sesi Windows'ta çalınmaz.
 - #43 Windows'ta Piper, faster-whisper ve Mimi (CUDA). Birleşene kadar Windows'taki Kadem açık yük üretici
   Mimi'yi yükleyemezse kademe 2'yi atlar (1, sonra 3).
-- #56 Mimi'nin başka iş parçacığında çalışması.
 
 ## Kim nerede
 
@@ -51,9 +51,10 @@ Her provadan ve sunumdan önce, yukarıdan aşağı:
    `uv run python scripts/record_scenario.py record --from c01 --to c40`, sonra
    `uv run python scripts/record_scenario.py transcribe` (yazıları `data/scenario/transcripts.json`'a yazar; #18).
    Kayıt yoksa yer tutucu: `uv run python scripts/make_placeholder_audio.py`.
-7. **Modeller ısınmış.** Edge açılışta Whisper ve Mimi'yi arka planda yükler; arayan sayfasında yükleme bitmeden
-   aramayın. Her provada bir deneme araması yapın (Kadem açık, kademe 2'ye kadar inip çıksın). Yük üretici Kadem
-   açıkken Mimi'yi her çalıştırmada baştan yükler ve bir deneme kodlaması yapar; uyarı basarsa kademe 2 atlanır.
+7. **Modeller ısınmış.** Edge açılışta Whisper ve Mimi'yi arka planda yükler; sayfada ve günlükte bunun bittiğini
+   gösteren bir işaret yoktur, bu yüzden edge'i açtıktan sonra bir deneme araması yapın (Kadem açık, kademe 2'ye
+   kadar inip çıksın). Yük üretici Kadem açıkken Mimi'yi her çalıştırmada baştan yükler ve bir deneme kodlaması
+   yapar; uyarı basarsa kademe 2 atlanır.
 8. **Merkez temiz.** Her Sahne 2'den önce `curl -X POST http://127.0.0.1:8900/api/reset`
    (PowerShell: `Invoke-RestMethod -Method Post http://127.0.0.1:8900/api/reset`).
 9. **Mikrofon ve hoparlör.** Arayan sayfası yalnız `127.0.0.1`/`localhost` üzerinden mikrofon ister; izin verin.
@@ -67,7 +68,7 @@ Her provadan ve sunumdan önce, yukarıdan aşağı:
 3. Windows: `uv run python -m kadem.center`, tarayıcıda `http://127.0.0.1:8900/panel`.
 4. Mac: `uv run python -m kadem.edge`, tarayıcıda `http://127.0.0.1:8700` (arayan) ve
    `http://127.0.0.1:8800` (relay denetimi, link `main` seçili).
-5. Kontrol listesinin 5. ve 7. maddeleri: merkez `112` olarak bağlı, edge'de modeller yüklendi.
+5. Kontrol listesinin 5. ve 7. maddeleri: merkez `112` olarak bağlı, deneme araması kademe 2'ye inip çıktı.
 
 ## Sahne 1: kopmuyor (Mac, link `main`)
 
@@ -100,7 +101,7 @@ Komut yazmak istemezseniz 1 kbps hazır düğmesi de kademe 3'e indirir, biraz d
 | 2 | konuşurken 3 kbps | konuşmaya devam | ~2,5 sn sonra **kademe 2** (Mimi); yukarı deneme `tier_busy` alır, kademe 2'de kalır |
 | 3 | konuşurken 0,8 kbps (`curl`) | konuşmaya devam | ~3,5 sn sonra **kademe 3**: ses gitmez, her bas-konuştan sonra yazı paketi gider |
 | 4 | 64 kbps | bas-konuş aralıklı | ~2,5 sn sonra **kademe 2**, ~9 sn sonra **kademe 1** |
-| 5 | 64 kbps | kapat | Tüm kareler ulaştı |
+| 5 | 64 kbps | kapat | 3 kbps adımında kademe 2'ye inene kadar birkaç kare düşer (ölçümde 7-9), sonra kayıp yok |
 
 Sıra: kademe 1 → 2 → 3 → 2 → 1. Grafik hat genişliğini, iletilen hızı ve kademe çizgisini canlı çizer.
 Kademe 3'te Windows'ta merkez yazıyı alır; #45 birleşince `/live`'da yazı akar ve kademe 1 sesi çalar.
