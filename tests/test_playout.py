@@ -1,0 +1,159 @@
+import numpy as np
+import pytest
+
+from kadem.gateway.leg import FRAME_BYTES
+from kadem.gateway.playout import Frame, Playout, Reorder
+
+
+def audio(seq: int) -> Frame:
+    return Frame(seq=seq, kind="audio", tier=1, t_send_ms=seq * 60, payload=b"")
+
+
+def text(seq: int) -> Frame:
+    return Frame(seq=seq, kind="utterance", tier=1, t_send_ms=seq * 60, payload=b"")
+
+
+def seqs(frames: list[Frame]) -> list[int]:
+    return [f.seq for f in frames]
+
+
+def tone(seconds: float, value: int = 1000) -> bytes:
+    return np.full(round(seconds * 8000), value, dtype="<i2").tobytes()
+
+
+# --- Reorder ---------------------------------------------------------------------------------
+
+
+def test_in_order_frames_pass_straight_through() -> None:
+    r = Reorder()
+    assert [seqs(r.push(audio(s), 0.0)) for s in (5, 6, 7)] == [[5], [6], [7]]
+    assert r.lost == r.late == 0
+
+
+def test_reordered_frames_come_out_in_seq_order() -> None:
+    r = Reorder(wait_s=0.08)
+    assert seqs(r.push(audio(1), 0.0)) == [1]
+    assert seqs(r.push(audio(3), 0.01)) == []  # waits for 2
+    assert seqs(r.push(audio(4), 0.02)) == []
+    assert seqs(r.push(audio(2), 0.03)) == [2, 3, 4]
+    assert r.lost == 0
+
+
+def test_gap_is_skipped_after_the_wait_and_the_late_frame_dropped() -> None:
+    r = Reorder(wait_s=0.08)
+    r.push(audio(1), 0.0)
+    assert seqs(r.push(audio(3), 0.0)) == []
+    assert seqs(r.pop(0.05)) == []
+    assert seqs(r.pop(0.08)) == [3]
+    assert r.lost == 1
+    assert r.push(audio(2), 0.1) == []  # too late: the decoders have moved past it
+    assert r.push(audio(3), 0.1) == []  # duplicate
+    assert r.late == 2
+
+
+def test_depth_is_bounded() -> None:
+    r = Reorder(wait_s=10.0, max_frames=3)
+    r.push(audio(0), 0.0)
+    for s in (2, 3, 4):
+        assert r.push(audio(s), 0.0) == []
+    assert seqs(r.push(audio(5), 0.0)) == [2, 3, 4, 5]  # held more than 3: give up on 1
+    assert r.lost == 1
+
+
+def test_text_frames_never_wait_and_audio_does_not_wait_for_them() -> None:
+    r = Reorder(wait_s=0.08)
+    r.push(audio(1), 0.0)
+    assert seqs(r.push(text(3), 0.0)) == [3]  # out of order, released at once
+    assert seqs(r.push(audio(2), 0.0)) == [2]
+    assert seqs(r.push(audio(4), 0.0)) == [4]  # 3 was text, already through
+    assert seqs(r.push(text(0), 0.0)) == [0]  # text is never late
+    assert r.lost == r.late == 0
+
+
+# --- Playout ---------------------------------------------------------------------------------
+
+
+def test_underrun_plays_silence_of_one_frame() -> None:
+    p = Playout(comfort_db=None)
+    assert p.pull(0.0) == (bytes(FRAME_BYTES), False)
+
+
+def test_comfort_noise_is_soft_but_not_silent() -> None:
+    p = Playout(comfort_db=-62.0, seed=1)
+    frames = b"".join(p.pull(0.0)[0] for _ in range(50))
+    rms_db = 20 * np.log10(
+        np.sqrt(np.mean(np.frombuffer(frames, "<i2").astype(float) ** 2)) / 32768
+    )
+    assert -65 < rms_db < -59
+
+
+def test_prebuffer_then_steady_frames_in_order() -> None:
+    p = Playout(prebuffer_s=0.1, comfort_db=None)
+    pcm = np.arange(480, dtype="<i2").tobytes()  # 60 ms
+    p.add(pcm, 0.0)
+    assert p.pull(0.05)[0] == bytes(FRAME_BYTES)  # still prebuffering
+    out = [p.pull(0.1 + i * 0.02)[0] for i in range(3)]
+    assert all(len(f) == FRAME_BYTES for f in out)
+    assert b"".join(out) == pcm
+    assert p.pull(0.2)[0] == bytes(FRAME_BYTES) and p.underruns == 1
+    p.add(pcm, 0.2)  # next talk spurt prebuffers again
+    assert p.pull(0.22)[0] == bytes(FRAME_BYTES)
+    assert p.pull(0.31)[0] == pcm[:FRAME_BYTES]
+
+
+def test_partial_last_frame_is_padded() -> None:
+    p = Playout(prebuffer_s=0.0, comfort_db=None)
+    p.add(tone(0.03), 0.0)
+    assert p.pull(0.0)[0] == tone(0.02)
+    assert p.pull(0.02)[0] == tone(0.01) + bytes(160)
+    assert not p.playing
+
+
+def test_audio_depth_is_bounded_from_the_front() -> None:
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.2, comfort_db=None)
+    p.add(tone(0.5, 1), 0.0)
+    p.add(tone(0.1, 2), 0.0)
+    assert p.queued_s == 0.2
+    assert p.dropped_bytes == round(0.4 * 8000) * 2
+    assert p.pull(0.0)[0] == tone(0.02, 1)  # the newest 200 ms stay: 100 ms of each
+    for _ in range(4):
+        p.pull(0.0)
+    assert p.pull(0.0)[0] == tone(0.02, 2)
+
+
+def test_audio_after_queued_speech_waits_and_does_not_cut_it() -> None:
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.2, max_s=30.0, comfort_db=None)
+    p.add(tone(5.0, 1), 0.0, speech=True)
+    p.pull(0.0)  # TTS is playing
+    for _ in range(20):  # 400 ms of tier 1 audio arrives while it plays
+        p.add(tone(0.02, 2), 0.0)
+    assert p.queued_s == pytest.approx(5.18)  # the TTS is whole, the audio behind it is bounded
+    assert p.dropped_bytes == round(0.2 * 8000) * 2
+    for _ in range(249):
+        assert p.pull(0.0) == (tone(0.02, 1), True)
+    assert p.pull(0.0) == (tone(0.02, 2), False)
+
+
+def test_audio_bound_trims_a_half_played_chunk_around_queued_speech() -> None:
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.2, max_s=30.0, comfort_db=None)
+    p.add(tone(0.1, 1), 0.0)
+    p.pull(0.0)  # 20 ms of the first audio chunk played, 80 ms left
+    p.add(tone(1.0, 2), 0.0, speech=True)
+    p.add(tone(0.2, 3), 0.0)  # audio is now 0.28 s: the oldest 80 ms go, the speech stays
+    assert p.queued_s == pytest.approx(1.2)
+    assert p.dropped_bytes == round(0.08 * 8000) * 2
+    for _ in range(50):
+        assert p.pull(0.0) == (tone(0.02, 2), True)
+    for _ in range(10):
+        assert p.pull(0.0) == (tone(0.02, 3), False)
+    assert p.queued_s == 0.0
+
+
+def test_speech_is_marked_and_bounded_by_max_s_only() -> None:
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.2, max_s=5.0, comfort_db=None)
+    p.add(tone(2.0), 0.0, speech=True)
+    assert p.queued_s == 2.0
+    assert p.pull(0.0) == (tone(0.02), True)
+    p.clear()
+    p.add(tone(0.02), 0.0)
+    assert p.pull(0.0) == (tone(0.02), False)
