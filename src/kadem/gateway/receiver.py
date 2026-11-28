@@ -11,6 +11,9 @@ decoders' state in call order:
 - the decoded PCM goes into a `Playout`, and `run` writes one 20 ms frame to the phone leg every
   20 ms, comfort noise when there is nothing to play.
 
+Frames come as JSON `frame` messages (`handle`) or as binary frames (`handle_binary`, contract
+4.3) once the gateway process has routed them here by their `leg`; both end up the same.
+
 While TTS speech is written to the leg, the echo gate (shared with the sending leg of the same
 phone) is told, so the far side's words are not cut and sent back. Logs carry sizes, never text.
 """
@@ -31,6 +34,7 @@ from kadem.codecs.opus import OpusDecoder
 from kadem.codecs.telephony import StreamResampler
 from kadem.edge import relay_client as rc
 from kadem.edge.listener import concealment
+from kadem.gateway import frames as binframes
 from kadem.gateway.leg import SAMPLE_RATE as PHONE_RATE
 from kadem.gateway.leg import PhoneLeg
 from kadem.gateway.mimi_pool import MimiPool
@@ -82,6 +86,7 @@ class Receiver:
         self._inflight: asyncio.Future[Any] | None = None  # model call running in a thread
         self._closed = False
         self.frames_in = 0
+        self._seq_top: int | None = None  # highest full seq of a binary frame, to restore u16
         self.concealed_s = 0.0
         self.spoken = 0
 
@@ -100,6 +105,24 @@ class Receiver:
         except (TypeError, ValueError) as exc:
             log.warning("[%s] bad frame message: %s", self.call_id, exc)
             return
+        self._take(frame)
+
+    async def handle_binary(self, data: bytes) -> None:
+        """Take one binary frame of this leg; `seq` and `t_send_ms` are restored to full values."""
+        if self._closed:
+            return
+        try:
+            bin_frame = binframes.decode(data)
+        except ValueError as exc:
+            log.warning("[%s] bad binary frame: %s", self.call_id, exc)
+            return
+        seq = binframes.restore_seq(self._seq_top, bin_frame.seq)
+        t_send = binframes.nearest(rc.epoch_ms(), bin_frame.t_send_ms, binframes.TIME_BITS)
+        self._take(Frame(seq, bin_frame.kind, bin_frame.tier, t_send, bin_frame.payload))
+
+    def _take(self, frame: Frame) -> None:
+        top = self._seq_top  # JSON and binary frames may mix (4.3)
+        self._seq_top = frame.seq if top is None else max(top, frame.seq)
         self.frames_in += 1
         self._submit(self.reorder.push(frame, self.clock()))
 
