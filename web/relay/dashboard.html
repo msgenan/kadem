@@ -11,7 +11,7 @@
 <header class="top">
   <h1 class="brand">
     <svg class="mark" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h6v7h6v7h6"/></svg>
-    Kadem <span class="ctx">canlı ölçüm · iki yönlü dar hat</span>
+    Kadem <span class="ctx">Dar hatta canlı ölçüm</span>
   </h1>
   <span class="spacer"></span>
   <span id="conn" class="status" role="status">Ölçüm akışı: bağlanıyor</span>
@@ -30,14 +30,15 @@
       <span class="dir-verdict"></span>
     </div>
     <div class="stair idle" aria-hidden="true">
-      <div class="step" data-t="1"><div class="k">Kademe 1</div><div class="l">Normal ses</div><div class="r num">Opus · 6 kbps</div></div>
-      <div class="step" data-t="2"><div class="k">Kademe 2</div><div class="l">Yapay zekâ codec'i</div><div class="r num">Mimi · 1,1 kbps</div></div>
-      <div class="step" data-t="3"><div class="k">Kademe 3</div><div class="l">Anlam paketi</div><div class="r num">Metin · ~0,1 kbps</div></div>
+      <i class="plate"></i>
+      <div class="step" data-t="1"><div class="k">Kademe 1</div><div class="l">Normal ses</div><div class="r num">Opus 6 kbps</div></div>
+      <div class="step" data-t="2"><div class="k">Kademe 2</div><div class="l">Yapay zekâ codec'i</div><div class="r num">Mimi 1,1 kbps</div></div>
+      <div class="step" data-t="3"><div class="k">Kademe 3</div><div class="l">Anlam paketi</div><div class="r num">Metin ~0,1 kbps</div></div>
     </div>
     <p class="sr-only tier-live" aria-live="polite"></p>
     <div class="chart-wrap">
       <div class="chart-head">
-        <h3>Hat bandı ve Kadem'in seçtiği kademe · son 60 sn</h3>
+        <h3>Son 60 saniye</h3>
         <span class="legend"><i class="sw link"></i>Hat bandı <i class="sw tier"></i>Kadem'in kademesi</span>
       </div>
       <svg class="chart" role="img" aria-label="Son 60 saniyede hat bandı ve Kadem kademesi"></svg>
@@ -46,15 +47,15 @@
     <dl class="figs">
       <div class="fig"><dt>Hat bandı</dt><dd class="num" data-f="link">—</dd></div>
       <div class="fig"><dt>Gönderim</dt><dd class="num" data-f="tx">—</dd></div>
-      <div class="fig"><dt>Son paket</dt><dd class="num" data-f="payload">—</dd></div>
-      <div class="fig"><dt>Gecikme</dt><dd class="num" data-f="delay">—</dd></div>
-      <div class="fig"><dt>Kayıp</dt><dd class="num" data-f="loss">—</dd></div>
+      <div class="fig minor"><dt>Son paket</dt><dd class="num" data-f="payload">—</dd></div>
+      <div class="fig minor"><dt>Gecikme</dt><dd class="num" data-f="delay">—</dd></div>
+      <div class="fig minor"><dt>Kayıp</dt><dd class="num" data-f="loss">—</dd></div>
     </dl>
     <div class="fits">
-      <h3>Bu hatta kaç görüşme sığar <span class="fits-at num"></span></h3>
-      <div class="fit-row" data-k="g711"><span class="fit-name">G.711<small>64 kbps</small></span><span class="bar"><i></i></span><b class="num">—</b></div>
-      <div class="fit-row" data-k="amr"><span class="fit-name">AMR<small>12,2 kbps</small></span><span class="bar"><i></i></span><b class="num">—</b></div>
-      <div class="fit-row kadem" data-k="kadem"><span class="fit-name">Kadem<small class="kadem-tier" hidden></small></span><span class="bar"><i></i></span><b class="num">—</b></div>
+      <h3 class="fits-title num">Bu hatta kaç görüşme sığar</h3>
+      <div class="fit-row" data-k="g711"><span class="fit-name">G.711<small>64 kbps</small></span><span class="fit-val"><span class="slots" aria-hidden="true"></span><b class="num">—</b></span></div>
+      <div class="fit-row" data-k="amr"><span class="fit-name">AMR<small>12,2 kbps</small></span><span class="fit-val"><span class="slots" aria-hidden="true"></span><b class="num">—</b></span></div>
+      <div class="fit-row kadem" data-k="kadem"><span class="fit-name">Kadem<small class="kadem-tier" hidden></small></span><span class="fit-val"><span class="slots" aria-hidden="true"></span><b class="num">—</b></span></div>
       <p class="fit-more num"></p>
     </div>
     <div class="ctl" hidden>

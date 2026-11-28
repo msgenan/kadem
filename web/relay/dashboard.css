@@ -17,7 +17,7 @@ header.top {
   height: 64px; flex: none; display: flex; align-items: center; gap: var(--s5); padding: 0 var(--s8);
   border-bottom: 1px solid var(--line);
 }
-.brand { display: flex; align-items: center; gap: var(--s3); font-size: var(--t-lg); font-weight: 600; }
+.brand { display: flex; align-items: center; gap: var(--s3); font-size: var(--t-lg); font-weight: 500; }
 .brand .mark { color: var(--accent); }
 .brand .ctx { font-size: var(--t-md); font-weight: 400; color: var(--text-2); }
 .spacer { flex: 1; }
@@ -39,90 +39,104 @@ header.top {
 main.dirs { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .dir { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--s5); padding: var(--s5) var(--s8) var(--s4); transition: opacity var(--d-mid) var(--ease); }
 .dir + .dir { border-left: 1px solid var(--line-strong); }
-body.stale .dir { opacity: 0.75; }
+/* stale: dim the pictures, not the text, so every text role keeps 4.5:1 */
+body.stale .plate, body.stale .chart, body.stale .slots { opacity: 0.5; }
 
 .dir-head { display: flex; align-items: baseline; gap: var(--s4); }
-.dir-name { font-family: var(--font-fig); font-size: var(--t-3xl); font-weight: 600; line-height: 1; letter-spacing: -0.01em; white-space: nowrap; }
+.dir-name { font-family: var(--font-fig); font-size: var(--t-3xl); font-weight: 500; line-height: 1; letter-spacing: -0.01em; white-space: nowrap; }
 .dir-peers { font-size: var(--t-md); color: var(--muted); }
 .dir-verdict { margin-left: auto; font-size: var(--t-md); color: var(--text-2); }
 .dir-verdict.bad { color: var(--warn); }
 .dir-verdict.good { color: var(--ok); }
 
-/* signature: kademe merdiveni (same as the live call view); the current tier is the lit step */
-.stair { display: grid; grid-template-columns: repeat(3, 1fr); align-items: end; height: 172px; flex: none; }
-.step {
-  height: 100%; padding: var(--s3) var(--s4) 0; border-top: 4px solid var(--muted); color: var(--muted);
-  display: flex; flex-direction: column; gap: 2px; font-size: var(--t-md);
-  transition: background-color var(--d-enter) var(--ease), border-color var(--d-enter) var(--ease), color var(--d-enter) var(--ease);
+/* signature: kademe merdiveni. One lit plate walks down (or up) the stair when the tier changes:
+   the step-down itself is the motion. Transform only, so it stays smooth on a weak laptop. */
+.stair { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); align-items: end; height: 184px; flex: none; }
+.plate {
+  position: absolute; left: 0; bottom: 0; width: calc(100% / 3); height: 100%; background: var(--accent);
+  transform-origin: 0 100%; opacity: 0; transform: translateX(0) scaleY(1);
+  transition: transform var(--d-step) var(--ease-step), opacity var(--d-mid) var(--ease);
 }
-.step:nth-child(2) { height: 82%; } .step:nth-child(3) { height: 64%; }
+.stair[data-tier="1"] .plate { opacity: 1; transform: translateX(0) scaleY(1); }
+.stair[data-tier="2"] .plate { opacity: 1; transform: translateX(100%) scaleY(0.82); }
+.stair[data-tier="3"] .plate { opacity: 1; transform: translateX(200%) scaleY(0.64); }
+.step {
+  position: relative; height: 100%; padding: var(--s3) var(--s4); border-top: 4px solid var(--muted); color: var(--muted);
+  display: flex; flex-direction: column; gap: 2px; font-size: var(--t-md);
+  transition: border-color var(--d-step) var(--ease-step), color var(--d-step) var(--ease-step);
+}
+.step:nth-of-type(2) { height: 82%; } .step:nth-of-type(3) { height: 64%; }
 .step + .step { border-left: 4px solid var(--muted); }
-.step .l { font-size: var(--t-xl); font-weight: 600; color: var(--text-2); line-height: 1.15; }
+.step .k { display: flex; justify-content: space-between; }
+.step .l { font-size: var(--t-xl); font-weight: 500; color: var(--text-2); line-height: 1.15; transition: color var(--d-step) var(--ease-step); }
 .step .r { font-size: var(--t-md); }
-.step.now { border-color: var(--accent); background: var(--accent); color: var(--ink-on-color); }
-.step.now .k { font-weight: 600; }
-.step.now .k::after { content: " · şu an"; }
-.step.now .l { color: var(--ink-on-color); }
-.stair.idle .step { opacity: 0.75; }
+/* the text turns dark only once the plate is mostly under it */
+.step.now { border-color: var(--accent); color: var(--ink-on-color); transition-delay: calc(var(--d-step) * 0.6); }
+.step.now .k::after { content: "şu an"; font-weight: 600; }
+.step.now .l { color: var(--ink-on-color); font-weight: 600; transition-delay: calc(var(--d-step) * 0.6); }
 
 /* chart */
-.chart-wrap { position: relative; flex: 1; min-height: 110px; display: flex; flex-direction: column; gap: var(--s2); }
+.chart-wrap { position: relative; flex: 1; min-height: 150px; display: flex; flex-direction: column; gap: var(--s2); }
 .chart-head { display: flex; align-items: baseline; gap: var(--s4); }
-h3 { font-size: var(--t-md); font-weight: 600; color: var(--text-2); }
+h3 { font-size: var(--t-md); font-weight: 500; color: var(--text-2); }
 .legend { margin-left: auto; display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--t-md); color: var(--text-2); }
 .sw { display: inline-block; width: 24px; height: 4px; border-radius: 2px; margin-left: var(--s3); }
 .sw.link { background: var(--text-2); }
-.sw.tier { background: var(--accent); opacity: 0.55; height: 16px; width: 20px; }
+.sw.tier { background: var(--accent); opacity: 0.6; height: 16px; width: 20px; }
 .chart { flex: 1; width: 100%; min-height: 0; display: block; }
 .chart .band { fill: var(--raised); }
-.chart .band.b2 { fill: var(--sunken); }
-.chart .was { fill: var(--accent); fill-opacity: 0.4; }
+.chart .band.b2 { fill: var(--surface); }
+.chart .was { fill: var(--accent); fill-opacity: 0.6; }
 .chart .band-label { fill: var(--muted); font-family: var(--font-ui); font-size: var(--t-md); }
-.chart .band-label.now { fill: var(--text); font-weight: 600; }
+.chart .band-label.now { fill: var(--text); font-weight: 500; }
 .chart .floor { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 4 6; }
 .chart .ln { fill: none; stroke-linejoin: round; stroke-linecap: round; }
 .chart .ln.link { stroke: var(--text); stroke-width: 3.5; }
-.chart .floor-label { fill: var(--muted); font-family: var(--font-ui); font-size: var(--t-sm); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
 .chart-note {
   position: absolute; left: 132px; right: 0; top: 36px; bottom: 0; display: flex; align-items: center; justify-content: center; gap: var(--s4);
   font-size: var(--t-lg); color: var(--text-2); background: var(--scrim);
 }
-.chart-note b { display: block; font-weight: 600; color: var(--text); }
+.chart-note b { display: block; font-weight: 500; color: var(--text); }
 .chart-note small { display: block; font-size: var(--t-sm); color: var(--muted); }
 .chart-note .ic { color: var(--muted); }
 .spin { animation: spin 1.2s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spin { animation: none; } .step, .dir, .bar i { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } .plate, .step, .step .l, .dir { transition: none; } }
 
 /* figures */
 .figs { flex: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s4); }
 .fig dt { font-size: var(--t-md); color: var(--text-2); }
-.fig dd { font-family: var(--font-fig); font-size: var(--t-3xl); font-weight: 600; line-height: 1.05; white-space: nowrap; }
+.fig dd { font-family: var(--font-fig); font-size: var(--t-3xl); font-weight: 500; line-height: 1.05; white-space: nowrap; }
 .fig dd .u { margin-left: 6px; font-family: var(--font-ui); font-size: var(--t-md); font-weight: 400; color: var(--muted); }
 .fig dd.accent { color: var(--accent); }
 .fig dd.unset { color: var(--muted); font-weight: 400; }
+.fig.minor dd { font-size: var(--t-2xl); color: var(--text-2); padding-top: var(--s3); }
+.fig.minor dd.unset { color: var(--muted); }
 .fig dd.warn { color: var(--warn); }
 .fig dd.bad { color: var(--danger); }
 
-/* calls that fit: the comparison the jury remembers */
-.fits { flex: none; display: grid; grid-template-columns: 200px minmax(0, 1fr) 160px; align-items: center; gap: var(--s3) var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
+/* calls that fit: one square per call, the same square everywhere, so 0 vs 1 vs 9 is counted, not read */
+.fits { flex: none; display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: var(--s4) var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
 .fits h3 { grid-column: 1 / -1; font-size: var(--t-lg); color: var(--text); }
-.fits h3 .fits-at { color: var(--muted); font-weight: 400; }
 .fit-row { display: contents; }
-.fit-name { font-size: var(--t-xl); font-weight: 600; line-height: 1.1; }
+.fit-name { font-size: var(--t-xl); font-weight: 500; line-height: 1.1; color: var(--text-2); }
 .fit-name small { display: block; font-size: var(--t-md); font-weight: 400; color: var(--muted); }
-.bar { height: 28px; border-radius: var(--r-sm); background: var(--raised); overflow: hidden; }
-.bar i { display: block; height: 100%; width: 0; background: var(--off); border-radius: var(--r-sm); transition: width var(--d-enter) var(--ease); }
+.fit-val { display: flex; align-items: center; gap: var(--s5); min-width: 0; }
+.slots { display: flex; align-items: center; gap: var(--s2); min-height: 40px; }
+.slot { flex: none; width: 20px; height: 40px; border-radius: var(--r-sm); background: var(--muted); }
+.slot.empty { background: none; border: 2px dashed var(--muted); }
+.slots .more { margin-left: var(--s2); font-size: var(--t-lg); color: var(--text-2); }
 .fit-row b {
-  height: var(--t-3xl); display: flex; align-items: center; justify-content: flex-end;
-  font-family: var(--font-fig); font-size: var(--t-3xl); font-weight: 600; line-height: 1; white-space: nowrap;
+  display: flex; align-items: center; height: 48px;
+  font-family: var(--font-fig); font-size: var(--t-2xl); font-weight: 500; line-height: 1; white-space: nowrap; color: var(--text-2);
 }
 .fit-row.unset b { color: var(--muted); font-weight: 400; }
-.fit-row.zero b { font-family: var(--font-ui); font-size: var(--t-xl); color: var(--danger); }
-.fit-row.kadem .fit-name, .fit-row.kadem b { color: var(--accent); }
-.fit-row.kadem .bar i { background: var(--accent); }
-.fit-more { grid-column: 2 / -1; min-height: 52px; font-size: var(--t-lg); color: var(--text-2); }
-.fit-more b { font-family: var(--font-fig); font-size: var(--t-2xl); color: var(--accent); }
+.fit-row.zero b { font-family: var(--font-ui); font-size: var(--t-lg); font-weight: 400; color: var(--off); }
+.fit-row.kadem .fit-name { color: var(--text); }
+.fit-row.kadem .slot { background: var(--accent); }
+.fit-row.kadem b { font-size: var(--t-3xl); font-weight: 600; color: var(--accent); }
+.fit-row.kadem.unset b { font-size: var(--t-2xl); font-weight: 400; color: var(--muted); }
+.fit-more { grid-column: 2; min-height: 28px; font-size: var(--t-md); color: var(--muted); }
 
 /* operator control: quiet, below everything */
 .ctl { flex: none; display: flex; align-items: center; gap: var(--s4); color: var(--muted); font-size: var(--t-sm); }
@@ -134,3 +148,6 @@ h3 { font-size: var(--t-md); font-weight: 600; color: var(--text-2); }
   body { height: auto; min-height: 100vh; overflow: auto; }
   .chart-wrap { flex: none; height: 220px; }
 }
+
+/* with the banner up the stream is down: the slider cannot act, so it gives its room to the chart */
+body:has(#banner:not([hidden])) .ctl { display: none; }

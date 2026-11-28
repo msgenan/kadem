@@ -4,6 +4,7 @@
 
 const WS_URL = new URLSearchParams(location.search).get("ws")
   || (location.protocol === "https:" ? "wss:" : "ws:") + "//" + location.host + "/ws/monitor";
+const DEBUG = new URLSearchParams(location.search).has("debug");
 const API_BASE = WS_URL.replace(/^ws/, "http").replace(/\/ws\/monitor.*$/, "");
 
 // Contract 4.5: the A->B column pairs peers.gw-a legs[dir="a-b"] with links.a-b.
@@ -12,7 +13,8 @@ const DIRS = [
   { dir: "b-a", peer: "gw-b", name: "B → A", peers: "gw-b → gw-a" },
 ];
 const TIER_NAME = { 1: "Normal ses", 2: "Yapay zekâ codec'i", 3: "Anlam paketi" };
-const VERDICT = { good: "hat iyi", ok: "hat orta", bad: "hat kötü", unknown: "ölçülüyor" };
+const VERDICT = { good: "Hat iyi", ok: "Hat orta", bad: "Hat kötü", unknown: "Hat ölçülüyor" };
+const SLOTS_MAX = 18; // call slots drawn per row; more are written as "+N"
 const HISTORY_MS = 60_000;
 // Chart y axis: log kbps. Tier bands follow admission (0.9 × link ≥ tier rate).
 const Y_MIN = 0.2, Y_MAX = 80, T1_FLOOR = 6 / 0.9, T2_FLOOR = 1.1 / 0.9;
@@ -125,6 +127,10 @@ function renderCol(col, view) {
   const tier = view.tier;
   // stair: the lit step is the current tier
   q(".stair").classList.toggle("idle", tier === null);
+  const plate = q(".plate");
+  if (col.lastTier === null && tier !== null) plate.style.transition = "none"; // first data: appear in place, no fake step
+  q(".stair").dataset.tier = tier === null ? "" : String(tier); // moves the lit plate down or up the stair
+  if (plate.style.transition) { void plate.offsetWidth; plate.style.transition = ""; }
   node.querySelectorAll(".step").forEach((s) => {
     const t = Number(s.dataset.t);
     s.classList.toggle("now", t === tier);
@@ -135,7 +141,7 @@ function renderCol(col, view) {
   }
   const verdict = q(".dir-verdict");
   if (view.state === "live" && view.verdict) {
-    verdict.textContent = (view.auto ? "Otomatik seçim · " : "Elle seçim · ") + (VERDICT[view.verdict] || view.verdict);
+    verdict.textContent = (VERDICT[view.verdict] || view.verdict) + (view.auto ? "" : ", kademe elle seçildi");
     verdict.className = "dir-verdict " + (view.verdict === "bad" ? "bad" : view.verdict === "good" ? "good" : "");
   } else {
     verdict.textContent = view.state === "live" ? "" : view.state === "idle" ? "Görüşme yok" : "";
@@ -150,7 +156,7 @@ function renderCol(col, view) {
   setFig(col, "delay", view.delay == null ? "—" : fmt(view.delay, 0), "ms", view.delay != null && view.delay > 400 ? "warn" : "");
   setFig(col, "loss", view.loss == null ? "—" : "%" + fmt(view.loss, view.loss > 0 && view.loss < 10 ? 1 : 0), "", view.loss != null && view.loss > 5 ? "bad" : "");
 
-  renderFits(col, view, col.sharedMax || 1);
+  renderFits(col, view);
   if (!col.dragging && lk !== null) {
     q(".ctl-range").value = String(toSlider(Math.min(SLIDER_MAX, Math.max(SLIDER_MIN, lk))));
     q(".ctl-val").textContent = fmtKbps(lk) + " kbps";
@@ -168,26 +174,37 @@ function fitsValues(view) {
   return { kTier, g711: num(f.g711), amr: num(f.amr), kadem: num(f[String(kTier)]), t3: num(f["3"]) };
 }
 
-function renderFits(col, view, sharedMax) {
+// One square per call that fits: the same square on every row and in both columns, so 1 vs 9 reads at a glance.
+function renderSlots(el, v) {
+  const n = v === null ? 0 : Math.min(v, SLOTS_MAX);
+  const extra = v !== null && v > SLOTS_MAX ? v - SLOTS_MAX : 0;
+  const key = `${v}`;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.innerHTML = v === 0 ? '<i class="slot empty"></i>'
+    : "<i class=\"slot\"></i>".repeat(n) + (extra ? `<span class="more num">+${extra.toLocaleString("tr-TR")}</span>` : "");
+}
+
+function renderFits(col, view) {
   const { q } = col;
   const fv = fitsValues(view);
   const vals = fv ? { g711: fv.g711, amr: fv.amr, kadem: fv.kadem } : { g711: null, amr: null, kadem: null };
-  q(".fits-at").textContent = view.linkKbps != null ? `· ${fmtKbps(view.linkKbps)} kbps` : "";
+  q(".fits-title").textContent = view.linkKbps != null
+    ? `${fmtKbps(view.linkKbps)} kbps hatta kaç görüşme sığar` : "Bu hatta kaç görüşme sığar";
   const kt = q(".kadem-tier");
-  kt.textContent = fv ? `kademe ${fv.kTier}` + (fv.kTier === 3 ? " · tahmini" : "") : "";
+  kt.textContent = fv ? `kademe ${fv.kTier}` + (fv.kTier === 3 ? ", tahmini" : "") : "";
   kt.hidden = !fv;
   for (const [k, v] of Object.entries(vals)) {
     const row = q(`.fit-row[data-k="${k}"]`);
-    row.querySelector(".bar i").style.width = v ? `${Math.max(1.5, (100 * v) / sharedMax)}%` : "0";
+    renderSlots(row.querySelector(".slots"), v);
     const b = row.querySelector("b");
     row.classList.toggle("zero", v === 0);
     row.classList.toggle("unset", v === null);
     const est = k === "kadem" && fv && fv.kTier === 3 ? "~" : "";
     b.textContent = v === null ? "—" : v === 0 ? "sığmaz" : est + v.toLocaleString("tr-TR");
   }
-  const more = q(".fit-more");
-  more.innerHTML = fv && fv.kTier < 3 && fv.t3 !== null
-    ? `Yalnız kademe 3 ile bu hatta <b class="num">~${fv.t3.toLocaleString("tr-TR")}</b> görüşme sığar.`
+  q(".fit-more").textContent = fv && fv.kTier < 3 && fv.t3 !== null
+    ? `Yalnız anlam paketiyle ~${fv.t3.toLocaleString("tr-TR")} görüşme sığardı`
     : "";
 }
 
@@ -227,8 +244,6 @@ function drawChart(col, now) {
   }
   for (const k of [T1_FLOOR, T2_FLOOR]) {
     out += `<line class="floor" x1="${padL}" x2="${padL + iw}" y1="${ly(k)}" y2="${ly(k)}"/>`;
-    const name = k === T1_FLOOR ? "Kademe 1 sınırı" : "Kademe 2 sınırı";
-    out += `<text class="floor-label" x="${padL + 8}" y="${ly(k) - 8}">${name} · ${fmtKbps(k)} kbps</text>`;
   }
   const step = (key) => {
     let d = "", prev = null;
@@ -275,10 +290,6 @@ function setNote(col, ic, title, sub) {
 
 function onStats(stats) {
   const now = performance.now();
-  // one bar scale for both columns, so equal bars mean equal counts
-  const fvs = cols.map((c) => fitsValues(directionView(stats, c.d)));
-  const shared = Math.max(1, ...fvs.flatMap((fv) => (fv ? [fv.g711 || 0, fv.amr || 0, fv.kadem || 0] : [])));
-  for (const c of cols) c.sharedMax = shared;
   if (now - lastMsgAt > 3000) setConn("canlı", "ok");
   lastMsgAt = now;
   for (const col of cols) {
@@ -328,7 +339,7 @@ function scheduleReconnect() {
     showBanner("unplug", "Ölçüm akışı koptu. Son değerler gösteriliyor; yeniden bağlanılıyor.");
   } else if (attempts >= 3) {
     setConn("ulaşılamıyor", "bad");
-    showBanner("unplug", "Ölçüm akışına ulaşılamıyor. Aktarıcı açık mı?", WS_URL);
+    showBanner("unplug", "Ölçüm akışına ulaşılamıyor. Aktarıcı açık mı?", DEBUG ? WS_URL : "");
     for (const col of cols) setNote(col, "unplug", "Veri gelmiyor", "Aktarıcıya bağlanılamadı; yeniden deneniyor.");
   }
   setTimeout(connect, Math.min(5000, 500 * 2 ** Math.min(attempts, 4)));

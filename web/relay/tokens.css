@@ -63,4 +63,6 @@
   --d-fast: 150ms;
   --d-mid: 200ms;
   --d-enter: 400ms;
+  --d-step: 700ms; /* the tier plate walking the stair on the live dashboard */
+  --ease-step: cubic-bezier(0.65, 0, 0.35, 1);
 }
