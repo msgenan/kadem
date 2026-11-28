@@ -36,7 +36,7 @@ TIER3_KBPS_DEFAULT = 0.11
 # Typical payloads per frame (contract 3): 3 Opus packets, 4 Mimi frames, one AnlamPacket.
 PAYLOAD_BYTES = {1: 48, 2: 45, 3: 138}
 FRAME_MS = {1: 60, 2: 320, 3: 10_000}
-LATENCY_MS = 80
+LATENCY_MS = 20  # the relay's default (contract 4.4)
 QUEUE_MS_MAX = 1500
 
 # Link rate per direction over one cycle: (start second, kbps). Wide, narrow, very narrow, back.

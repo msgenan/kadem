@@ -105,6 +105,7 @@ class GatewayConfig:
     relay_url: str = field(default_factory=rc.relay_url)
     audio_port: int = field(default_factory=audiosocket.audio_port)
     mimi_streams: int = 2  # one encoder + one decoder: one call at a time in tier 2
+    opus_wide_kbps: float = 6.0  # optional wide tier-1 rate (8.4), e.g. 12 or 16; 6 keeps it off
 
 
 @dataclass
@@ -415,6 +416,7 @@ class Gateway:
             select=self.select,
             monotonic=self.clock,
             send_bytes=self.send_bytes if self._client and self._client.binary else None,
+            opus_wide_bps=round(self.cfg.opus_wide_kbps * 1000),
         )
         phone.sender = sender
         self.senders[sender.call_id] = sender

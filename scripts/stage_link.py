@@ -10,7 +10,7 @@ works), or defaults to 64 -> 3 -> 0.6 -> 3 -> 64 kbps, 20 s each. The relay addr
 
 A field a step leaves out keeps its previous value on the relay (a 5 % loss from a rehearsal would
 stay on the next 64 kbps step). The default schedule therefore sets every step to 0 % loss and a
-20 ms latency (the stage value, #144; the relay's own default is 80 ms); write both in your own
+20 ms latency (the stage value, #144, and the relay's default since #155); write both in your own
 `--steps` / `--schedule` when it matters.
 
 Usage: uv run python scripts/stage_link.py --dry-run
@@ -36,7 +36,7 @@ from typing import Any
 DEFAULT_RELAY_URL = "ws://127.0.0.1:8800"
 DEFAULT_LINKS = ("a-b", "b-a")
 DEFAULT_LOSS_PCT = 0
-DEFAULT_LATENCY_MS = 20  # stage value (#144); the relay LinkConfig default is 80 (contract 4.4)
+DEFAULT_LATENCY_MS = 20  # stage value (#144), also the relay's default since #155 (contract 4.4)
 DEFAULT_STEPS = ",".join(
     f"20:{kbps}:{DEFAULT_LOSS_PCT}:{DEFAULT_LATENCY_MS}" for kbps in ("64", "3", "0.6", "3", "64")
 )
