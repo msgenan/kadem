@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -107,7 +108,10 @@ class Rig:
 
 @contextlib.asynccontextmanager
 async def rig(
-    link_kbps: float | None = None, kadem: bool = True, binary: bool = True
+    link_kbps: float | None = None,
+    kadem: bool = True,
+    binary: bool = True,
+    whisper: type[FakeWhisper] = FakeWhisper,
 ) -> AsyncGenerator[Rig]:
     """Two gateways on a real relay; `binary=False`: a relay whose `welcome` never says binary."""
     relay = Relay()
@@ -129,7 +133,7 @@ async def rig(
         ("b", "a", Route("b", "meet")),
     ):
         cfg = GatewayConfig(name, far, route, kadem=kadem, relay_url=f"ws://127.0.0.1:{port}")
-        text = TextChannel(Transcriber(backend=FakeWhisper(), sample_rate=SAMPLE_RATE), SAMPLE_RATE)
+        text = TextChannel(Transcriber(backend=whisper(), sample_rate=SAMPLE_RATE), SAMPLE_RATE)
         gws.append(Gateway(cfg, text=text, speaker=speakers[name]))
     tasks = [asyncio.create_task(gw.run(warm=False, serve_phones=False)) for gw in gws]
     try:
@@ -259,6 +263,24 @@ async def test_a_relay_drop_mid_call_ends_both_phones_and_reconnects(
         assert not r.a.pairing.pairs and not r.a.inbound and not r.a.senders
         await until(lambda: not r.b.pairing.pairs, timeout=10)
         await until(lambda: r.a.connected.is_set(), timeout=5)  # back for the next call
+
+
+class SlowWhisper(FakeWhisper):
+    def transcribe(self, audio16k: np.ndarray) -> tuple[str, list[Word]]:
+        time.sleep(0.3)  # in a worker thread, like the real one
+        return super().transcribe(audio16k)
+
+
+async def test_shutdown_lets_the_ending_pair_send_its_last_utterance() -> None:
+    async with rig(link_kbps=1, whisper=SlowWhisper) as r:  # tier 3: only the text is heard
+        phone_a, phone_b = await meet(r)
+        phone_a.say(speech(1.5))
+        await asyncio.sleep(1.6)  # still mid-utterance for the segmenter
+        r.tasks[0].cancel()  # gw-a exits (Ctrl+C)
+        await asyncio.gather(r.tasks[0], return_exceptions=True)
+        assert phone_a.hung_up.is_set()
+        await until(lambda: r.speakers["b"].said == [TEXT])
+        await until(lambda: phone_b.hung_up.is_set(), timeout=5)
 
 
 # --- binary frames (contract 4.3) ----------------------------------------------------------------

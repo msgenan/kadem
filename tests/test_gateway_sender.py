@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import threading
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -19,6 +21,7 @@ from kadem.edge import relay_client as rc
 from kadem.edge.meaning import TextChannel
 from kadem.edge.tier_select import SelectConfig
 from kadem.gateway import frames
+from kadem.gateway import sender as sender_mod
 from kadem.gateway.fakephone import FakePhone
 from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
 from kadem.gateway.mimi_pool import MimiPool
@@ -347,6 +350,57 @@ async def test_hangup_sends_the_last_utterance_first(relay: MemoryRelay) -> None
     kinds = [m.get("kind", m["type"]) for m in relay.received if m["type"] in ("frame", "hangup")]
     assert kinds[-2:] == ["utterance", "hangup"]
     assert r.leg.state == "ended" and r.pool.in_use == 0
+    r.pump.cancel()
+
+
+class BlockedWhisper(FakeWhisper):
+    """A Whisper that does not finish until `release` is set (it runs in a worker thread)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+
+    def transcribe(self, audio16k: np.ndarray) -> tuple[str, list[Word]]:
+        self.release.wait(5.0)
+        return super().transcribe(audio16k)
+
+
+async def test_hangup_ends_as_soon_as_the_text_channel_is_empty(
+    relay: MemoryRelay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sender_mod, "TEXT_DRAIN_S", 30.0)  # a fixed wait would show at once
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, speech(1.0))  # still talking when the phone hangs up
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    await r.leg.close()
+    assert loop.time() - started < 2.0
+    assert relay.frames("utterance") and relay.received[-1]["type"] == "hangup"
+    r.pump.cancel()
+
+
+async def test_hangup_gives_up_on_a_slow_whisper_and_says_so(
+    relay: MemoryRelay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(sender_mod, "TEXT_DRAIN_S", 0.2)
+    whisper = BlockedWhisper()
+    text = TextChannel(Transcriber(backend=whisper, sample_rate=SAMPLE_RATE), SAMPLE_RATE)
+    r = await rig(relay, text=text)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, speech(1.0))
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    try:
+        with caplog.at_level(logging.WARNING, logger="kadem.gateway.sender"):
+            await r.leg.close()
+    finally:
+        whisper.release.set()
+    assert loop.time() - started < 2.0  # bounded by TEXT_DRAIN_S (+ the acks already in)
+    assert not relay.frames("utterance") and relay.received[-1]["type"] == "hangup"
+    lost = [rec for rec in caplog.records if "not sent" in rec.getMessage()]
+    assert len(lost) == 1 and TEXT not in lost[0].getMessage()
+    assert r.leg.state == "ended"
     r.pump.cancel()
 
 
