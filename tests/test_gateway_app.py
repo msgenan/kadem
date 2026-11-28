@@ -236,3 +236,19 @@ async def test_a_call_with_the_relay_down_gets_busy(monkeypatch: pytest.MonkeyPa
     await until(lambda: phone.hung_up.is_set())
     await task
     assert not gw.senders and not gw.pairing.pairs
+
+
+async def test_a_relay_drop_mid_call_ends_both_phones_and_reconnects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gateway_app, "RECONNECT_S", 0.1)
+    async with rig() as r:
+        phone_a, phone_b = await meet(r)
+        client = r.a._client  # pyright: ignore[reportPrivateUsage]
+        assert client is not None
+        await client.close()  # gw-a loses the relay in the middle of the call
+        await until(lambda: phone_a.hung_up.is_set() and phone_b.hung_up.is_set(), timeout=10)
+        await until(lambda: not r.relay.calls, timeout=10)
+        assert not r.a.pairing.pairs and not r.a.inbound and not r.a.senders
+        await until(lambda: not r.b.pairing.pairs, timeout=10)
+        await until(lambda: r.a.connected.is_set(), timeout=5)  # back for the next call
