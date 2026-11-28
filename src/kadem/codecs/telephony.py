@@ -42,11 +42,12 @@ class StreamResampler:
         self.sr_from, self.sr_to = sr_from, sr_to
         g = gcd(sr_from, sr_to)
         self._up, self._down = sr_to // g, sr_from // g
-        self.delay_s = _ZERO_CROSSINGS / min(sr_from, sr_to)
         if self._up == self._down:
             self._taps = np.ones((1, 1), dtype=np.float32)
+            self.delay_s = 0.0  # a plain copy, no filter
         else:
             self._taps = _polyphase(self._up, self._down)
+            self.delay_s = _ZERO_CROSSINGS / min(sr_from, sr_to)
         self._hist = np.zeros(self._taps.shape[1] - 1, dtype=np.float32)
         self._n_in = 0  # input samples consumed so far
         self._n_out = 0  # output samples returned so far

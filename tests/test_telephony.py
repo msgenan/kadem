@@ -105,7 +105,9 @@ def test_reset_starts_a_new_stream() -> None:
 
 def test_same_rate_passes_through_and_bad_rates_fail() -> None:
     x = sine(500, 0.05, 8_000)
-    np.testing.assert_array_equal(StreamResampler(8_000, 8_000).process(x), x)
+    same = StreamResampler(8_000, 8_000)
+    np.testing.assert_array_equal(same.process(x), x)
+    assert same.delay_s == 0.0  # no filter, no delay for callers aligning on delay_s
     assert StreamResampler(8_000, 24_000).process(b"").size == 0
     with pytest.raises(ValueError):
         StreamResampler(0, 8_000)
@@ -195,3 +197,12 @@ def test_text_channel_rate_must_match_its_transcriber() -> None:
     assert TextChannel().sample_rate == SAMPLE_RATE  # the browser edge is unchanged
     with pytest.raises(ValueError):
         TextChannel(Transcriber(backend=FakeWhisper()), sample_rate=PHONE_SAMPLE_RATE)
+
+
+def test_resampler_inputs_agree_and_broken_frames_fail_loudly() -> None:
+    pcm = (sine(700, 0.1, 8_000) * 20_000).astype(np.int16)
+    as_bytes = StreamResampler(8_000, 24_000).process(pcm.tobytes())
+    np.testing.assert_array_equal(StreamResampler(8_000, 24_000).process(pcm), as_bytes)
+    with pytest.raises(ValueError):  # half a sample: a torn frame must not pass silently
+        StreamResampler(8_000, 24_000).process(b"\x00")
+    assert ulaw_decode(b"").size == 0 and alaw_encode(b"") == b""
