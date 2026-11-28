@@ -25,6 +25,7 @@ from kadem.loadgen.caller import (
 )
 
 DEFAULT_SCENARIO = Path("data/scenario/callers.json")
+DEFAULT_TRANSCRIPTS = Path("data/scenario/transcripts.json")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -32,6 +33,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--link", required=True, help="relay link name, e.g. kapali or acik")
     p.add_argument("--kadem", required=True, choices=("on", "off"))
     p.add_argument("--scenario", type=Path, default=DEFAULT_SCENARIO)
+    p.add_argument(
+        "--transcripts",
+        type=Path,
+        default=DEFAULT_TRANSCRIPTS,
+        help="pre-computed Whisper texts for tier 3, used where present (default: %(default)s)",
+    )
     p.add_argument("--relay", default=None, help="relay URL (default: KADEM_RELAY_URL)")
     p.add_argument("--count", type=int, default=None, help="only the first N callers")
     p.add_argument("--stagger-ms", type=int, default=50, help="delay between caller starts")
@@ -44,7 +51,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 async def run(args: argparse.Namespace) -> str:
     kadem = args.kadem == "on"
-    callers = load_scenario(args.scenario)[: args.count]
+    callers = load_scenario(args.scenario, args.transcripts)[: args.count]
     mimi = MimiPool() if kadem else None
     has_mimi = await mimi.load() if mimi is not None else False
     cfg = RunConfig(
