@@ -263,6 +263,46 @@ async def test_silence_is_written_every_20_ms_when_nothing_plays() -> None:
     assert 15 <= len(msgs) <= 40  # 25 at 50 per second; loose for slow CI
 
 
+async def test_a_stalled_loop_is_counted_as_skipped_slots_not_burst(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#137: a gateway whose event loop stalls 0.5 s cannot write those 25 slots. It must not burst
+    them afterwards (the PBX would hear them late), and the call-down line must say so: the fake
+    phone then gets less audio than call time, which once looked like an early hangup."""
+    legs: list[AudioSocketLeg] = []
+
+    async def stall_once(leg: AudioSocketLeg) -> None:
+        legs.append(leg)
+        stalled = False
+        async for _ in leg.frames():
+            if not stalled:
+                stalled = True
+                time.sleep(0.5)  # the whole loop blocked, like a thread hogging the GIL
+
+    server = await serve(stall_once, port=0)
+    port = server.sockets[0].getsockname()[1]
+    caplog.set_level(logging.INFO, logger="kadem.gateway.audiosocket")
+    async with server:
+        reader, writer = await call(port)
+        writer.write(encode(KIND_AUDIO, tone(1)))
+        await writer.drain()
+        await asyncio.wait_for(read_message(reader), 1.0)  # the stall is over
+        start = time.monotonic()
+        n = 0
+        while time.monotonic() - start < 0.2:
+            await asyncio.wait_for(read_message(reader), 1.0)
+            n += 1
+        writer.write(encode(KIND_HANGUP))
+        await writer.drain()
+        writer.close()
+        async with asyncio.timeout(2.0):
+            while "call down" not in caplog.text:
+                await asyncio.sleep(0.01)
+    assert n <= 20  # about 10 in 0.2 s: paced, the 25 missed slots are not sent in a burst
+    assert 15 <= legs[0].frames_skipped <= 30
+    assert f"{legs[0].frames_skipped} skipped" in caplog.text
+
+
 async def test_slow_consumer_keeps_the_newest_second() -> None:
     got: list[bytes] = []
     stats: dict[str, int] = {}

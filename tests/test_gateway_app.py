@@ -154,9 +154,9 @@ async def until(cond: Any, timeout: float = 5.0) -> None:
             await asyncio.sleep(0.02)
 
 
-async def meet(r: Rig) -> tuple[Phone, Phone]:
+async def meet(r: Rig, a_id: str = "leg-a-42", b_id: str = "leg-b-07") -> tuple[Phone, Phone]:
     """Phone 2 waits on B, phone 1 calls A; both directions come up."""
-    phone_b, phone_a = Phone("leg-b-07"), Phone("leg-a-42")
+    phone_b, phone_a = Phone(b_id), Phone(a_id)
     r.call(r.b, phone_b)
     await until(lambda: r.b.pairing.waiting)
     r.call(r.a, phone_a)
@@ -290,6 +290,66 @@ async def test_shutdown_lets_the_ending_pair_send_its_last_utterance() -> None:
         assert phone_a.hung_up.is_set()
         await until(lambda: r.speakers["b"].said == [TEXT])
         await until(lambda: phone_b.hung_up.is_set(), timeout=5)
+
+
+async def test_a_finished_pair_sends_nothing_once_the_next_call_is_up() -> None:
+    """#137: after `pair over` the old outbound leg must end (rest sent, hangup, done) and never
+    cut or send another utterance, even while Whisper lags and the next pair talks."""
+    async with rig(link_kbps=1, binary=False, whisper=SlowWhisper) as r:  # tier 3, JSON frames
+        sent: list[dict[str, Any]] = []
+        send = r.a.send
+
+        async def record(msg: dict[str, Any]) -> None:
+            sent.append(msg)
+            await send(msg)
+
+        r.a.send = record  # type: ignore[method-assign]
+        phone_a, phone_b = await meet(r)
+        (first,) = r.a.senders.values()
+        phone_a.say(speech(1.5))
+        await asyncio.sleep(1.6)  # hang up mid-utterance, Whisper still to run
+        await phone_a.hangup()
+        await until(lambda: phone_b.hung_up.is_set() and not r.relay.calls, timeout=10)
+        assert first.done.is_set() and not r.a.senders and first.utterances == 1
+        assert r.speakers["b"].said == [TEXT]  # the last sentence still went out
+
+        phone_a2, _ = await meet(r, "leg-a-43", "leg-b-08")
+        phone_a2.say(speech(1.5))
+        await until(lambda: r.speakers["b"].said == [TEXT, TEXT])
+        assert list(r.a.senders) != [first.call_id] and first.utterances == 1
+        own = [m for m in sent if m.get("call_id") == first.call_id]
+        last = max(i for i, m in enumerate(own) if m["type"] == "hangup")
+        assert last == len(own) - 1  # nothing for the old leg after its hangup
+
+
+async def test_a_pair_ended_by_the_far_phone_silences_the_near_sender() -> None:
+    """#137 item 2, the other side: phone B hangs up while A is mid-utterance. Gateway A hears
+    `pair over` from the relay, not from its own phone; its outbound leg must still end and stay
+    silent while the next pair talks."""
+    async with rig(link_kbps=1, binary=False, whisper=SlowWhisper) as r:
+        sent: list[dict[str, Any]] = []
+        send = r.a.send
+
+        async def record(msg: dict[str, Any]) -> None:
+            sent.append(msg)
+            await send(msg)
+
+        r.a.send = record  # type: ignore[method-assign]
+        phone_a, phone_b = await meet(r)
+        (first,) = r.a.senders.values()
+        phone_a.say(speech(1.5))
+        await asyncio.sleep(1.6)
+        await phone_b.hangup()
+        await until(lambda: phone_a.hung_up.is_set() and not r.relay.calls, timeout=10)
+        await until(lambda: first.done.is_set() and not r.a.senders, timeout=5)
+        ended = len(sent)
+
+        phone_a2, _ = await meet(r, "leg-a-43", "leg-b-08")
+        phone_a2.say(speech(1.5))
+        await until(lambda: r.speakers["b"].said[-1:] == [TEXT] and len(r.a.senders) == 1)
+        await asyncio.sleep(0.5)
+        assert first.utterances <= 1
+        assert not [m for m in sent[ended:] if m.get("call_id") == first.call_id]
 
 
 class StuckWhisper(FakeWhisper):
