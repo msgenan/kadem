@@ -72,7 +72,9 @@ class MimiEncoder:
         del self._buf[: n * FRAME_BYTES_PCM]
         audio = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768.0
         x = torch.from_numpy(audio).to(self._device)[None, None]
-        codes = self._model.encode(x)  # [1, K, n]
+        # no_grad per call: set_grad_enabled in load_mimi only covers the loading thread (#55).
+        with torch.no_grad():
+            codes = self._model.encode(x)  # [1, K, n]
         return codes[0].T.cpu().tolist()
 
     def encode_frames(self, pcm: bytes) -> list[bytes]:
@@ -96,7 +98,8 @@ class MimiDecoder:
         import torch
 
         codes = torch.tensor(frames, dtype=torch.long, device=self._device).T[None]  # [1, K, n]
-        audio = self._model.decode(codes)[0, 0].float().cpu().numpy()
+        with torch.no_grad():
+            audio = self._model.decode(codes)[0, 0].float().cpu().numpy()
         return (np.clip(audio, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
 
     def decode_frame(self, payload: bytes) -> bytes:
