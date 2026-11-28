@@ -95,7 +95,11 @@ def is_line_noise(audio: np.ndarray, sample_rate: int) -> bool:
 
 
 class SenderLeg:
-    """The outbound leg of one pair: phone audio in (`push`), relay messages out (`send`)."""
+    """The outbound leg of one pair: phone audio in (`push`), relay messages out (`send`).
+
+    `caller_id` and `label` go to the relay as they are, so they must already be masked
+    (contract 8.3: never a phone number).
+    """
 
     def __init__(
         self,
@@ -380,7 +384,7 @@ class SenderLeg:
         utt = await self._text.utterance(pcm, NO_PLACE)
         if utt is None or self.state != "connected":
             return  # no speech, a hallucination, or the call ended while Whisper was busy
-        log.info("%s: utterance %.1f s: %s", self.call_id, utt.speech_s, utt.text)
+        log.info("%s: utterance %.1f s", self.call_id, utt.speech_s)  # no content in logs
         await self._send_frame("utterance", phone_packet(utt.payload))
         self.utterances += 1
 
