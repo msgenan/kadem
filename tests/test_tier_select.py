@@ -47,6 +47,20 @@ def test_delay_is_relative_so_a_clock_offset_cancels(offset_ms: int) -> None:
     assert s.trend_ms == pytest.approx((700 + 900) / 2 - (90 + 80) / 2)
 
 
+def test_carry_is_the_share_of_the_send_rate_the_link_delivers() -> None:
+    m = LinkMeter()
+    for seq in range(10):  # every 60 ms, delivered every 240 ms behind a queue: a quarter
+        m.sent(seq, seq * 60, 93)
+        m.acked(seq, True, 1000 + seq * 240, 1000 + seq * 240)
+    assert m.sample(4000).carry == pytest.approx(0.25)
+    keep_up = LinkMeter()
+    for seq in range(10):
+        keep_up.sent(seq, seq * 60, 48)
+        keep_up.acked(seq, True, seq * 60 + 20, seq * 60 + 20)
+    assert keep_up.sample(1000).carry == pytest.approx(1.0)
+    assert LinkMeter().sample(0).carry is None
+
+
 def test_missing_ack_is_lost_after_the_timeout() -> None:
     m = LinkMeter(window_ms=5000, timeout_ms=2500)
     m.sent(1, 0, 40)
@@ -215,6 +229,34 @@ def test_floor_widens_after_the_hold_and_a_failed_widening_backs_off() -> None:
     assert sel.decide(GOOD, t2 + 2 * CFG.up_hold_ms) is None and sel.wide
 
 
+SHARP = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=300, trend_ms=100, carry=0.3,
+                tail_frames=100)  # fmt: skip
+MILD = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=300, trend_ms=100, carry=0.8,
+              tail_frames=100)  # fmt: skip
+
+
+def test_a_sharp_drop_skips_the_floor() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(SHARP, CFG.settle_ms) == 2  # carries 30 %: the floor (~52 %) would not fit
+    sel.accepted(2, CFG.settle_ms + 50)
+    assert sel.tier == 2 and not sel.wide
+    mild = TierSelector(1, now_ms=0, wide_step=True)
+    assert mild.decide(MILD, CFG.settle_ms) is None and not mild.wide  # 80 %: try the floor
+    jitter = Sample(frames=20, delivered=20, delay_ms=5, recent_ms=40, carry=0.3, tail_frames=100)
+    assert TierSelector(1, 0, wide_step=True).decide(jitter, CFG.settle_ms) is None  # no queue
+
+
+def test_a_failed_widening_goes_back_to_the_floor_even_on_a_sharp_drop() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide
+    t = CFG.settle_ms
+    sel.rate_applied(t)
+    assert sel.decide(GOOD, t + CFG.up_hold_ms) is None and sel.wide  # widen, not proven yet
+    t += CFG.up_hold_ms
+    sel.rate_applied(t)
+    assert sel.decide(SHARP, t + CFG.settle_ms) is None and not sel.wide  # the floor fit before
+
+
 def test_without_the_wide_step_tier1_has_one_rate() -> None:
     sel = TierSelector(1, now_ms=0)
     assert not sel.wide and sel.decide(BAD, 2000) == 2
@@ -309,14 +351,16 @@ class Call:
 
     def _retune(self) -> None:
         """As `SenderLeg._retune`: a new rate starts in a pause; a matching one is confirmed."""
-        want = self.sel.wide and self.tier == 1
+        if self.tier != 1:  # tier 1's encoder is gone; back in tier 1 it starts at the floor
+            self.sent_wide = False
+            return
+        want = self.sel.wide
         if want != self.sent_wide:
             if self.now % self.pause_ms:
                 return
             self.sent_wide = want
             self.rates.append((self.now, want))
-        if self.tier == 1:
-            self.sel.rate_applied(self.now)
+        self.sel.rate_applied(self.now)
 
     def set_kbps(self, kbps: float) -> None:
         self.link.update(self.now, link_kbps=kbps)
@@ -473,13 +517,18 @@ def test_a_link_too_narrow_for_12_kbps_settles_on_the_floor_in_tier_1() -> None:
     assert call.sent_wide and call.changes == []
 
 
-def test_a_narrowing_link_steps_wide_floor_tier2_in_order() -> None:
+def test_a_sharp_drop_skips_the_floor_and_reaches_tier2_no_later_than_one_rate() -> None:
+    # 64 -> 3 kbps: neither rate fits, so the floor is skipped (#160 review: no slower than main).
+    one_rate = Call()
+    one_rate.run(5000)
+    one_rate.set_kbps(3.0)
+    one_rate.run(20_000)
     call = Call(wide=WIDE)
     call.run(5000)
-    call.set_kbps(3.0)  # neither rate of tier 1 fits
+    call.set_kbps(3.0)
     call.run(20_000)
-    assert call.rates[0][1] is False and [t for _, t in call.changes] == [2]
-    assert call.rates[0][0] < call.changes[0][0] <= 12_000
+    assert call.rates == [] and [t for _, t in call.changes] == [2]
+    assert call.changes[0][0] <= one_rate.changes[0][0]
     call.set_kbps(64.0)
     back = call.now
     call.run(back + 3 * CFG.up_hold_ms + 2000)
@@ -487,3 +536,21 @@ def test_a_narrowing_link_steps_wide_floor_tier2_in_order() -> None:
     ((t_up, _),) = [(t, tier) for t, tier in call.changes if t > back]
     ((t_wide, _),) = [(t, w) for t, w in call.rates if t > back]
     assert t_wide - t_up >= CFG.up_hold_ms
+
+
+def test_stage_ladder_10_then_3_kbps_steps_wide_floor_tier2() -> None:
+    call = Call(wide=WIDE)
+    call.run(5000)
+    call.set_kbps(10.0)  # scripts/stage_link.py's second step
+    call.run(25_000)
+    assert call.changes == [] and not call.sent_wide
+    call.set_kbps(3.0)
+    call.run(35_000)
+    assert [t for _, t in call.changes] == [2] and call.changes[0][0] - 25_000 <= 2000
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_delivery_jitter_is_not_a_sharp_drop(seed: int) -> None:
+    call = Call(seed=seed, jitter_ms=200, wide=WIDE)
+    call.run(120_000)
+    assert call.changes == [] and call.rates == []

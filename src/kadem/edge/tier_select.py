@@ -22,10 +22,14 @@ the relay's admission (contract 4.2) has the last word on going up.
   and doubles `hold_ms` (up to `up_hold_max_ms`), a proven one resets it.
 - Between *good* and *bad* there is a band where nothing happens; it also resets the up timer.
 - **Wide step** (`wide_step`, the gateway's tier 1, contract 8.4): tier 1 has two rates, wide
-  (12 kbps) above its floor (6 kbps, what admission reserves). The call starts wide; a bad link
-  first narrows to the floor and only the next bad verdict asks for tier 2; up from the floor the
-  same hold widens again. These steps never reach the relay: the sender applies the new rate at the
-  next pause between utterances and calls `rate_applied`, and the measurement starts over then.
+  (12 kbps) above its floor (6 kbps, what admission reserves). The call starts wide; a mildly
+  narrower link first narrows to the floor and only the next bad verdict asks for tier 2; a link
+  that carries less than `floor_share` of the wide rate once a queue has started (`sharp`, from
+  `Sample.carry`: a sharp drop) cannot carry the floor either, so it asks for tier 2 at once,
+  without waiting for the bad verdict (the wide rate's bigger frames would make that come later).
+  Up from the floor the same hold widens again. These steps never reach the relay: the sender
+  applies the new rate at the next pause between utterances and calls `rate_applied`, and the
+  measurement starts over then.
   While a narrowing waits for its pause (at most `rate_wait_ms`) the selector does nothing more, so
   frames still sent at 12 kbps do not count against 6; a pause that never comes lets tier 2 follow
   after the wait. A widening that waits can still be taken back by a bad verdict at once.
@@ -61,6 +65,10 @@ class SelectConfig:
     probe_ms: int = 10000  # an up-step is proven once the new tier is good this long
     answer_ms: int = 3000  # forget a request the relay never answered
     rate_wait_ms: int = 4000  # wait this long for a pause to apply a tier-1 rate step
+    # A link carrying less than this share of the wide rate cannot carry the floor either
+    # (6 / 12 kbps is ~0.52 of the payload, ~0.59 sealed): skip the floor, go straight to tier 2.
+    floor_share: float = 0.55
+    sharp_ms: float = 100.0  # ... once the newest deliveries wait this long (not just jitter)
 
 
 def verdict(s: Sample, cfg: SelectConfig) -> Verdict:
@@ -81,6 +89,13 @@ def verdict(s: Sample, cfg: SelectConfig) -> Verdict:
     if tail_loss <= cfg.loss_good and (s.delay_ms is None or s.delay_ms <= cfg.delay_good_ms):
         return "good"
     return "ok"
+
+
+def sharp(s: Sample, cfg: SelectConfig) -> bool:
+    """A sharp drop: a queue has started and the link carries under `floor_share` of the rate."""
+    if s.carry is None or s.recent_ms is None:
+        return False
+    return s.carry < cfg.floor_share and s.recent_ms >= cfg.sharp_ms
 
 
 class TierSelector:
@@ -129,9 +144,13 @@ class TierSelector:
             self._calm_ms = now_ms
         if v == "good" and self._up_ms is not None and now_ms - self._calm_ms >= cfg.probe_ms:
             self.hold_ms, self._up_ms = cfg.up_hold_ms, None  # the last up-step held
-        if v == "bad" and self.tier < BOTTOM and now_ms - self.changed_ms >= cfg.settle_ms:
+        settled = now_ms - self.changed_ms >= cfg.settle_ms
+        # A widening not proven yet goes back to the floor it came from: that one fit.
+        if self.wide and settled and self._up_ms is None and sharp(s, cfg):
+            return self._ask(self.tier + 1, now_ms)  # the floor would not fit either
+        if v == "bad" and self.tier < BOTTOM and settled:
             if self.wide:
-                self._step_rate(False, now_ms)
+                self._step_rate(False, now_ms)  # a mild narrowing: try the floor first
                 return None
             return self._ask(self.tier + 1, now_ms)
         floor = self.wide_step and self.tier == TOP and not self.wide

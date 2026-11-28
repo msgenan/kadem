@@ -22,7 +22,8 @@ edge does for a browser caller, with the phone leg as the microphone and no push
   audio starts with the next utterance: the one being spoken goes as text only, so the far side
   neither hears half of it nor hears it twice.
 - **Tier-1 rate** (contract 8.4, #155): with Kadem on, tier 1 starts at 12 kbps (`opus_wide_bps`)
-  and a bad link first narrows it to the 6 kbps floor before tier 2; the selector widens it again
+  and a mildly bad link first narrows it to the 6 kbps floor before tier 2 (a sharp drop skips
+  the floor, `tier_select.sharp`); the selector widens it again
   after the usual hold. The new rate starts at the next pause between utterances with a new
   encoder. Back up from tier 2 the call lands on the floor. Kadem off stays at 6 kbps.
 - **Mimi**: the tier-2 encoder takes its own model from the gateway's `MimiPool` and gives it back

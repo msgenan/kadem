@@ -78,7 +78,7 @@ Ekranda ölçüm paneli. Telefonlar konuşurken Mac'in 3. penceresinde:
 uv run python scripts/stage_link.py --manual
 ```
 
-Öntanımlı çizelge iki linki (`a-b,b-a`) birlikte sürer: 64 → 3 → 0,6 → 3 → 64 kbps, her adımda kayıp %0 ve gecikme
+Öntanımlı çizelge iki linki (`a-b,b-a`) birlikte sürer: 64 → 10 → 3 → 0,6 → 3 → 64 kbps (10 kbps'te kademe 1 12'den 6 kbps'e iner, #155), her adımda kayıp %0 ve gecikme
 20 ms. `--manual` ile her adım Enter'a basılana kadar sürer; konuşmanın akışına göre ilerleyin. `--manual`
 olmadan adım başına 20 sn. Adımları önceden görmek için `--dry-run` (hiçbir şey göndermez). Kendi çizelgeniz için
 `--steps saniye:kbps[:kayıp[:gecikme_ms]],...` ya da `--schedule dosya.json`; kayıp ve gecikmeyi her adımda yazın,

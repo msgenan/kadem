@@ -410,7 +410,10 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
 - **Tier-1 rate** (#155): with Kadem on, the sending gateway starts a call's tier 1 at the wide rate, 12 kbps
   (configurable per gateway, `--opus-wide-kbps` / `KADEM_OPUS_WIDE_KBPS`; 6 or less turns it off). The ladder is
   tier 1 wide → tier 1 floor (6 kbps) → tier 2 → tier 3: the first bad measurement in tier 1 narrows to the floor,
-  only the next one asks for tier 2. Up from the floor, the same `up_hold_ms` rule widens again, and a call that
+  only the next one asks for tier 2. A sharp drop skips the floor: once a queue has started and the link delivers
+  less than 55 % of the wide rate (send span over delivery span of the newest 8 acked frames, relay clock for
+  delivery), the floor would not fit either, so the sender asks for tier 2 at once. A widening that fails goes back
+  to the floor. Up from the floor, the same `up_hold_ms` rule widens again, and a call that
   climbs back from tier 2 lands on the floor first. Rate steps send no relay message (the floor is what admission
   reserved) and take effect only between two utterances (VAD silence), with a fresh encoder, so the far decoder
   never hears a rate change inside speech; the measurement starts over when the new rate starts. Kadem off stays at

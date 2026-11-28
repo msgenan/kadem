@@ -26,6 +26,7 @@ from statistics import fmean, median
 HISTORY_MS = 45_000  # settled frames kept: TAIL tier-2 frames take 33 s
 TAIL = 100  # frames in the loss count
 RECENT = 3  # newest deliveries in `recent_ms`: one late frame alone is jitter, not a queue
+CARRY = 8  # newest deliveries in `carry`: fewer let 200 ms of jitter look like a queue
 TIMEOUT_MS = 2500  # the relay acks within queue_ms_max (1500) + latency; later means lost
 
 
@@ -47,8 +48,10 @@ class Sample:
     the newest `RECENT` deliveries only (by send time), so a queue that started building a moment
     ago shows up before it moves the median. `trend_ms` is the mean delay of the newer half of the
     deliveries (by send time) minus that of the older half: positive while a queue builds up,
-    negative while it drains. `tail_lost` of the newest `tail_frames`
-    frames (up to `tail`, any age within the history) were lost.
+    negative while it drains. `carry` is the send span over the delivery span (relay clock) of
+    the newest `CARRY` deliveries: about 1 while the link keeps up, the link's share of the send
+    rate while a queue builds (0.25: it carries a quarter of what is sent). `tail_lost` of the
+    newest `tail_frames` frames (up to `tail`, any age within the history) were lost.
     """
 
     frames: int = 0
@@ -58,6 +61,7 @@ class Sample:
     delay_ms: float | None = None
     recent_ms: float | None = None
     trend_ms: float | None = None
+    carry: float | None = None
     in_flight: int = 0
     tail_frames: int = 0
     tail_lost: int = 0
@@ -131,6 +135,16 @@ class LinkMeter:
         if len(delays) >= 2:
             half = len(delays) // 2
             trend = fmean(delays[-half:]) - fmean(delays[:half])
+        # Send span over delivery span of the newest deliveries: the share of the send rate the
+        # link carries. Under 1 a queue builds; a saturated link spaces deliveries by its rate.
+        carry = None
+        newest = sorted(ok, key=lambda s: s.t_send_ms)[-CARRY:]
+        if len(newest) == CARRY:
+            sent_span = newest[-1].t_send_ms - newest[0].t_send_ms
+            delivered = [s.t_send_ms + (s.delay_ms or 0) for s in newest]
+            span = max(delivered) - min(delivered)
+            if sent_span > 0 and span > 0:
+                carry = sent_span / span
         base = self.base_delay_ms or 0
         return Sample(
             frames=len(rows),
@@ -140,6 +154,7 @@ class LinkMeter:
             delay_ms=median(delays) - base if delays else None,
             recent_ms=median(delays[-RECENT:]) - base if delays else None,
             trend_ms=trend,
+            carry=carry,
             in_flight=len(self._flight),
             tail_frames=len(tail),
             tail_lost=tail_lost,
