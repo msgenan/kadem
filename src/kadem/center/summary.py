@@ -41,6 +41,7 @@ MAX_TOKENS = 400
 TIMEOUT_S = 8.0
 WORKERS = 4
 SUMMARY_MAX_CHARS = 400
+MAX_SUMMARY_SENTENCES = 2  # contract 6.2: 1-2 sentences, then the `Öncelik` one
 TEXT_SNIPPET_CHARS = 100
 
 HAZARD_NAMES = (
@@ -59,18 +60,25 @@ PART_NAMES = (
 
 SYSTEM_PROMPT = """\
 Bir 112 acil çağrı merkezinde operatöre olay özeti yazıyorsun. Kullanıcı mesajında bir olayın \
-verisi JSON olarak var: birleşmiş bildirim sayısı, kişi, yaralı ve enkaz altındaki kişi sayıları \
-(bilinmiyorsa null), tehlikeler, öncelik puanı ve bileşenleri, arayanların söyledikleri (zaman \
-sırasıyla).
+verisi JSON olarak var: birleşmiş bildirim sayısı, bilinen sayılar (kişi, enkaz altında, yaralı), \
+tehlikeler, öncelik puanı, puanı artıran bileşenler (büyükten küçüğe) ve arayanların söyledikleri \
+(zaman sırasıyla). Bilinmeyen alanlar veride hiç yoktur.
 
-Şunu yaz, toplam en çok 50 kelime:
-1. En çok iki kısa cümle özet: adres ya da yer, enkaz altında kalan, yaralı, tehlikeler, kaç \
-bildirim geldiği. Bilinmeyen ya da sıfır olan sayıyı yazma.
-2. "Öncelik:" ile başlayan tek kısa cümle: puanı en çok artıran bir ya da iki bileşeni söyle. \
-Puanı değiştirme, sıralama ya da müdahale önerme.
+Tam olarak iki cümle yaz, toplam en çok 40 kelime:
+1. Özet cümlesi, bu sırayla: adres ya da yer, enkaz altında kalan, yaralı, tehlikeler, kaç \
+bildirim geldiği. Yalnız veride bulunan alanları yaz; veride olmayan alanı hiç anma.
+2. "Öncelik:" ile başlayan cümle: bileşenler listesindeki ilk iki bileşeni aynı sırayla ve \
+puanıyla yaz. Puanı değiştirme, sıralama ya da müdahale önerme.
 
-Kurallar: yalnız verideki bilgiyi kullan, uydurma. Sayılar için verideki alanları kullan. Düz \
-metin yaz; başlık, madde işareti, emoji yok. Türkçe yaz."""
+Kurallar: yalnız verideki bilgiyi kullan, uydurma. Sayıları verideki alanlardan al; arayanların \
+sözündeki kişileri ve sayıları başka sözcüklerle değiştirme. Düz metin yaz; başlık, madde işareti, \
+emoji yok. Türkçe yaz.
+
+Örnek veri: {"bildirim_sayisi": 2, "enkaz_altinda": 3, "oncelik_puani": 99, \
+"oncelik_bilesenleri": [{"bilesen": "enkaz altı", "puan": 90}, {"bilesen": "bildirim sayısı", \
+"puan": 9}], "arayanlarin_sozleri": ["Lale Sokak 5, bina çöktü, üç kişi içeride"]}
+Örnek yanıt: Lale Sokak 5'te bina çöktü, enkaz altında 3 kişi var; 2 bildirim geldi. Öncelik: \
+enkaz altı 90 puan, bildirim sayısı 9 puan."""
 
 
 class SummaryClient(Protocol):
@@ -120,7 +128,8 @@ def priority_reason(incident: Mapping[str, Any]) -> str:
 def template_summary(incident: Mapping[str, Any]) -> str:
     """Rule-based summary of a `view.incidents` item; works with no network."""
     facts: list[str] = []
-    if incident.get("people"):
+    # "4 kişi, 4 kişi enkaz altında" says the count twice; name people only when more than trapped
+    if incident.get("people") and incident["people"] > (incident.get("trapped") or 0):
         facts.append(f"{incident['people']} kişi")
     if incident.get("trapped"):
         facts.append(f"{incident['trapped']} kişi enkaz altında")
@@ -141,20 +150,28 @@ def template_summary(incident: Mapping[str, Any]) -> str:
 
 
 def build_prompt(incident: Mapping[str, Any], texts: list[str]) -> str:
-    """The user message for one incident: its fields and every report text, oldest first."""
-    data = {
+    """The user message for one incident: only the known fields, and every report text oldest first.
+
+    Unknown or zero counts are left out (the model wrote "yaralı bildirilmedi" for them), numbers
+    are whole, and the priority parts are a list from largest to smallest so the order holds.
+    """
+    parts: Mapping[str, float] = incident.get("priority_parts") or {}
+    named = sorted(
+        ((round(parts.get(key, 0.0)), name) for key, name in PART_NAMES if parts.get(key, 0.0) > 0),
+        key=lambda p: -p[0],
+    )
+    data: dict[str, Any] = {
         "bildirim_sayisi": int(incident.get("reports", len(incident.get("report_ids", [])))),
-        "kisi": incident.get("people"),
-        "yarali": incident.get("injured"),
-        "enkaz_altinda": incident.get("trapped"),
-        "tehlikeler": hazard_names(int(incident.get("hazards", 0))),
-        "oncelik_puani": incident.get("priority"),
-        "oncelik_bilesenleri": {
-            name: (incident.get("priority_parts") or {}).get(key, 0.0) for key, name in PART_NAMES
-        },
-        "arayanlarin_sozleri": texts,
     }
-    return json.dumps(data, ensure_ascii=False, sort_keys=True)
+    for key, field in (("kisi", "people"), ("enkaz_altinda", "trapped"), ("yarali", "injured")):
+        if incident.get(field):
+            data[key] = int(incident[field])
+    if hazards := hazard_names(int(incident.get("hazards", 0))):
+        data["tehlikeler"] = hazards
+    data["oncelik_puani"] = round(float(incident.get("priority", 0.0)))
+    data["oncelik_bilesenleri"] = [{"bilesen": name, "puan": v} for v, name in named]
+    data["arayanlarin_sozleri"] = texts
+    return json.dumps(data, ensure_ascii=False)
 
 
 def incident_texts(incident: Mapping[str, Any], reports: Mapping[str, TextReport]) -> list[str]:
@@ -162,11 +179,40 @@ def incident_texts(incident: Mapping[str, Any], reports: Mapping[str, TextReport
     return [r.text for r in sorted(members, key=lambda r: r.t_call_ms) if r.text]
 
 
-def clean_answer(text: str) -> str:
-    """One paragraph, no stray whitespace, capped so a runaway answer cannot flood the panel.
+# A sentence ends at . ! ? followed by a capital letter or a quote.
+_SENTENCE_END = re.compile(r"[.!?](?=\s+[\"“A-ZÇĞİÖŞÜ])")
+_ABBREVIATIONS = frozenset(
+    {"no", "sk", "sok", "cd", "cad", "mah", "mh", "apt", "bl", "blk", "bul", "sit"}
+)
 
-    An answer over the cap is cut after its last full sentence that fits (or at the cap)."""
+
+def split_sentences(text: str) -> list[str]:
+    """Sentences of a one-paragraph answer; the period of an address abbreviation ("No.", "Sk.",
+    "Mah.") or of an ordinal ("2. Sokak") does not end one."""
+    sentences: list[str] = []
+    start = 0
+    for m in _SENTENCE_END.finditer(text):
+        word = re.split(r"[\s(]", text[start : m.start()])[-1]
+        if m.group() == "." and (word.casefold() in _ABBREVIATIONS or word.isdigit()):
+            continue
+        sentences.append(text[start : m.end()].strip())
+        start = m.end()
+    if text[start:].strip():
+        sentences.append(text[start:].strip())
+    return sentences
+
+
+def clean_answer(text: str) -> str:
+    """One paragraph, at most two summary sentences plus the `Öncelik` sentence, length capped.
+
+    The model sometimes writes a third summary sentence; extra ones are dropped, the `Öncelik`
+    sentence is kept. An answer still over the cap is cut after its last full sentence that fits
+    (or at the cap)."""
     text = re.sub(r"\s+", " ", text).strip()
+    sentences = split_sentences(text)
+    reason = [x for x in sentences if x.startswith("Öncelik")][:1]
+    summary = [x for x in sentences if not x.startswith("Öncelik")][:MAX_SUMMARY_SENTENCES]
+    text = " ".join(summary + reason)
     if len(text) <= SUMMARY_MAX_CHARS:
         return text
     head = text[:SUMMARY_MAX_CHARS]
@@ -238,9 +284,11 @@ class Summarizer:
         for item in incidents:
             item["summary"] = template_summary(item)
             item["summary_source"] = "template"
-            if self._client is None or self._executor is None:
+            texts = incident_texts(item, reports)
+            # With no caller words there is nothing to word beyond the template (Kadem off side).
+            if self._client is None or self._executor is None or not texts:
                 continue
-            prompt = build_prompt(item, incident_texts(item, reports))
+            prompt = build_prompt(item, texts)
             key = hashlib.sha256(prompt.encode()).hexdigest()
             with self._lock:
                 entry = self._entries.setdefault(str(item["id"]), _Entry())

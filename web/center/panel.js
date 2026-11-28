@@ -172,6 +172,15 @@
     return { html, title };
   }
 
+  // Contract 6.2 `summary` replaces the first report's quote (the template quotes it too). Two lines
+  // in the list, the whole text on the selected row; the source is a small label in front.
+  const SUMMARY_SOURCE = { claude: "Claude", template: "şablon" };
+  function summaryHtml(inc) {
+    if (!inc.summary) return inc.text ? `<div class="quote">“${K.esc(inc.text)}”</div>` : "";
+    const src = SUMMARY_SOURCE[inc.summary_source] || inc.summary_source || "";
+    return `<p class="sum" title="${K.esc(inc.summary)}"><span class="src">${K.esc(src)}</span>${K.esc(inc.summary)}</p>`;
+  }
+
   function incidentHtml(inc, idx) {
     const b = K.band(inc.priority);
     const color = K.BAND_COLOR[b];
@@ -193,9 +202,9 @@
       <div class="body">
         <div class="title">${people}<span class="meta num">${inc.reports > 1 ? `${inc.reports} kişi aynı binayı bildiriyor` : "tek bildirim"}</span>${live}</div>
         <div class="parts" title="${parts.title}">${parts.html}</div>
-        ${inc.text ? `<div class="quote">“${K.esc(inc.text)}”</div>` : ""}
       </div>
-      <div class="score"><b class="num">${Math.round(inc.priority)}</b><small>${K.esc(K.BAND_NAME[b])}</small></div></li>`;
+      <div class="score"><b class="num">${Math.round(inc.priority)}</b><small>${K.esc(K.BAND_NAME[b])}</small></div>
+      ${summaryHtml(inc)}</li>`;
   }
 
   function renderList(side, incidents) {
