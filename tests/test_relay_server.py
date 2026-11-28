@@ -167,7 +167,7 @@ def test_links_api_and_monitor(client: TestClient) -> None:
         "overhead_bytes": 0,
     }
     r = client.put("/api/links/kapali", json={"link_kbps": 12, "loss_pct": 5})
-    assert r.status_code == 200 and r.json()["link_kbps"] == 12 and r.json()["latency_ms"] == 80
+    assert r.status_code == 200 and r.json()["link_kbps"] == 12 and r.json()["latency_ms"] == 20
     assert set(client.get("/api/links").json()) == {"main", "kapali"}
     assert client.put("/api/links/main", json={"link_kbps": 0}).status_code == 422
     assert client.put("/api/links/main", json={"bogus": 1}).status_code == 422

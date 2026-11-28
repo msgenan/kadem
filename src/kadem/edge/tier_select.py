@@ -21,6 +21,19 @@ the relay's admission (contract 4.2) has the last word on going up.
   the new tier has been good for `probe_ms`; stepping down before that means the try was premature
   and doubles `hold_ms` (up to `up_hold_max_ms`), a proven one resets it.
 - Between *good* and *bad* there is a band where nothing happens; it also resets the up timer.
+- **Wide step** (`wide_step`, the gateway's tier 1, contract 8.4): tier 1 has two rates, wide
+  (12 kbps) above its floor (6 kbps, what admission reserves). The call starts wide; a mildly
+  narrower link first narrows to the floor and only the next bad verdict asks for tier 2; a link
+  that carries less than `floor_share` of the wide rate once a queue has started (`sharp`, from
+  `Sample.carry`: a sharp drop) cannot carry the floor either, so it asks for tier 2 at once,
+  without waiting for the bad verdict (the wide rate's bigger frames would make that come later).
+  Up from the floor the same hold widens again. These steps never reach the relay: the sender
+  applies the new rate at the next pause between utterances and calls `rate_applied`, and the
+  measurement starts over then.
+  While a narrowing waits for its pause (at most `rate_wait_ms`) the selector only watches for a
+  sharp drop (then tier 2 at once), so frames still sent at 12 kbps do not count against 6; a
+  pause that never comes lets tier 2 follow after the wait. A widening that waits can still be
+  taken back by a bad verdict at once.
 """
 
 from __future__ import annotations
@@ -52,6 +65,15 @@ class SelectConfig:
     up_hold_max_ms: int = 64000
     probe_ms: int = 10000  # an up-step is proven once the new tier is good this long
     answer_ms: int = 3000  # forget a request the relay never answered
+    rate_wait_ms: int = 4000  # wait this long for a pause to apply a tier-1 rate step
+    # A link carrying less than this share of the wide rate cannot carry the floor either
+    # (6 / 12 kbps is ~0.52 of the payload, ~0.59 sealed): skip the floor, go straight to tier 2.
+    floor_share: float = 0.55
+    sharp_ms: float = 100.0  # ... once the newest deliveries wait this long (not just jitter)
+    wide_hold_ms: int = 20000  # floor good this long before widening (hysteresis: > up_hold_ms)
+    wide_hold_max_ms: int = 240_000  # x4 per failed widening, reset only by a proven one
+    drain_carry: float = 1.0  # after a narrowing: delivering at least the send rate drains
+    widen_carry: float = 0.95  # an unproven widening that the link carries less of has failed
 
 
 def verdict(s: Sample, cfg: SelectConfig) -> Verdict:
@@ -74,16 +96,42 @@ def verdict(s: Sample, cfg: SelectConfig) -> Verdict:
     return "ok"
 
 
+def _queue_under(s: Sample, cfg: SelectConfig, share: float) -> bool:
+    """A queue has started and the link carries under `share` of the send rate."""
+    if s.carry is None or s.recent_ms is None:
+        return False
+    return s.carry < share and s.recent_ms >= cfg.sharp_ms
+
+
+def sharp(s: Sample, cfg: SelectConfig) -> bool:
+    """A sharp drop: the link carries under `floor_share` of the wide rate (the floor's share)."""
+    return _queue_under(s, cfg, cfg.floor_share)
+
+
 class TierSelector:
-    def __init__(self, tier: int = TOP, now_ms: int = 0, cfg: SelectConfig | None = None) -> None:
+    def __init__(
+        self,
+        tier: int = TOP,
+        now_ms: int = 0,
+        cfg: SelectConfig | None = None,
+        *,
+        wide_step: bool = False,
+    ) -> None:
         self.cfg = cfg or SelectConfig()
         self.tier = tier
+        self.wide_step = wide_step
+        # Tier 1 at its wide rate; never without the step.
+        self.wide = wide_step and tier == TOP
+        self._rate_ms: int | None = None  # a rate step not yet applied by the sender, since then
         self.pending: int | None = None
         self.hold_ms = self.cfg.up_hold_ms
         self.changed_ms = now_ms  # measure only frames sent after this
         self._pending_ms = 0
         self._calm_ms = now_ms  # last time the link was not good
         self._up_ms: int | None = None  # when the last up-step was granted, until proven
+        self.wide_hold_ms = self.cfg.wide_hold_ms
+        self._widened_ms: int | None = None  # the last widening, until proven
+        self._probe_queue = False  # on the floor after a narrowing: the wide queue still drains
 
     @property
     def window_ms(self) -> int:
@@ -101,22 +149,71 @@ class TierSelector:
             if now_ms - self._pending_ms < cfg.answer_ms:
                 return None
             self.pending = None
+        narrowing = self._rate_ms is not None and not self.wide
+        if narrowing and now_ms - (self._rate_ms or 0) < cfg.rate_wait_ms:
+            if sharp(s, cfg) and now_ms - self.changed_ms >= cfg.settle_ms:
+                return self._ask(self.tier + 1, now_ms)  # the link fell further: floor won't fit
+            return None  # frames still leave at the wide rate until the sender applies the floor
         v = verdict(s, cfg)
         if v in ("ok", "bad"):
             self._calm_ms = now_ms
         if v == "good" and self._up_ms is not None and now_ms - self._calm_ms >= cfg.probe_ms:
             self.hold_ms, self._up_ms = cfg.up_hold_ms, None  # the last up-step held
-        if v == "bad" and self.tier < BOTTOM and now_ms - self.changed_ms >= cfg.settle_ms:
+        if v == "good" and self._widened_ms is not None and now_ms - self._calm_ms >= cfg.probe_ms:
+            self.wide_hold_ms, self._widened_ms = cfg.wide_hold_ms, None  # the widening held
+        if v == "good":
+            self._probe_queue = False
+        settled = now_ms - self.changed_ms >= cfg.settle_ms
+        # A widening not proven yet goes back to the floor it came from: that one fit.
+        if self.wide and settled and self._widened_ms is None and sharp(s, cfg):
+            return self._ask(self.tier + 1, now_ms)  # the floor would not fit either
+        # After a narrowing the floor drains the queue the wide rate left: no step down while
+        # the link delivers at least what is sent and nothing is lost.
+        draining = self._probe_queue and s.carry is not None and s.carry >= cfg.drain_carry
+        if v == "bad" and draining and s.tail_lost < cfg.tail_lost_bad:
+            v = "ok"
+        # A widening still on probation fails as soon as a queue starts building under it.
+        if self.wide and self._widened_ms is not None and _queue_under(s, cfg, cfg.widen_carry):
+            v = "bad"
+        if v == "bad" and self.tier < BOTTOM and settled:
+            if self.wide:
+                self._step_rate(False, now_ms)  # a mild narrowing: try the floor first
+                return None
             return self._ask(self.tier + 1, now_ms)
-        if self.tier > TOP and now_ms - max(self.changed_ms, self._calm_ms) >= self.hold_ms:
+        floor = self.wide_step and self.tier == TOP and not self.wide
+        calm_ms = now_ms - max(self.changed_ms, self._calm_ms)
+        if (self.tier > TOP or floor) and calm_ms >= (self.wide_hold_ms if floor else self.hold_ms):
+            if floor:
+                self._step_rate(True, now_ms)
+                return None
             return self._ask(self.tier - 1, now_ms)
         return None
+
+    def _step_rate(self, wide: bool, now_ms: int) -> None:
+        """Move within tier 1 (no relay message); bookkept like a granted tier change."""
+        if not wide and self._widened_ms is not None:  # narrowed before the widening was proven
+            self.wide_hold_ms = min(self.wide_hold_ms * 4, self.cfg.wide_hold_max_ms)
+        self._probe_queue = not wide
+        self._widened_ms = now_ms if wide else None
+        self.wide, self._rate_ms = wide, now_ms
+        self.changed_ms = self._calm_ms = now_ms
+
+    def rate_applied(self, now_ms: int) -> None:
+        """The sender now encodes tier 1 at the rate `wide` names: measure from here."""
+        if self._rate_ms is None:
+            return
+        self._rate_ms = None
+        if self.tier == TOP:
+            self.changed_ms = self._calm_ms = now_ms
 
     def accepted(self, tier: int, now_ms: int) -> None:
         """The relay granted `tier` (also call it for a change made by hand)."""
         if tier > self.tier and self._up_ms is not None:
             self._back_off()  # down again before the last up-step was proven
         self._up_ms = now_ms if tier < self.tier else None
+        if tier != self.tier:  # into tier 1 at the floor rate; the wide step follows a hold
+            self.wide, self._rate_ms = False, None
+            self._widened_ms, self._probe_queue = None, False
         self.tier, self.pending = tier, None
         self.changed_ms = self._calm_ms = now_ms
 

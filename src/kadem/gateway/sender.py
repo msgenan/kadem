@@ -21,6 +21,12 @@ edge does for a browser caller, with the phone leg as the microphone and no push
   `call_id`. Kadem off stays in tier 1 and a full line ends the leg as `busy`. Back up from tier 3,
   audio starts with the next utterance: the one being spoken goes as text only, so the far side
   neither hears half of it nor hears it twice.
+- **Tier-1 rate** (contract 8.4, #155): 6 kbps by default. With an optional wide rate
+  (`opus_wide_bps` above 6000) and Kadem on, tier 1 starts at that rate and a mildly bad link first
+  narrows it to the 6 kbps floor before tier 2 (a sharp drop skips the floor, `tier_select.sharp`);
+  the selector widens it again after its hold. The new rate starts at the next pause between
+  utterances with a new encoder. Back up from tier 2 the call lands on the floor. Kadem off stays
+  at 6 kbps.
 - **Mimi**: the tier-2 encoder takes its own model from the gateway's `MimiPool` and gives it back
   when the leg goes up to tier 1 or ends. Through tier 3 it keeps the model, so a return to tier 2
   goes on with the stream the far decoder is in (the far side resets its decoder only after tier-1
@@ -56,7 +62,12 @@ from kadem.codecs import anlam
 from kadem.codecs.anlam import Location
 from kadem.codecs.audio import SAMPLE_RATE, frame_db, to_int16
 from kadem.codecs.neural import PAYLOAD_BYTES_PCM
-from kadem.codecs.opus import PACKET_BYTES_PCM, PACKETS_PER_FRAME, OpusEncoder
+from kadem.codecs.opus import (
+    BITRATE,
+    PACKET_BYTES_PCM,
+    PACKETS_PER_FRAME,
+    OpusEncoder,
+)
 from kadem.codecs.telephony import PHONE_FRAME_S, PHONE_SAMPLE_RATE, StreamResampler
 from kadem.edge import relay_client as rc
 from kadem.edge.meaning import TextChannel
@@ -150,6 +161,7 @@ class SenderLeg:
         monotonic: Callable[[], float] = time.monotonic,
         send_bytes: SendBytes | None = None,
         seal_key: bytes | None = None,
+        opus_wide_bps: int = BITRATE,  # the floor: no wide step (owner decision C, #160)
     ) -> None:
         self._send = send
         self._send_bytes = send_bytes
@@ -166,6 +178,8 @@ class SenderLeg:
         self._gate = gate
         self._select = select
         self._monotonic = monotonic
+        # Tier 1's wide rate above the 6 kbps floor (contract 8.4); Kadem off keeps the floor.
+        self._wide_bps = opus_wide_bps if kadem and opus_wide_bps > BITRATE else None
 
         self.state = "idle"  # idle -> calling -> connected -> ended | busy | error
         self.reason: str | None = None
@@ -185,7 +199,7 @@ class SenderLeg:
         self._audio_lock = asyncio.Lock()  # encode + send vs. flush + tier switch
         self._inflight: asyncio.Future[list[bytes]] | None = None  # the Mimi encode thread
         self._meter = LinkMeter()
-        self._selector = TierSelector(cfg=select)
+        self._selector = self._new_selector(1, 0)
         self._sample = self._meter.sample(0)
         self._verdict = "unknown"
         self._seq = 0
@@ -202,10 +216,10 @@ class SenderLeg:
         """Dial the far gateway in tier 1 and start measuring."""
         if self.state != "idle":
             return
+        self._selector = self._new_selector(1, rc.epoch_ms())
         await self._ensure_encoder(1)
         self.state, self.tier = "calling", 1
         self._meter = LinkMeter()
-        self._selector = TierSelector(1, rc.epoch_ms(), self._select)
         self._ticker = asyncio.create_task(self._tick_loop())
         await self._request(1)
 
@@ -238,7 +252,7 @@ class SenderLeg:
             leg = msg.get("leg")
             if self._send_bytes and isinstance(leg, int) and not isinstance(leg, bool):
                 self._leg = leg
-            self._selector = TierSelector(self.tier, now, self._select)
+            self._selector = self._new_selector(self.tier, now)
         elif kind == "call_busy" and self.state == "calling":
             await self._busy(msg)
         elif kind == "tier_accepted" and self.state == "connected":
@@ -263,10 +277,34 @@ class SenderLeg:
             lower += 1  # tier 3 needs no encoder, so this stops there
         self._drop_encoder(tier)
         self.tier = lower
-        self._selector = TierSelector(lower, rc.epoch_ms(), self._select)
+        self._selector = self._new_selector(lower, rc.epoch_ms())
         await self._request(lower)
 
     # --- tiers -----------------------------------------------------------------------------
+
+    def _new_selector(self, tier: int, now_ms: int) -> TierSelector:
+        return TierSelector(tier, now_ms, self._select, wide_step=self._wide_bps is not None)
+
+    def _tier1_bps(self) -> int:
+        """The Opus rate the selector wants now: wide while the link is, else the floor."""
+        return self._wide_bps if self._wide_bps and self._selector.wide else BITRATE
+
+    def _retune(self) -> None:
+        """Apply the selector's tier-1 rate; call it under the audio lock.
+
+        A new rate takes a new encoder, so it starts only between utterances (no partial frame,
+        the segmenter silent): the far decoder hears a clean start, as after any pause.
+        """
+        encoder = self._encoders.get(1)
+        if self.tier != 1 or not isinstance(encoder, OpusEncoder):
+            return
+        bps = self._tier1_bps()
+        if encoder.bitrate != bps:
+            if self._segmenter.speaking or self._pending_pcm > 0:
+                return
+            self._encoders[1] = OpusEncoder(bps)
+            log.info("%s: tier 1 at %d kbps", self.call_id, bps // 1000)
+        self._selector.rate_applied(rc.epoch_ms())
 
     async def _ensure_encoder(self, tier: int) -> bool:
         """Build the tier's encoder off the event loop; False if it cannot be had right now."""
@@ -274,7 +312,7 @@ class SenderLeg:
             return True
         try:
             if tier == 1:
-                self._encoders[1] = OpusEncoder()
+                self._encoders[1] = OpusEncoder(self._tier1_bps())
                 return True
             if self._mimi is None:
                 return False
@@ -348,6 +386,9 @@ class SenderLeg:
         sample = self._meter.sample(now, sel.changed_ms, sel.window_ms)
         if self.kadem:
             await self._ask_tier(sel.decide(sample, now))
+        if self.tier == 1 and self._wide_bps is not None:
+            async with self._audio_lock:
+                self._retune()  # a rate step decided in a pause starts now
         self._verdict = verdict(sample, sel.cfg)
 
     # --- audio and text --------------------------------------------------------------------
@@ -404,6 +445,7 @@ class SenderLeg:
                 await self._send_audio(payloads)
             if end:
                 await self._flush()
+                self._retune()
         return True
 
     async def _send_audio(self, payloads: list[bytes]) -> None:
@@ -529,6 +571,13 @@ class SenderLeg:
 
     # --- metrics (contract 4.5, role "tx") -------------------------------------------------
 
+    def _opus_kbps(self) -> float | None:
+        """Tier 1's current Opus rate in kbps (12 or 6), None outside tier 1."""
+        encoder = self._encoders.get(1)
+        if self.tier != 1 or not isinstance(encoder, OpusEncoder):
+            return None
+        return encoder.bitrate / 1000
+
     def metrics(self) -> dict[str, Any]:
         s = self._sample
         return {
@@ -538,6 +587,7 @@ class SenderLeg:
             "role": "tx",
             "state": self.state,
             "tier": self.tier,
+            "opus_kbps": self._opus_kbps(),
             "auto": self.kadem,
             "kadem": self.kadem,
             "verdict": self._verdict,
