@@ -307,3 +307,31 @@ async def test_sealed_frames_play_like_plain_ones_and_bad_ones_are_dropped(
     assert (rx.frames_in, rx.unopened) == (len(payloads) - 3, 3)
     assert len(caplog.records) == 1  # one warning, not one per frame
     assert rx.concealed_s == pytest.approx(0.18)  # three 60 ms frames became silence
+
+
+async def test_sealed_binary_frames_open_across_the_u16_seq_wrap() -> None:
+    """The nonce takes the full seq, so frames past 65535 open only if the u16 seq is restored."""
+    payloads = OpusEncoder().encode_frames(tone_24k(0.6))
+    sealer, t0 = LegSeal(MASTER, CALL), rc.epoch_ms()
+    rx = make(FakePhone(b""), Clock(), call_id=CALL, seal_key=MASTER)
+    for seq, payload in enumerate(payloads, 65_533):  # 65533 .. past 65536
+        sealed = sealer.seal(seq, payload, tier=1, kind="audio")
+        await rx.handle_binary(frames.encode(3, seq, 1, "audio", t0 + seq * 60, sealed))
+    assert (rx.frames_in, rx.unopened) == (len(payloads), 0)
+    await rx.close()
+
+
+async def test_forged_binary_frames_do_not_move_the_seq_reference() -> None:
+    """Frames that do not open must not shift the u16 seq restore, or every real frame after them
+    would get the wrong nonce and be dropped too."""
+    payloads = OpusEncoder().encode_frames(tone_24k(0.6))
+    sealer, t0 = LegSeal(MASTER, CALL), rc.epoch_ms()
+    rx = make(FakePhone(b""), Clock(), call_id=CALL, seal_key=MASTER)
+    for seq, payload in enumerate(payloads, 1):
+        if seq == 3:  # two forged frames that would walk the reference to 60000 if they counted
+            for forged in (32_000, 60_000):
+                await rx.handle_binary(frames.encode(3, forged, 1, "audio", t0, bytes(40)))
+        sealed = sealer.seal(seq, payload, tier=1, kind="audio")
+        await rx.handle_binary(frames.encode(3, seq, 1, "audio", t0 + seq * 60, sealed))
+    assert (rx.frames_in, rx.unopened) == (len(payloads), 2)
+    await rx.close()
