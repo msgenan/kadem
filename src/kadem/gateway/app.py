@@ -69,6 +69,7 @@ TONE_HZ = 450.0  # Turkish ringback and busy tones
 TONE_DBFS = -20.0  # soft
 RINGBACK = (1.0, 4.0)  # seconds on, off
 BUSY = (0.5, 0.5)
+SHUTDOWN_S = 2.0  # on exit, how long ending pairs get to send their last packets and hang up
 BUSY_S = 3.0  # how long a busy phone hears the busy tone before it is hung up
 
 
@@ -161,6 +162,7 @@ class Gateway:
         self.connected = asyncio.Event()
         self._client: rc.RelayClient | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._ending: set[asyncio.Task[Any]] = set()  # the `_end` tasks among `_tasks`
 
     # --- process -------------------------------------------------------------------------------
 
@@ -179,9 +181,9 @@ class Gateway:
         finally:
             if server is not None:
                 server.close()
-            relay.cancel()
             ticker.cancel()
-            await self.shutdown()
+            await self.shutdown()  # the relay stays up while the ending pairs send their rest
+            relay.cancel()
 
     async def warm_up(self) -> None:
         """Load Whisper, the Mimi models and Piper now, not during the first call."""
@@ -200,7 +202,10 @@ class Gateway:
         log.info("%s: models warm in %.1f s", self.peer, time.monotonic() - started)
 
     async def shutdown(self) -> None:
+        """End every pair; give their `_end`s up to `SHUTDOWN_S` to send the rest, then cancel."""
         await self._apply(self.pairing.reset())
+        if self._ending:
+            await asyncio.wait(set(self._ending), timeout=SHUTDOWN_S)
         for phone in list(self.phones.values()):
             phone.stop_tone()
             with contextlib.suppress(Exception):
@@ -386,7 +391,9 @@ class Gateway:
                     phone.stop_tone()
                     await phone.leg.hangup()
             else:
-                self._spawn(self._end(action), f"end {action.pair}")
+                ending = self._spawn(self._end(action), f"end {action.pair}")
+                self._ending.add(ending)
+                ending.add_done_callback(self._ending.discard)
 
     async def _start_sender(self, action: Dial | Answer, dial: str | None) -> None:
         phone = self.phones.get(action.phone)
