@@ -7,7 +7,7 @@ Kaynaklar: `.ai/research/gateway-change-map.md` (iş bölümü), `gateway-archit
 ## Ne gösteriyoruz
 Uygulamasız Kadem: iki sıradan telefon santral üzerinden konuşur; aradaki dar hattı (afette daralan baz
 istasyonu omurgası) Kadem geçit çifti taşır. Bağlantı daraldıkça her yön kendi kademesine iner (Opus, Mimi,
-anlam), kopmaz. 112 merkezi aynı geçidin bir ucu. Canlı panelde yön başına: bant, kademe, kbps, paket boyutu,
+anlam), kopmaz. Canlı panelde yön başına: bant, kademe, kbps, paket boyutu,
 gecikme, kayıp, "bu hatta kaç arama sığar" (G.711 / AMR / Kadem).
 
 ## Mimari (bu gece)
@@ -34,11 +34,11 @@ telefon B <- santral <- [bacak B] geçit B (Windows, GPU)
 | G6 | Gönderen bacak: 8 kHz -> kademe 1/2/3, otomatik iniş-çıkış | G2, G3 | ses |
 | G7 | Alan bacak: çözme, oynatma tamponu, Piper; yankı kapısını besler | G2, G3 | ses |
 | G8 | Geçit süreci + eşleştirme; relay yön başına ölçüm ve "sığan arama" | G4, G6, G7 | ses |
-| G9 | Canlı ölçüm paneli (görsel iş, Opus; sahip görünümü onaylar) | G1, G8 ölçüm anahtarları | merkez/Salih ya da ses |
+| G9 | Canlı ölçüm paneli (görsel iş, Opus; sahip görünümü onaylar) | G1, G8 ölçüm anahtarları | merkez (Salih) |
 | G10 | Mimi akış durumu: akış başına ayrı model (iki eşzamanlı kademe 2 birbirini bozar) | - | ses |
 | G11 | Güvenlik/KVKK: dar hatta ChaCha20-Poly1305, içeriksiz log, numara özeti, açılış anonsu | G1 | ses |
 | G12 | Ölçüm: `kadem.eval --telephone` (8 kHz WER), hat üstü gerçek bayt | G2 | ses |
-| G13 | Salih: 112 merkezini geçidin ucu olarak bağla; yük üretici `--to` ile a-b hattını doldur | G1, G8 | merkez |
+| G13 | Yük üretici `--to` ile a-b hattını sentetik genel aramalarla doldurur (kapasite gösterimi) | G1, G8 | merkez |
 
 Kritik yol: G1 -> (G2, G3, G10) -> (G6, G7) -> G8 -> demo. G4/G5 santral tarafında paralel, G9 sahte veriyle
 paralel başlar. Santral yetişmezse: iki sahte telefon + panel. Geçit yetişmezse: eski uygulama demosu.
@@ -60,7 +60,17 @@ paralel başlar. Santral yetişmezse: iki sahte telefon + panel. Geçit yetişme
   IP'sine** (erişim listesi); dışarı arama kapalı, dahili şifreleri güçlü. JsSIP yolu yedek.
 - K2 ikinci telefon: **ikisi de arar**, geçit iki aramayı eşleştirir; dış arama yok.
 - K3 kademe 1-2 sesi: **yalnız konuşurken** (VAD), karşıda hafif arka plan sesi.
-- K4 kartlar: **lider + yönetici yeniden açılır**, yazar ve testçiler Opus; Salih G13, isterse G9.
+- K4 kartlar: **lider + yönetici yeniden açılır**, yazar ve testçiler Opus (akşam kararıyla güncellendi); Salih G13 ve G9.
+
+## Sahip kararları (28 Kas, akşam)
+- Geçit B Salih'in Windows'u. G9 panel Salih'te.
+- 112 yeni demodan ve geçit kodundan çıktı (19:56); merkez/112 paneli ve olay özeti yalnız yedek uygulama demosunda.
+- Kota: kritik yol (G6, G7, G8) ve görsel iş Opus; testçiler ve mekanik işler Sonnet; aynı anda en çok 3 kart.
+
+## Sahne planı
+1. **İki yönlü görüşme ve canlı daraltma**: kademe 1 -> 2 -> 3 -> 2 -> 1.
+2. **Aynı hatta kaç görüşme sığar**: G.711 / AMR / Kadem, yük üreticiyle (G13, #84).
+3. **Ölçüm tablosu**: 8 kHz, bayt + WER (G12, #83).
 
 ## Riskler
 - Santral ortak: dahili, SIP bilgisi, dış aramanın dahiliye ulaşması görevlilere bağlı.

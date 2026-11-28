@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
-from kadem.relay.server import create_app
+from kadem.relay.server import Call, Relay, create_app
 
 
 @pytest.fixture
@@ -269,3 +269,102 @@ def test_busy_notice_only_reaches_a_connected_callee(client: TestClient) -> None
         notice = center.receive_json()  # the first message the center sees is this one
         assert notice["type"] == "call_busy_notice" and notice["call_id"] == "mac-3"
         assert notice["reason"] == "bad_tier"
+
+
+# --- contract v2: window, fits, peers and the metrics message (4.4, 4.5) ------------------------
+
+
+def sync(ws: WebSocketTestSession) -> None:
+    """Round-trip one message so everything sent before it has been handled by the relay."""
+    ws.send_json({"type": "tier_change", "call_id": "nope", "tier": 1})
+    assert ws.receive_json()["type"] == "tier_busy"
+
+
+def metrics(call_id: str, **extra: Any) -> dict[str, Any]:
+    leg = {"call_id": call_id, "pair": "p1", "dir": "a-b", "role": "tx", "tier": 1, **extra}
+    return {"type": "metrics", "t_ms": 1, "legs": [leg]}
+
+
+def test_metrics_are_kept_per_peer_and_dropped_on_disconnect(client: TestClient) -> None:
+    with client.websocket_connect("/ws/peer") as gw_b:
+        hello(gw_b, "gw-b", "b-a")
+        assert client.get("/api/stats").json()["peers"] == {}
+        with client.websocket_connect("/ws/peer") as gw_a:
+            hello(gw_a, "gw-a", "a-b")
+            gw_a.send_json(metrics("a-1", verdict="good"))
+            gw_a.send_json(metrics("a-1", verdict="bad", future_key=[1, 2]))  # last one wins
+            gw_a.send_json({"type": "metrics", "legs": "not a list"})  # ignored
+            gw_a.send_json({"type": "metrics"})  # ignored
+            sync(gw_a)
+            peers = client.get("/api/stats").json()["peers"]
+            assert set(peers) == {"gw-a"}
+            assert peers["gw-a"]["legs"][0]["verdict"] == "bad"
+            assert peers["gw-a"]["legs"][0]["future_key"] == [1, 2]
+            with client.websocket_connect("/ws/monitor") as mon:
+                assert mon.receive_json()["peers"]["gw-a"]["legs"][0]["call_id"] == "a-1"
+            # Metrics are never forwarded and use no link capacity.
+            stats = client.get("/api/stats").json()
+            assert stats["links"]["a-b"]["window"]["frames"] == 0
+        sync(gw_b)  # gw-b got nothing from gw-a's metrics
+        assert client.get("/api/stats").json()["peers"] == {}
+
+
+def test_stats_carry_window_and_fits(client: TestClient) -> None:
+    with (
+        client.websocket_connect("/ws/peer") as center,
+        client.websocket_connect("/ws/peer") as mac,
+    ):
+        hello(center, "112")
+        hello(mac, "mac")
+        mac.send_json(call_request("mac-1"))
+        mac.receive_json()
+        center.receive_json()
+        for seq in range(3):
+            mac.send_json(frame("mac-1", seq))
+            center.receive_json()
+            mac.receive_json()
+        link = client.get("/api/stats").json()["links"]["main"]
+        window = link["window"]
+        assert window["frames"] == 3 and window["delivered"] == 3 and window["dropped"] == 0
+        assert window["payload_bytes_last"] == 45 and set(window["by_tier"]) == {"1"}
+        assert window["tx_kbps"] == pytest.approx(3 * 45 * 8 / window["window_ms"])
+        assert link["fits"]["1"] == 9 and link["fits"]["g711"] == 1
+        assert link["fits"]["tier3_kbps"] == 0.11
+
+
+def test_fits_uses_the_measured_tier3_rate() -> None:
+    now = [1_000_000]
+    with TestClient(create_app(Relay(clock=lambda: now[0]))) as client:
+        client.put("/api/links/main", json={"latency_ms": 0})
+        with (
+            client.websocket_connect("/ws/peer") as center,
+            client.websocket_connect("/ws/peer") as mac,
+        ):
+            hello(center, "112")
+            hello(mac, "mac")
+            mac.send_json(call_request("mac-3", tier=3))
+            mac.receive_json()
+            center.receive_json()
+            mac.send_json({**frame("mac-3", 0, b"x" * 150), "tier": 3})
+            center.receive_json()
+            mac.receive_json()
+            now[0] += 10_000  # 150 bytes over 10 s of tier 3 = 0.12 kbps
+            fits = client.get("/api/stats").json()["links"]["main"]["fits"]
+            assert fits["tier3_kbps"] == pytest.approx(0.12)
+            assert fits["3"] == 533  # 64 / 0.12
+            mac.send_json({"type": "tier_change", "call_id": "mac-3", "tier": 1})
+            mac.receive_json()
+            center.receive_json()
+            fits = client.get("/api/stats").json()["links"]["main"]["fits"]
+            assert fits["tier3_kbps"] == 0.11  # no tier-3 calls left: default
+
+
+def test_tier3_time_adds_up_over_several_tier3_spells() -> None:
+    call = Call("c-1", "mac", "112", "main", 1, {})
+    call.set_tier(1, 0)
+    call.set_tier(3, 1_000)  # 3 s at tier 3
+    call.set_tier(1, 4_000)  # 2 s at tier 1, not counted
+    call.set_tier(3, 6_000)  # still at tier 3 since 6 s
+    assert call.tier3_sample(9_500) == (0, 6_500)
+    call.set_tier(3, 9_500)  # re-asking for tier 3 neither loses nor double-counts time
+    assert call.tier3_sample(10_000) == (0, 7_000)
