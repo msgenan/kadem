@@ -450,12 +450,17 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   **narrowing takes effect at the next payload, also inside speech**, and a widening at the next pause between
   utterances. The ladder in tier 2 is the tier-1 one (8.4 above): a bad measurement at 16 narrows to 8, only
   the next one asks for tier 3; a sharp drop (a queue under which the link delivers less than 55 % of the
-  16-codebook rate, by `carry` or by the delivery rate of the newest 2-4 deliveries) asks for tier 3 at once; the
-  floor widens after its own hold (20 s, ×4 after each failed widening, reset by one that held; a refused up-step
-  to tier 1 does not reset it), and a widening still on probation goes back to 8 as soon as a queue starts under
-  it and the link delivers less than 95 % of the 16-codebook rate. A step down from tier 1 starts at 16 only if
-  tier 1's last measurement showed the link delivering at least 1.15 times the 16-codebook rate (the newest 2-4
-  deliveries), else at 8; a climb from tier 3 and a dial redone in tier 2 start at 8. A queue is measured from the
+  16-codebook rate, by `carry` or by the delivery rate of the newest 2-4 deliveries, or, before any delivery
+  shows the queue, by the acks it holds back: the oldest frame in flight and the frames acked ahead of it, over
+  its age less the call's fastest ack) asks for tier 3 at once; the floor widens after its own hold (20 s, ×4
+  after each failed widening, reset by one that held; a refused up-step to tier 1 does not reset it), and a
+  widening still on probation goes back to 8 as soon as a queue starts under it and the link delivers less than
+  95 % of the 16-codebook rate, or two 16-codebook payloads that queued behind each other show the link under
+  that rate. While the floor drains the queue a narrowing left it does not step down for 6 s at most, and only
+  while nothing is lost. A step down from tier 1 starts at 16 only if tier 1's last measurement showed the link
+  delivering at least 1.15 times the 16-codebook rate, measured on the newest 2-4 deliveries that each queued
+  behind the one before (right after a sharp drop, deliveries still spaced by the send rate from before it
+  would overstate the link), else at 8; a climb from tier 3 and a dial redone in tier 2 start at 8. A queue is measured from the
   lowest delay of the frames since the last step, so a big frame's own time on a narrow link (89 bytes take
   240 ms at 3 kbps) is not one. Steps send no relay message, and the step down to tier 3 is measured at the
   floor like any other. The gateway's `tx` metrics add `mimi_k` (the current codebook count, `null` outside

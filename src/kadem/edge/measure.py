@@ -59,8 +59,15 @@ class Sample:
     share of the send rate while a queue builds (0.25: it carries a quarter of what is sent).
     `rate_kbps` is the payload rate of the newest `RATE` deliveries (at least two) over their
     delivery span: what the link carries while a queue builds, less while it keeps up (so never
-    more than the link). `tail_lost` of the newest `tail_frames` frames (up to `tail`, any age
-    within the history) were lost.
+    more than the link while the link stays the same). `link_kbps` is the same rate over the newest
+    run of deliveries that each waited behind the one before it (sent before that one was
+    delivered, less the call's lowest delay), at least two: the link's own rate, None while frames
+    do not queue. Unlike `rate_kbps` it never mixes in deliveries spaced by the send rate from
+    before a sharp drop (#174). `tail_lost` of the newest `tail_frames` frames (up to `tail`, any
+    age within the history) were lost. `held_kbps` bounds the link's rate from above while acks
+    are held back: the oldest frame in flight, and the frames sent before it (by `seq`) but acked
+    after it was sent (the queue ahead of it), over its age less the call's fastest ack (edge
+    clock only). A queue that holds every ack back shows here first, before any delivery does.
     """
 
     frames: int = 0
@@ -74,7 +81,9 @@ class Sample:
     trend_ms: float | None = None
     carry: float | None = None
     rate_kbps: float | None = None
+    link_kbps: float | None = None
     in_flight: int = 0
+    held_kbps: float | None = None
     tail_frames: int = 0
     tail_lost: int = 0
 
@@ -102,6 +111,7 @@ class LinkMeter:
         self.timeout_ms = timeout_ms
         self.tail = tail
         self.base_delay_ms: int | None = None  # lowest raw delay of the call
+        self.base_ack_ms: int | None = None  # fastest ack of the call, send to ack (edge clock)
         self._flight: dict[int, tuple[int, int]] = {}  # seq -> (t_send_ms, nbytes)
         self._settled: deque[Settled] = deque()
 
@@ -116,6 +126,8 @@ class LinkMeter:
         delay = t_deliver_ms - t_send if delivered else None
         if delay is not None and (self.base_delay_ms is None or delay < self.base_delay_ms):
             self.base_delay_ms = delay
+        if delivered and (self.base_ack_ms is None or now_ms - t_send < self.base_ack_ms):
+            self.base_ack_ms = now_ms - t_send
         self._settled.append(Settled(seq, t_send, now_ms, nbytes, delivered, delay))
 
     def _expire(self, now_ms: int) -> None:
@@ -163,6 +175,18 @@ class LinkMeter:
         if len(newest) >= 2 and rate_span > 0:
             rate = sum(s.nbytes for s in newest[-RATE:][1:]) * 8 / rate_span
         base = self.base_delay_ms or 0
+        link = _queued_rate(newest, delivered, base)
+        held = None
+        if self._flight and self.base_ack_ms is not None:
+            seq, (t_oldest, nbytes) = min(self._flight.items(), key=lambda kv: (kv[1][0], kv[0]))
+            age = now_ms - t_oldest - self.base_ack_ms
+            # Sent before it (a frame sent in the same millisecond too), acked after it was sent.
+            ahead = sum(
+                s.nbytes
+                for s in self._settled
+                if s.delivered and s.seq < seq and s.t_settle_ms > t_oldest
+            )
+            held = (ahead + nbytes) * 8 / age if age > 0 else None
         return Sample(
             frames=len(rows),
             delivered=len(ok),
@@ -175,7 +199,24 @@ class LinkMeter:
             trend_ms=trend,
             carry=carry,
             rate_kbps=rate,
+            link_kbps=link,
             in_flight=len(self._flight),
+            held_kbps=held,
             tail_frames=len(tail),
             tail_lost=tail_lost,
         )
+
+
+def _queued_rate(newest: list[Settled], delivered: list[int], base: int) -> float | None:
+    """Payload rate over the newest run (up to `RATE`) of deliveries that each queued behind the
+    one before: sent (plus the lowest delay) no later than that one was delivered. Behind a queue
+    the link spaces deliveries by its rate; a frame that did not wait is spaced by the send rate."""
+    first = len(newest) - 1
+    while first > 0 and len(newest) - first < RATE:
+        if newest[first].t_send_ms + base > delivered[first - 1]:
+            break
+        first -= 1
+    span = delivered[-1] - delivered[first] if newest else 0
+    if len(newest) - first < 2 or span <= 0:
+        return None
+    return sum(s.nbytes for s in newest[first + 1 :]) * 8 / span

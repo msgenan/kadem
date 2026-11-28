@@ -39,12 +39,13 @@ the relay's admission (contract 4.2) has the last word on going up.
 - **Codebook step** (`mimi_wide_kbps`, the gateway's tier 2, contract 8.4, #174): tier 2 has the
   same two steps, 16 Mimi codebooks (wide, `mimi_wide_kbps` on the wire) above 8 (the floor
   admission reserves), with the same rules: a bad verdict narrows to 8 and only the next one asks
-  for tier 3, a sharp drop skips the floor, the floor widens after `wide_hold_ms`. A step down from
-  tier 1 lands wide only when tier 1's last measurement shows the link carrying the wide rate with
-  `wide_margin` to spare (`Sample.rate_kbps`), else on the floor; a climb from tier 3 lands on the
-  floor. The sender narrows at the next payload and widens at a pause. The up-step to tier 1 keeps
-  its own `hold_ms`; a refused one (admission) does not reset the widening's hold, which only the
-  link's own verdicts do.
+  for tier 3, a sharp drop skips the floor (also told by acks a queue holds back, `held_kbps`), the
+  floor widens after `wide_hold_ms`. A step down from tier 1 lands wide only when tier 1's last
+  measurement shows the link carrying the wide rate with `wide_margin` to spare (`link_kbps`,
+  deliveries that queued only), else on the floor; a climb from tier 3 lands on the floor. The
+  sender narrows at the next payload and widens at a pause. The up-step to tier 1 keeps its own
+  `hold_ms`; a refused one (admission) does not reset the widening's hold, which only the link's
+  own verdicts do.
 """
 
 from __future__ import annotations
@@ -86,6 +87,10 @@ class SelectConfig:
     # After a narrowing, a link delivering this share of the send rate or more drains the queue;
     # under 1: a text frame among the newest `CARRY` deliveries moves `carry` by ~10 % (#170).
     drain_carry: float = 0.9
+    # ... in tier 2 for this long at most, and only while nothing is lost: a floor the link barely
+    # carries keeps `carry` near 1 without draining anything (1.6 kbps sealed, #174). Tier 1 has
+    # a text frame per 75 audio frames and drains a 6.8 kbps link's queue for longer.
+    drain_max_ms: int = 6000
     widen_carry: float = 0.95  # an unproven widening that the link carries less of has failed
     # Down into tier 2 wide only if the link carried this much more than the wide rate (#174).
     wide_margin: float = 1.15
@@ -160,7 +165,7 @@ class TierSelector:
         # The tier at its wide step (tier 1's rate, tier 2's codebooks); never without the step.
         # A call starts wide in tier 1; a dial redone lower starts on the floor.
         self.wide = tier == TOP and wide_step
-        self._rate_kbps: float | None = None  # what the link carried at the last decision
+        self._link_kbps: float | None = None  # the link's rate behind a queue, last decision
         self._rate_ms: int | None = None  # a rate step not yet applied by the sender, since then
         self.pending: int | None = None
         self.hold_ms = self.cfg.up_hold_ms
@@ -193,7 +198,7 @@ class TierSelector:
             if now_ms - self._pending_ms < cfg.answer_ms:
                 return None
             self.pending = None
-        self._rate_kbps = s.rate_kbps
+        self._link_kbps = s.link_kbps
         narrowing = self._rate_ms is not None and not self.wide
         if narrowing and now_ms - (self._rate_ms or 0) < cfg.rate_wait_ms:
             if sharp(s, cfg) and now_ms - self.changed_ms >= cfg.settle_ms:
@@ -214,13 +219,15 @@ class TierSelector:
             return self._ask(self.tier + 1, now_ms)  # the floor would not fit either
         # After a narrowing the floor drains the queue the wide rate left: no step down while
         # the link delivers at least what is sent (or, before `carry` has its deliveries, the
-        # delay falls) and nothing is lost.
+        # delay falls) and nothing is lost; in tier 2 for `drain_max_ms` at most and loss-free.
         if s.carry is None:
             falling = s.trend_ms is not None and s.trend_ms < 0
         else:
             falling = s.carry >= cfg.drain_carry
-        draining = self._probe_queue and falling
-        if v == "bad" and draining and s.tail_lost < cfg.tail_lost_bad:
+        draining = self._probe_queue and falling and s.tail_lost < cfg.tail_lost_bad
+        if self.tier == 2 and (s.tail_lost or now_ms - self.changed_ms >= cfg.drain_max_ms):
+            draining = False
+        if v == "bad" and draining:
             v = "ok"
         # A widening still on probation fails as soon as a queue starts building under it, without
         # waiting to settle: the floor it came from fit, and the wide queue grows fast (#170).
@@ -243,24 +250,37 @@ class TierSelector:
 
     def _sharp(self, s: Sample) -> bool:
         """`sharp`, or in tier 2 a queue under which the link carries less than the floor's share
-        of the wide rate (`rate_kbps`: tier 2's few frames give `carry` too late, #174)."""
+        of the wide rate (tier 2's few frames give `carry` too late, #174). The rate is
+        `link_kbps` once frames queue: right after a drop `rate_kbps` still mixes in deliveries
+        spaced by the send rate from before it."""
         if sharp(s, self.cfg):
             return True
         need = self.mimi_wide_kbps if self.tier == 2 else None
-        if need is None or s.rate_kbps is None or s.recent_ms is None:
+        if need is None:
+            return False
+        # Acks held back so long that the link cannot carry the floor: before any delivery shows
+        # the queue (a 105-byte frame takes a second at 0.8 kbps).
+        if s.held_kbps is not None and s.held_kbps < self.cfg.floor_share * need:
+            return True
+        rate = s.link_kbps if s.link_kbps is not None else s.rate_kbps
+        if rate is None or s.recent_ms is None:
             return False
         queued = s.recent_ms - (s.low_ms or 0.0) >= self.cfg.sharp_ms
-        return queued and s.rate_kbps < self.cfg.floor_share * need
+        return queued and rate < self.cfg.floor_share * need
 
     def _widening_failed(self, s: Sample) -> bool:
         """`_widening_queued`; in tier 2 only if the link also delivers less than the wide rate.
 
         A small text frame between two 89-byte audio frames sets `low_ms` and makes `carry`
         jump, so on its own the delay pattern of a link that carries tier 2 wide looks like a queue.
+        Wide frames that queue behind each other show the link's own rate (`link_kbps`) from two
+        deliveries: under the wide rate the widening has failed, before the delay pattern says so.
         """
+        need = self.mimi_wide_kbps if self.tier == 2 else None
+        if need is not None and s.link_kbps is not None and s.link_kbps < need:
+            return True
         if not _widening_queued(s, self.cfg):
             return False
-        need = self.mimi_wide_kbps if self.tier == 2 else None
         if need is None or s.rate_kbps is None:
             return True
         return s.rate_kbps < self.cfg.widen_carry * need
@@ -290,14 +310,14 @@ class TierSelector:
         if tier != self.tier:  # up: at the floor, the wide step follows a hold
             self.wide = tier > self.tier and self._carries_wide(tier)
             self._rate_ms, self._widened_ms, self._probe_queue = None, None, False
-            self._rate_kbps = None
+            self._link_kbps = None
         self.tier, self.pending = tier, None
         self.changed_ms = self._calm_ms = now_ms
 
     def _carries_wide(self, tier: int) -> bool:
         """The last measurement showed the link carrying `tier`'s wide step, with the margin."""
         need = self.mimi_wide_kbps if tier == 2 else None
-        rate = self._rate_kbps
+        rate = self._link_kbps
         return need is not None and rate is not None and rate >= self.cfg.wide_margin * need
 
     def busy(self, tier: int, now_ms: int) -> int | None:

@@ -80,6 +80,37 @@ def test_rate_is_what_the_link_delivers_behind_a_queue_from_two_deliveries() -> 
     assert keep_up.sample(2000).rate_kbps == pytest.approx(45 * 8 / 320)
 
 
+def test_link_rate_counts_only_deliveries_that_queued_behind_the_one_before() -> None:
+    m = LinkMeter()
+    for seq in range(3):  # 123 B every 60 ms on a 64 kbps link: no queue
+        m.sent(seq, seq * 60, 123)
+        m.acked(seq, True, seq * 60 + 25, seq * 60 + 25)
+    assert m.sample(200).link_kbps is None and m.sample(200).rate_kbps is not None
+    # The link falls to 1.6 kbps: each 123 B frame takes 615 ms, and the next one waits behind it.
+    for seq, t_deliver in [(3, 180 + 615), (4, 180 + 2 * 615)]:
+        m.sent(seq, seq * 60, 123)
+        m.acked(seq, True, t_deliver, t_deliver)
+    s = m.sample(1500)
+    assert s.rate_kbps is not None and s.rate_kbps > 2.0  # mixed with the frames before the drop
+    assert s.link_kbps == pytest.approx(1.6)  # only seq 3 -> 4 queued: 123 B in 615 ms
+
+
+def test_held_acks_bound_the_link_rate_before_any_delivery_shows_the_queue() -> None:
+    m = LinkMeter()
+    m.sent(0, 0, 105)  # 105 B at 4 kbps: acked after 210 ms on the wire and 30 ms of latency
+    m.acked(0, True, 240, 240)
+    m.sent(1, 300, 105)
+    m.sent(2, 300, 40)  # a text frame sent in the same millisecond waits behind the audio
+    m.acked(1, True, 300 + 240, 300 + 240)
+    s = m.sample(300 + 330)  # the text frame: 90 ms past its time, but behind 105 B
+    assert s.held_kbps == pytest.approx((105 + 40) * 8 / (330 - 240))
+    m.acked(2, True, 300 + 330, 300 + 330)
+    m.sent(3, 1000, 105)  # the link falls to 0.8 kbps: no ack for a second
+    assert m.sample(2000).held_kbps == pytest.approx(105 * 8 / (1000 - 240))
+    # The newest deliveries still tell the link before the drop (the text frame behind the audio).
+    assert m.sample(2000).link_kbps == pytest.approx(40 * 8 / 90)
+
+
 def test_low_is_the_frame_time_on_the_wire_not_a_queue() -> None:
     m = LinkMeter()
     m.sent(0, 0, 48)  # tier 1 on a wide link: the call's lowest delay
@@ -715,7 +746,8 @@ QUEUED = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=400, low_ms=0, t
 
 
 def at_rate(kbps: float | None, **kw: Any) -> Sample:
-    return dataclasses.replace(QUEUED, rate_kbps=kbps, **kw)
+    """Behind a queue: deliveries spaced by the link, so both rates are the link's."""
+    return dataclasses.replace(QUEUED, rate_kbps=kbps, link_kbps=kbps, **kw)
 
 
 def test_down_into_tier2_lands_wide_only_on_a_link_shown_to_carry_it() -> None:
@@ -727,6 +759,12 @@ def test_down_into_tier2_lands_wide_only_on_a_link_shown_to_carry_it() -> None:
         assert sel.tier == 2 and sel.wide is wide, rate
     redial = TierSelector(2, now_ms=0, mimi_wide_kbps=K16)
     assert not redial.wide  # a dial redone in tier 2 starts on the floor
+    # Right after a sharp drop the newest deliveries still mix in ones sent before it: `rate_kbps`
+    # is over the link, and only `link_kbps` (deliveries that queued) tells the link (#174).
+    mixed = TierSelector(1, now_ms=0, mimi_wide_kbps=K16)
+    assert mixed.decide(dataclasses.replace(at_rate(3.1), link_kbps=None), CFG.settle_ms) == 2
+    mixed.accepted(2, CFG.settle_ms + 50)
+    assert not mixed.wide
 
 
 def test_tier2_wide_narrows_first_and_a_sharp_drop_skips_the_floor() -> None:
@@ -744,6 +782,37 @@ def test_tier2_wide_narrows_first_and_a_sharp_drop_skips_the_floor() -> None:
     assert sel.decide(at_rate(1.0, trend_ms=50, delay_ms=700), t + CFG.settle_ms) == 3
     assert wide2().decide(at_rate(0.8), t) == 3  # under the floor's share of 16: straight to 3
     assert wide2().decide(at_rate(0.8, recent_ms=40), t) is None  # no queue: not a drop
+
+
+def test_tier2_wide_asks_for_tier3_once_held_acks_show_the_floor_cannot_fit() -> None:
+    sel = TierSelector(1, now_ms=0, mimi_wide_kbps=K16)
+    sel.decide(at_rate(4.0), CFG.settle_ms)
+    sel.accepted(2, CFG.settle_ms)
+    t = 2 * CFG.settle_ms + 500  # settled, before the up-step's hold
+    quiet = dataclasses.replace(GOOD, recent_ms=200, low_ms=200)  # no delivery shows a queue yet
+    assert sel.decide(dataclasses.replace(quiet, held_kbps=2.0), t) is None and sel.wide
+    assert sel.decide(dataclasses.replace(quiet, held_kbps=1.0), t + 250) == 3
+
+
+def test_the_tier2_floor_drains_a_narrowing_for_a_while_and_only_without_loss() -> None:
+    def narrowed() -> tuple[TierSelector, int]:
+        sel = TierSelector(1, now_ms=0, mimi_wide_kbps=K16)
+        sel.decide(at_rate(4.0), CFG.settle_ms)
+        sel.accepted(2, CFG.settle_ms)
+        t = 2 * CFG.settle_ms
+        assert sel.decide(at_rate(1.8), t) is None and not sel.wide  # 16 -> 8
+        sel.rate_applied(t)
+        return sel, t
+
+    # The floor barely carries what it sends (1.6 kbps sealed): `carry` near 1, the delay stays.
+    level = dataclasses.replace(QUEUED, delay_ms=700, trend_ms=0, carry=0.99)
+    assert verdict(level, CFG) == "bad"
+    sel, t = narrowed()
+    assert sel.decide(level, t + CFG.settle_ms) is None  # draining, for now
+    assert sel.decide(level, t + CFG.drain_max_ms) == 3
+    sel, t = narrowed()
+    lost = dataclasses.replace(level, tail_lost=1)
+    assert sel.decide(lost, t + CFG.settle_ms) == 3
 
 
 def test_tier2_floor_widens_after_its_hold_even_while_tier1_is_refused() -> None:
@@ -846,3 +915,64 @@ def test_tier3_climbs_to_the_tier2_floor_then_widens() -> None:
     assert call.tier == 2 and call.sent_wide and call.lost_text == 0
     ((t_wide, _),) = call.ks
     assert t_wide - t_up >= CFG.wide_hold_ms
+
+
+WIDE_SEALED = (60, 139)  # tier 1's wide frames with the 16-byte tag
+
+
+@pytest.mark.parametrize("sealed", [False, True])
+@pytest.mark.parametrize("kbps", [1.6, 2.0, 3.0, 4.0])
+def test_a_sharp_drop_from_tier1_wide_enters_tier2_at_what_the_link_carries(
+    kbps: float, sealed: bool
+) -> None:
+    """Opus wide on (the default, #175): right after the drop the newest deliveries mix in frames
+    sent before it, so tier 2 enters wide only on the link's rate measured behind the queue."""
+    wide = WIDE_SEALED if sealed else WIDE
+    main = Call(audio=SEALED if sealed else AUDIO, wide=wide)
+    call = wide2_call(sealed, wide=wide)
+    for c in (main, call):
+        c.run(5000)
+        c.set_kbps(kbps)
+    while call.tier == 1:
+        call.run(call.now + DECIDE_MS)
+    k16 = (WIDE2_SEALED if sealed else WIDE2)[1] * 8 / 320
+    if kbps < CFG.wide_margin * k16:
+        assert not call.sent_wide  # 16 codebooks would not fit: the floor
+    if kbps >= 4.0:
+        assert call.sent_wide  # the demo's tier-2 step (#174): 16 codebooks at once
+    # Before the floor's first widening: no longer a queue than main's, but for one wide frame.
+    for c in (main, call):
+        c.run(5000 + CFG.wide_hold_ms)
+    frame_ms = k16 * 320 / kbps if call.sent_wide else 0.0
+    assert call.queue_ms_max[2] <= main.queue_ms_max[2] + frame_ms
+    for c in (main, call):
+        c.run(305_000)
+    assert call.lost_text == main.lost_text == 0
+    assert len(call.changes) <= len(main.changes)
+
+
+@pytest.mark.parametrize("sealed", [False, True])
+@pytest.mark.parametrize("kbps", [0.6, 0.8])
+def test_a_drop_from_tier2_wide_reaches_tier3_as_fast_as_the_floor_does(
+    kbps: float, sealed: bool
+) -> None:
+    """4 kbps (16 codebooks) to under the floor, at 16 moments across a text frame's period: the
+    queue holds every ack back, so tier 3 follows the held acks, no later than from the floor."""
+    wide = WIDE_SEALED if sealed else WIDE
+    t3: dict[bool, list[int]] = {False: [], True: []}
+    lost = dict.fromkeys(t3, 0)
+    for k16 in t3:
+        for phase in range(16):
+            c = wide2_call(sealed, wide=wide) if k16 else Call(audio=SEALED if sealed else AUDIO)
+            c.run(5000)
+            c.set_kbps(4.0)
+            c.run(65_000 + phase * 250)
+            assert c.tier == 2 and c.sent_wide is k16
+            t0, n = c.now, len(c.changes)
+            c.set_kbps(kbps)
+            c.run(t0 + 10_000)
+            assert [tier for _, tier in c.changes[n:]] == [3]
+            t3[k16].append(c.changes[n][0] - t0)
+            lost[k16] += c.lost_text
+    assert sum(t3[True]) <= sum(t3[False]) and max(t3[True]) <= max(t3[False])
+    assert lost[True] <= lost[False] + 1
