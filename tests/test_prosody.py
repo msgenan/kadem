@@ -96,6 +96,27 @@ def test_short_utterance_has_no_emphasis() -> None:
     assert analyze(voice(0.5), SR, "yardım edin").emphasis == (False, False)
 
 
+def _words(levels_db: list[float]) -> tuple[np.ndarray, list[Word]]:
+    amp = [0.05 * 10 ** (db / 20) for db in levels_db]
+    audio = np.concatenate([voice(0.3, amp=a) for a in amp])
+    return audio, [Word(f"k{i}", i * 0.3, (i + 1) * 0.3) for i in range(len(amp))]
+
+
+def test_flat_speech_with_a_loud_onset_has_no_emphasis() -> None:
+    # Flat Piper speech: the first word ~5 dB above the rest, others within ±2 dB (PR #33 review).
+    audio, timings = _words([5, 1, 4, 2, -1, 3, 1, -2, 0, -1, 0, -2])
+    text = " ".join(w.text for w in timings)
+    assert not any(analyze(audio, SR, text, timings).emphasis)
+
+
+def test_emphasis_keeps_only_the_loudest_words() -> None:
+    # Six of twelve words 10 dB louder: at most two (one in six) are stressed, the loudest ones.
+    audio, timings = _words([10, 0, 11, 0, 10, 0, 12, 0, 10, 0, 10, 0])
+    text = " ".join(w.text for w in timings)
+    stressed = analyze(audio, SR, text, timings).emphasis
+    assert [i for i, s in enumerate(stressed) if s] == [2, 6]
+
+
 # --- listener side: Piper settings -----------------------------------------------------------
 
 
@@ -127,6 +148,16 @@ def test_tts_segments_ignore_mismatched_emphasis() -> None:
 
 def test_tts_segments_empty_text() -> None:
     assert tts_segments("  ", None) == []
+
+
+def test_join_runs_cuts_piper_edge_silence() -> None:
+    from kadem.codecs.tts import RUN_GAP_S, join_runs
+
+    run = np.concatenate([silence(0.25), voice(0.5), silence(0.25)])  # Piper pads each call
+    assert join_runs([run]) is run  # one run: untouched
+    out = join_runs([run, run, run])
+    speech, gaps = 3 * 0.5, 2 * RUN_GAP_S
+    assert speech + gaps <= out.size / SR <= speech + gaps + 6 * 0.05
 
 
 # --- stt without a model ---------------------------------------------------------------------

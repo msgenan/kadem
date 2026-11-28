@@ -13,6 +13,28 @@ open_card() {
   echo "$surface"
 }
 
+# card_slot -> "<direction> <surface>": where the next temporary card goes, always in the rightmost column.
+# If yazar/testci cards are open, split the tallest one in the rightmost card column downward; otherwise split the
+# tallest pane touching the right edge to the right (cmux can only split a pane, not add a full-height column).
+card_slot() {
+  python3 - "$(cmux tree)" "$(cmux list-panes --json)" <<'PY'
+import json, re, sys
+titles = dict(re.findall(r'surface (surface:\d+) \[terminal\] "([^"]*)"', sys.argv[1]))
+panes = [p for p in json.loads(sys.argv[2])["panes"] if p.get("pixel_frame") and p.get("selected_surface_ref")]
+def f(p): return p["pixel_frame"]
+cards = [p for p in panes if re.match(r"(yazar|testci)-", titles.get(p["selected_surface_ref"], ""))]
+if cards:
+    right = max(f(p)["x"] for p in cards)
+    col = [p for p in cards if abs(f(p)["x"] - right) < 2]
+    best, d = max(col, key=lambda p: (f(p)["height"], f(p)["y"])), "down"
+else:
+    edge = max(f(p)["x"] + f(p)["width"] for p in panes)
+    col = [p for p in panes if abs(f(p)["x"] + f(p)["width"] - edge) < 2]
+    best, d = max(col, key=lambda p: (f(p)["height"], -f(p)["y"])), "right"
+print(d, best["selected_surface_ref"])
+PY
+}
+
 # wait_started <surface>: accept the trust prompt for our own repo/worktree if shown, then confirm Claude started
 wait_started() {
   local s=$1 screen

@@ -26,6 +26,7 @@ from kadem.codecs.anlam import AnlamFields, Counts, Location
 from kadem.codecs.fields import extract_counts, extract_hazards
 from kadem.codecs.prosody import analyze
 from kadem.edge.relay_client import RelayClient, RelayError, call_request, frame, hangup
+from kadem.loadgen.recording import load_transcripts, text_for
 
 log = logging.getLogger(__name__)
 
@@ -54,16 +55,21 @@ class CallerSpec:
     audio: str
 
 
-def load_scenario(path: Path) -> list[CallerSpec]:
-    """Callers from `data/scenario/callers.json`; `incident` is ground truth and never sent."""
+def load_scenario(path: Path, transcripts: Path | None = None) -> list[CallerSpec]:
+    """Callers from `data/scenario/callers.json`; `incident` is ground truth and never sent.
+
+    With `transcripts` (data/scenario/transcripts.json, written by `record_scenario.py transcribe`)
+    each caller's text is its Whisper transcript, falling back to the scripted `text`.
+    """
     rows = json.loads(path.read_text(encoding="utf-8"))
+    heard = load_transcripts(transcripts) if transcripts is not None else {}
     return [
         CallerSpec(
             id=str(r["id"]),
             label=str(r["label"]),
             lat=float(r["lat"]),
             lon=float(r["lon"]),
-            text=str(r["text"]),
+            text=text_for(str(r["id"]), str(r["text"]), heard),
             audio=str(r["audio"]),
         )
         for r in rows
