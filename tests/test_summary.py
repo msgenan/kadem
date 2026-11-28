@@ -94,13 +94,18 @@ def summarise(s: Summarizer, item: dict[str, Any]) -> dict[str, Any]:
 
 def test_template_names_counts_hazards_text_and_priority_parts() -> None:
     text = template_summary(incident())
-    assert text.startswith(
-        "3 bildirim: 4 kişi, 4 kişi enkaz altında, 1 yaralı, yangın, gaz kaçağı."
-    )
+    assert text.startswith("3 bildirim: 4 kişi enkaz altında, 1 yaralı, yangın, gaz kaçağı.")
     assert 'İlk bildirim: "Denizköşkler Ilgaz Çıkmazı, üç numaralı bina yıkıldı"' in text
     assert text.endswith(
         "Öncelik 148 puan: enkaz altı 120, tehlike 16, yaralı 12, bildirim sayısı 12."
     )
+
+
+def test_template_names_people_only_when_more_than_trapped() -> None:
+    assert template_summary(incident(people=6)).startswith(
+        "3 bildirim: 6 kişi, 4 kişi enkaz altında,"
+    )
+    assert template_summary(incident(trapped=0)).startswith("3 bildirim: 4 kişi, 1 yaralı,")
 
 
 def test_template_without_counts_or_text() -> None:
@@ -129,12 +134,30 @@ def test_template_cuts_long_text_at_a_word_and_uses_decimal_comma() -> None:
 
 def test_prompt_has_fields_and_every_text_oldest_first() -> None:
     texts = ["Denizköşkler Ilgaz Çıkmazı, üç numaralı bina yıkıldı", "gaz kokusu var"]
-    data = json.loads(build_prompt(incident(), texts))
+    data = json.loads(build_prompt(incident(priority=148.4), texts))
     assert data["arayanlarin_sozleri"] == texts
     assert data["enkaz_altinda"] == 4 and data["yarali"] == 1 and data["kisi"] == 4
     assert data["tehlikeler"] == ["yangın", "gaz kaçağı"]
-    assert data["oncelik_puani"] == 148.0
-    assert data["oncelik_bilesenleri"]["enkaz altı"] == 120.0
+    assert data["oncelik_puani"] == 148
+    # largest first, whole numbers, zero parts left out
+    assert data["oncelik_bilesenleri"] == [
+        {"bilesen": "enkaz altı", "puan": 120},
+        {"bilesen": "tehlike", "puan": 16},
+        {"bilesen": "yaralı", "puan": 12},
+        {"bilesen": "bildirim sayısı", "puan": 12},
+    ]
+
+
+def test_prompt_leaves_out_unknown_and_zero_fields() -> None:
+    item = incident(
+        people=None,
+        injured=0,
+        hazards=0,
+        priority_parts={"trapped": 120.0, "injured": 0.0, "hazards": 0.0, "reports": 12.0},
+    )
+    data = json.loads(build_prompt(item, ["bina yıkıldı"]))
+    assert not {"kisi", "yarali", "tehlikeler"} & data.keys()
+    assert [p["bilesen"] for p in data["oncelik_bilesenleri"]] == ["enkaz altı", "bildirim sayısı"]
 
 
 # --- Summarizer ---------------------------------------------------------------------------------
@@ -220,6 +243,27 @@ def test_long_answer_is_cut_after_a_full_sentence() -> None:
     long = "Birinci cümle. " + "uzun " * 100
     assert clean_answer(long) == "Birinci cümle."
     assert clean_answer("  iki\n satır  ") == "iki satır"
+
+
+def test_answer_keeps_two_summary_sentences_and_the_priority_one() -> None:
+    answer = (
+        "Yelkovan Sk. No. 14, Avcılar Mah. çöktü. Enkaz altında 8 kişi var. Gaz kaçağı var. "
+        "Öncelik: enkaz altı 240, yaralı 36."
+    )
+    assert clean_answer(answer) == (
+        "Yelkovan Sk. No. 14, Avcılar Mah. çöktü. Enkaz altında 8 kişi var. "
+        "Öncelik: enkaz altı 240, yaralı 36."
+    )
+    two = "Ilgaz Çıkmazı 3 çöktü, 4 kişi enkaz altında. Öncelik: enkaz altı 120."
+    assert clean_answer(two) == two
+
+
+def test_incident_without_caller_words_is_not_sent() -> None:
+    pool = Deferred()
+    s = Summarizer(FakeClient([]), pool)
+    item = summarise(s, incident(report_ids=["lg-kapali-c01-1"], reports=1))
+    assert item["summary_source"] == "template"
+    assert pool.jobs == []
 
 
 def test_reset_drops_results_in_flight() -> None:
@@ -308,7 +352,7 @@ def test_state_snapshot_carries_summary_and_bumps_version_when_claude_lands() ->
     )
     (inc,) = state.snapshot()["incidents"]
     assert inc["summary_source"] == "template"
-    assert inc["summary"].startswith("1 bildirim: 3 kişi, 3 kişi enkaz altında.")
+    assert inc["summary"].startswith("1 bildirim: 3 kişi enkaz altında.")
     version = state.version
     pool.run_all()
     state.tick(now_ms=10)

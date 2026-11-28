@@ -128,7 +128,7 @@ main.sides.stale .side { opacity: 0.7; }
 .rail-head span { color: var(--muted); }
 ol.incidents { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 ol.incidents li {
-  display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: var(--s3); align-items: start;
+  display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: var(--s2) var(--s3); align-items: start;
   padding: var(--s3) var(--s5); border-bottom: 1px solid var(--line); cursor: pointer;
   transition: background-color var(--d-fast) var(--ease);
 }
@@ -147,6 +147,15 @@ ol.incidents li.sel { background: var(--on-soft); box-shadow: inset 3px 0 0 var(
 .parts { font-size: var(--t-sm); color: var(--text-2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .parts b { color: var(--text); font-weight: 600; }
 .quote { font-size: var(--t-sm); color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* incident summary (contract 6.2): full width under the row, two lines; the selected row shows it all */
+ol.incidents li > .sum, ol.incidents li > .quote { grid-column: 2 / -1; margin: 0; }
+.sum {
+  font-size: var(--t-sm); line-height: 1.4; color: var(--text-2);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+ol.incidents li.sel .sum { display: block; }
+.sum .src { font-size: var(--t-xs); color: var(--muted); }
+.sum .src::after { content: "·"; margin: 0 var(--s2); }
 .score { text-align: right; }
 .score b { display: block; font-family: var(--font-fig); font-size: var(--t-xl); line-height: 1; font-weight: 600; color: var(--pc); }
 .score small { font-size: var(--t-xs); color: var(--muted); }

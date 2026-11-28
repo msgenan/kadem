@@ -172,6 +172,15 @@
     return { html, title };
   }
 
+  // Contract 6.2 `summary` replaces the first report's quote (the template quotes it too). Two lines
+  // in the list, the whole text on the selected row; the source is a small label in front.
+  const SUMMARY_SOURCE = { claude: "Claude", template: "şablon" };
+  function summaryHtml(inc) {
+    if (!inc.summary) return inc.text ? `<div class="quote">“${K.esc(inc.text)}”</div>` : "";
+    const src = SUMMARY_SOURCE[inc.summary_source] || inc.summary_source || "";
+    return `<p class="sum" title="${K.esc(inc.summary)}"><span class="src">${K.esc(src)}</span>${K.esc(inc.summary)}</p>`;
+  }
+
   function incidentHtml(inc, idx) {
     const b = K.band(inc.priority);
     const color = K.BAND_COLOR[b];
@@ -193,15 +202,23 @@
       <div class="body">
         <div class="title">${people}<span class="meta num">${inc.reports > 1 ? `${inc.reports} kişi aynı binayı bildiriyor` : "tek bildirim"}</span>${live}</div>
         <div class="parts" title="${parts.title}">${parts.html}</div>
-        ${inc.text ? `<div class="quote">“${K.esc(inc.text)}”</div>` : ""}
       </div>
-      <div class="score"><b class="num">${Math.round(inc.priority)}</b><small>${K.esc(K.BAND_NAME[b])}</small></div></li>`;
+      <div class="score"><b class="num">${Math.round(inc.priority)}</b><small>${K.esc(K.BAND_NAME[b])}</small></div>
+      ${summaryHtml(inc)}</li>`;
   }
 
   function renderList(side, incidents) {
     const list = side.f("list");
     const empty = side.f("empty");
-    list.innerHTML = incidents.map(incidentHtml).join("");
+    const html = incidents.map(incidentHtml).join("");
+    // Every snapshot calls this; redraw only when a row changed, and give keyboard focus back to the
+    // same incident, otherwise a focused row loses focus to <body> on each update.
+    if (html !== side.listHtml) {
+      const focused = list.contains(document.activeElement) ? document.activeElement.closest("li[data-id]")?.dataset.id : null;
+      list.innerHTML = html;
+      side.listHtml = html;
+      if (focused) list.querySelector(`li[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    }
     const reports = incidents.reduce((n, i) => n + i.reports, 0);
     side.f("list-s").textContent = incidents.length ? `${reports} bildirim, ${incidents.length} olay` : "";
     empty.hidden = incidents.length > 0;
@@ -242,41 +259,62 @@
   // --- counters and the strip -------------------------------------------------------------
 
   // Signature: every caller is a dot on a log time axis (call -> first info); the unreached sit in a gutter.
-  function stripSvg(side, c) {
-    const box = side.f("strip");
-    const W = Math.max(box.clientWidth, 400);
-    const H = 88, AX = 66, R = 6, STEP = 13;
+  // Dots that would overlap stack upwards. The strip keeps its height, so when a side's dots would
+  // not fit, both sides' dots shrink alike (same scale, so the two strips stay comparable). No dot is
+  // ever dropped: the caption says every dot is a caller.
+  const STRIP = { H: 88, AX: 66, R: 6, STEP: 13, CAP: 16 };
+  const STRIP_SCALES = [1, 0.85, 0.7, 0.6, 0.5, 0.42];
+
+  function stripLayout(side, c, scale) {
+    const W = Math.max(side.f("strip").clientWidth, 400);
     const G0 = W - 300, X0 = 4, X1 = G0 - 40;
     const lo = Math.log10(0.05), hi = Math.log10(30);
     const x = (ms) => X0 + ((Math.log10(Math.max(ms, 50) / 1000) - lo) / (hi - lo)) * (X1 - X0);
+    const R = STRIP.R * scale, STEP = STRIP.STEP * scale;
     const times = (c.first_info_ms || []).slice().sort((a, b) => a - b);
-    const color = side.name === "off" ? "var(--off)" : "var(--on)";
-    const placed = [];
-    let dots = "";
+    const dots = [];
     for (const t of times) {
       const cx = x(t);
       let row = 0;
-      while (placed.some((p) => p.row === row && Math.abs(p.cx - cx) < STEP)) row++;
-      if (row > 4) continue; // never happens with 40 callers; keeps the strip inside its box
-      placed.push({ cx, row });
-      dots += `<circle cx="${cx.toFixed(1)}" cy="${AX - R - 2 - row * STEP}" r="${R}" fill="${color}"/>`;
+      while (dots.some((p) => p.row === row && Math.abs(p.cx - cx) < STEP)) row++;
+      dots.push({ cx, row });
     }
     const miss = Math.max(0, (c.callers || 0) - times.length);
-    const perRow = Math.floor((W - G0 - 8) / STEP);
-    const gutterTop = 20; // keep the gutter rows clear of the caption
+    const perRow = Math.max(1, Math.floor((W - G0 - 8) / STEP));
+    const cy = (row) => STRIP.AX - R - 2 - row * STEP;
+    const dotRows = dots.reduce((n, p) => Math.max(n, p.row + 1), 0);
+    const gutterRows = Math.ceil(miss / perRow);
+    // the gutter sits under the right-aligned caption, the time axis does not
+    const fits = (!dotRows || cy(dotRows - 1) - R >= 0) && (!gutterRows || cy(gutterRows - 1) - R >= STRIP.CAP);
+    return { W, G0, X0, X1, x, R, STEP, cy, dots, times, miss, perRow, fits };
+  }
+
+  function stripSvg(side, c, scale) {
+    const { W, G0, X0, X1, x, R, STEP, cy, dots, times, miss, perRow } = stripLayout(side, c, scale);
+    const color = side.name === "off" ? "var(--off)" : "var(--on)";
+    let marks = dots.map((p) => `<circle cx="${p.cx.toFixed(1)}" cy="${cy(p.row).toFixed(1)}" r="${R}" fill="${color}"/>`).join("");
     for (let i = 0; i < miss; i++) {
-      const cx = G0 + 8 + (i % perRow) * STEP, cy = AX - R - 2 - Math.floor(i / perRow) * STEP;
-      if (cy < gutterTop) break;
-      dots += `<circle cx="${cx.toFixed(1)}" cy="${cy}" r="${R - 0.5}" fill="none" stroke="var(--muted)" stroke-width="1.5"/>`;
+      const gx = G0 + 8 + (i % perRow) * STEP;
+      marks += `<circle cx="${gx.toFixed(1)}" cy="${cy(Math.floor(i / perRow)).toFixed(1)}" r="${R - 0.5 * scale}" fill="none" stroke="var(--muted)" stroke-width="${1.5 * Math.max(scale, 0.7)}"/>`;
     }
+    const { H, AX } = STRIP;
     const ticks = [[100, "0,1 sn"], [1000, "1 sn"], [10000, "10 sn"]].map(([ms, l]) =>
       `<line x1="${x(ms)}" x2="${x(ms)}" y1="${AX}" y2="${AX + 5}" stroke="var(--line-strong)"/><text x="${x(ms)}" y="${AX + 20}" text-anchor="middle">${l}</text>`).join("");
     const label = `Her nokta bir arayan: aramadan ilk bilgiye geçen süre. ${times.length} arayan bilgi verdi, ${miss} arayan ulaşmadı.`;
-    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">
+    side.f("strip").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">
       <text class="cap" x="${W}" y="12" text-anchor="end">Her nokta bir arayan: aramadan ilk bilgiye</text>
       <line x1="${X0}" x2="${X1}" y1="${AX}" y2="${AX}" stroke="var(--line-strong)"/>${ticks}
       <line x1="${G0}" x2="${W}" y1="${AX}" y2="${AX}" stroke="var(--line-strong)" stroke-dasharray="3 4"/>
-      <text x="${G0}" y="${AX + 20}">ulaşmadı: ${miss}</text>${dots}</svg>`;
+      <text x="${G0}" y="${AX + 20}">ulaşmadı: ${miss}</text>${marks}</svg>`;
+  }
+
+  // Both strips with one scale: the largest at which every side's dots fit (else the smallest).
+  function renderStrips() {
+    const shown = Object.values(sides).filter((s) => gotState && s.counters?.callers);
+    for (const s of Object.values(sides)) if (!shown.includes(s)) s.f("strip").innerHTML = "";
+    if (!shown.length) return;
+    const scale = STRIP_SCALES.find((k) => shown.every((s) => stripLayout(s, s.counters, k).fits)) ?? STRIP_SCALES.at(-1);
+    for (const s of shown) stripSvg(s, s.counters, scale);
   }
 
   function renderCounters(side, c) {
@@ -297,7 +335,6 @@
     }
     f("notes").innerHTML = notes;
     side.node.classList.toggle("nodata", !known || !c.callers);
-    if (known && c.callers) stripSvg(side, c); else f("strip").innerHTML = "";
   }
 
   const EMPTY_COUNTERS = { callers: 0, calls: 0, reached: 0, busy: 0, busy_signals: 0, fallbacks: 0, first_info_ms: [], first_info_median_ms: null, live: 0 };
@@ -313,6 +350,7 @@
       renderList(side, incidents);
       renderMap(side, incidents);
     }
+    renderStrips();
   }
 
   function showBanner(text) {
@@ -325,13 +363,16 @@
   for (const side of Object.values(sides)) initMap(side);
   const paintWaiting = () => {
     for (const side of Object.values(sides)) { renderCounters(side, EMPTY_COUNTERS); renderList(side, []); renderMap(side, []); }
+    renderStrips();
   };
   paintWaiting();
   setTimeout(() => { if (!gotState) { slow = true; paintWaiting(); } }, SLOW_MS);
-  new ResizeObserver(() => { if (gotState) for (const s of Object.values(sides)) if (s.counters?.callers) stripSvg(s, s.counters); }).observe(sidesEl);
+  new ResizeObserver(() => { if (gotState) renderStrips(); }).observe(sidesEl);
 
+  let panelUp = false; // "koptu" only for a connection that was up
   K.socket("/ws/panel", {
     onOpen() {
+      panelUp = true;
       K.setPill(wsPill, true, "Panel canlı");
       sidesEl.classList.remove("stale");
     },
@@ -339,7 +380,7 @@
       try { render(JSON.parse(ev.data)); } catch (err) { console.error("bad state", err); }
     },
     onClose() {
-      K.setPill(wsPill, false, "Panel: bağlantı koptu");
+      K.setPill(wsPill, false, panelUp ? "Panel: bağlantı koptu" : "Panel: bağlanılamıyor");
       K.setPill(relayPill, null, "Aktarıcı: bilinmiyor");
       if (gotState) sidesEl.classList.add("stale");
       showBanner(gotState
