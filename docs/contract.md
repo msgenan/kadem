@@ -26,7 +26,12 @@ Addresses come from environment variables: `KADEM_RELAY_URL` (default `ws://127.
 |---|---|---|---|---|
 | 1 | Normal ses | Opus, 24 kHz mono, 6 kbps, 20 ms packets | 6 kbps | 3 Opus packets (60 ms), each prefixed by its length (u8) |
 | 2 | Yapay zekâ codec'i | Mimi, 8 codebooks × 11 bit per 80 ms | 1.1 kbps | `u8 n_frames` + bit-packed codes of `n_frames` Mimi frames (default 4 = 320 ms) |
-| 3 | Anlam modu | Text + prosody + key fields (section 5) | ~0.1-0.15 kbps | One `AnlamPacket` |
+| 3 | Anlam modu | No audio: text + prosody + key fields only (section 5) | ~0.1-0.15 kbps | One `AnlamPacket` |
+
+**Text side channel.** With Kadem on, the caller's edge transcribes the clean microphone signal locally in
+**every** tier and sends `intro`/`utterance` AnlamPackets (section 5) alongside the audio frames. The listener
+hears the audio and reads the exact text, so names and addresses survive even when tier-2 audio blurs them.
+Tier 3 simply stops the audio frames; the text packets continue. With Kadem off only tier-1 audio is sent.
 
 Bandwidth accounting everywhere counts **payload bytes only** (`len(payload)`), plus the relay's configurable
 `overhead_bytes` per frame (default 0). The deck numbers are codec data rates; we say so on stage.
@@ -57,7 +62,8 @@ what the edge's measurement must detect.
 
 ### 4.3 Frames and acks
 - caller → relay `{"type":"frame","call_id":"mac-1","seq":17,"tier":3,"kind":"utterance","t_send_ms":...,"payload_b64":"..."}`
-  - `kind`: `"audio"` (tier 1/2), `"intro"` or `"utterance"` (tier 3, section 5).
+  - `kind`: `"audio"` (tier 1/2), `"intro"` or `"utterance"` (any tier with Kadem on, section 5).
+  - Text frames (`intro`, `utterance`) never reserve capacity in any tier; they are queued best-effort.
 - relay → callee the same object plus `"t_recv_ms"`.
 - relay → caller `{"type":"ack","call_id":"mac-1","seq":17,"delivered":true,"t_deliver_ms":...}`
   (`delivered:false` when dropped by loss or queue overflow; `t_deliver_ms` is then the drop time).
@@ -97,9 +103,11 @@ Binary, big-endian. Key fields come first so that location, people and injuries 
 Absent sections are skipped (offsets shift). `kadem.codecs.anlam` owns `encode()`/`decode()` and the round-trip tests;
 everyone else imports it, nobody re-implements the layout.
 
-- **intro** packet: sent the moment a tier-3 call starts, location + counts only (no text). This is the
-  "ilk bilgi" the center measures.
-- **utterance** packet: one per spoken utterance (VAD-cut), all sections.
+- **intro** packet: sent the moment a Kadem call is accepted (any tier), location + counts only (no text).
+  This is the "ilk bilgi" the center measures.
+- **utterance** packet: one per spoken utterance (VAD-cut), all sections, in every tier while Kadem is on.
+- Whisper only ever sees VAD-cut speech: on leading silence it invents text ("Altyazı M.K."); outputs that
+  start with "Altyazı" are dropped.
 - Target: a 10 s utterance ≤ 200 bytes.
 
 ## 6. Center
@@ -132,6 +140,7 @@ Scenario file `data/scenario/callers.json`:
 - 40 callers, about 6 true incidents, real coordinates in one Istanbul neighbourhood, Turkish text, 24 kHz mono WAV.
 - `uv run python -m kadem.loadgen --link kapali --kadem off` and `--link acik --kadem on`, both runnable at once.
 - Kadem off: request tier 1; on `busy` redial every 5 s (max 6 tries), counting each busy.
-- Kadem on: try tier 1, then 2, then 3. On tier 3 send intro, then the utterance packet built from the
-  pre-computed transcript (we say on stage that each phone would transcribe in parallel).
+- Kadem on: try tier 1, then 2, then 3. In whichever tier is accepted, send intro, then the utterance packet
+  built from the pre-computed transcript (we say on stage that each phone transcribes locally in parallel);
+  in tiers 1 and 2 the audio is streamed as well.
 - `expected incident` is ground truth for checking the merge, never sent over the wire.
