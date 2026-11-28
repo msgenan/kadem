@@ -275,6 +275,31 @@ async def test_live_hub_tier_change_keeps_order_and_starts_a_fresh_mimi_stream()
     assert made == [b"\1", b"\2"]
 
 
+async def test_live_hub_skips_a_broken_tier2_frame_and_keeps_the_stream() -> None:
+    from kadem.codecs.bitpack import unpack_codes
+
+    class _Strict(_FakeMimi):
+        def decode_frame(self, payload: bytes) -> bytes:
+            unpack_codes(payload)  # raises on a broken payload, like the real decoder
+            return super().decode_frame(payload)
+
+    made: list[_Strict] = []
+
+    def decoder(model: Any) -> _Strict:
+        made.append(_Strict(b"\5", []))
+        return made[-1]
+
+    hub = LiveHub(load_mimi=lambda: "mimi", mimi_decoder=decoder)
+    hub.warm_up()
+    await asyncio.sleep(0.05)
+    good = bytes([1]) + b"\0" * 11  # one Mimi frame: 8 x 11 bit = 11 bytes
+    for broken in (b"", bytes([0]), bytes([4]) + b"\0" * 3):
+        hub.sink(_report(), "audio", 2, broken)
+    hub.sink(_report(), "audio", 2, good)
+    assert await _next(hub) == b"\5" * 4  # broken frames are skipped, no note, no hang
+    assert len(made) == 1 and hub.queue.empty()
+
+
 async def test_live_hub_skips_tier2_audio_while_mimi_loads() -> None:
     gate = threading.Event()
 
