@@ -79,3 +79,33 @@
   getirdi; Süreç zaman sınırlı deneme önerdi, lidere iletim sahip onayını bekliyor.
 - 19:08 Sahip kararı: mevcut iş donduruldu, yeni plana geçiş (baz istasyonu-omurga geçidi, santral/SIP). Lidere: kartları güvenli
   noktada durdur, dalları push et, progress'i main'e işle, 'snapshot-app-1800' etiketi, sonra lider ve yönetici kapansın.
+- 19:31 Yeni plan: .ai/plan-gateway.md (sahip kararları K1 Asterisk sunucuda, K2 ikisi de arar, K3 VAD, K4 lider+yönetici).
+  Araştırma raporları .ai/research/gateway-*.md. Lider ve yönetici yeniden açıldı (Opus).
+- 19:32 Lider hazır; #71 (plan + araştırma docs PR) yöneticide; sırada G1 taslağı ve yankı testi adımları.
+- 19:35 Lider: N0-N4 taşları açıldı; G1-G13 = #73-#85 (N1: 73 74 75 76 81; N2: 77 78 82 85; N3: 79 80 83 84). #72 birleşti
+  (main 419a27a). Kod başladı: #73 G1 ve #75 G3 yazarda (Opus).
+- 19:41 Lider: sahip 5 yazara izin verdi; yazarda #75 G3, #81 G10, #74 G2, #76 G4 (Opus). PR #86 G1 sözleşme sahip + Salih onayında.
+- 19:44 Lider: eski issue düzenlemesi uygulandı (sahip onaylı): #3 kapandı; #11 #14 #35 yedek P1; #57 #63 yedek P2; #17 #18 N3; #19 N4.
+- 19:55 Lider: #86 sözleşme v2, #87 G3, #88 G10 birleşti (main 38a2679). #89 G4 onaylı, sahip izninde; #90 G2 testçide.
+  Sahip kararları: kritik yol Opus, testçi/mekanik Sonnet, en çok 3 kart (haftalık kota %90); G9 Salih'te. Atama: Salih #80 #84 #18 #35,
+  sahip ses hattı, #19 ikisi. Sırada G6 #77, G7 #78.
+- 19:56 Sahip kararı: 112 plandan tamamen çıktı. Demo: sahip ile Salih arasında iki yönlü telefon görüşmesi + kullanım alanları.
+  Lidere: plan ve sözleşmedeki 112 ucu sadeleşsin, #84/#18 yeniden tanımlansın, yeni sahne önerisi iletildi.
+- 19:57 Süreç (sahip isteğiyle): #84, #18, #19 112'siz plana göre düzenlendi.
+- 20:00 Lider: #92 açıldı (sözleşme/plandan 112 çıkar, Sonnet). Sahne planı onaylı. #89 G4, #90 G2 birleşti (main ac8e4da). Açılıyor: G6 #77, G7 #78 (Opus).
+- 20:01 Lider: açık kartlar yazar-77 G6, yazar-78 G7 (Opus), yazar-92 docs (Sonnet). #91 G8b onaylı, sahip birleştirme izninde.
+- 20:06 Lider: #91 G8b relay ölçümleri ve #93 (112 sözleşme/plandan çıktı, sahne planı, akşam kararları) birleşti, main acdbb3c.
+  Açık: yazar-77 G6, yazar-78 G7. Sırada G8a, sonra G11/G12.
+- 20:06 Lider: sahip 3 kart sınırını kaldırdı. Yöneticiye ek: G8a-1 eşleştirme (Opus), #83 G12 ölçüm (Sonnet), #85 G5 santral kılavuzu (Sonnet,
+  yalnız belge). Açık G6, G7; G11 sonra.
+- 20:07 Sahip: kota engel değil (bitince sıfırlanacak); paralellik sürüyor.
+- 20:14 Lider yeniden açıldı. #95 G6, #94 G7 CI yeşil, testçi bekliyor. #96 G13 onaylı, sahip izninde. Yazarda 79 (Opus), 83, 85 (Sonnet).
+- 20:18 Lider: #96 G13 loadgen --to birleşti (sahip izni); #84 açık, gerçek deneme G8 sonrası. Testte #95, #94.
+- 20:42 Lider: #97 G5 santral kılavuzu, #100 server.md K1 istisnası, #98 G8a-1 eşleştirme, #95 G6 birleşti (main 2e35876). Sahip kararı:
+  sessizlikte kademe çıkışı admission ile (#103, sözleşme 8.4). Testte #94 G7 (2. tur); yazarda #83. Sırada G8a-2, sonra G11.
+- 20:44 Lider: #94 G7, #102 G12 (sentetik Piper sesiyle WER G.711 %8,5 / Opus %14,6 / Mimi %22,8 / anlam %8,5; hat üstü 31 587 / 5 921 /
+  430 B/10 sn, WS/TCP/IP hariç), #104 sözleşme 8.4 birleşti (main a1943b0). Yazarda G8a-2 (Opus), G11 seal (Opus).
+- 20:44 Lider: hat üstü sıra Opus 31 587 / Mimi 5 921 / anlam 430 B. İkili çerçeve önerisi: N3 P1, 2-3 sa, G8a-2 sonrası, sözleşmeye eklemeli; sahibe soruluyor.
+- 20:46 Sahip onayı: ikili çerçeve #105 (ortak, P1, N3), G8a-2 sonrası; sözleşme kısmı sahip + Salih onayına.
+- 20:50 Lider: sahip 'dur' diyene kadar tam kapasite. Açılan: G8a-2, #105 ikili çerçeve, #19 sunum (Opus); #107 Mimi gerçek zaman, #108 Sahne 1
+  betiği, progress docs (Sonnet). #106 G11 testte (cryptography bağımlılığı sahip onaylı).
