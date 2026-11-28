@@ -42,7 +42,8 @@
   [data-state="calling"] .state b { color: var(--warn); }
 
   /* tiers */
-  .tiers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 18px; }
+  .tiers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 18px; }
+  @media (max-width: 480px) { .tiers { grid-template-columns: repeat(3, 1fr); } #auto { grid-column: 1 / -1; } }
   .tier { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--muted);
     background: none; text-align: left; position: relative; transition: border-color .12s, background .12s; }
   .tier .n { font-size: 12px; }
@@ -107,6 +108,27 @@
   @keyframes pulse { 50% { opacity: .25; } }
   @media (prefers-reduced-motion: reduce) { .busy-dot { animation: none; } }
   #textSec.dim { opacity: .55; }
+
+  /* live link graph */
+  .graph-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+  .graph-head h2 { margin: 0; }
+  .verdict { margin-left: auto; font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+  .verdict i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); display: inline-block; }
+  .verdict[data-v="good"] i { background: var(--ok); }
+  .verdict[data-v="ok"] i { background: var(--warn); }
+  .verdict[data-v="bad"] i { background: var(--bad); }
+  #graph { display: block; width: 100%; height: 220px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend .sw { width: 14px; height: 8px; border-radius: 2px; display: inline-block; }
+  .legend .sw-link { background: var(--track); border-top: 2px solid var(--muted); }
+  .legend .sw-good { height: 2px; background: var(--accent); }
+  .legend .sw-tier { height: 3px; background: var(--ink); }
+  .readout { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 14px; }
+  .readout .v { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+  .readout .v small { font-size: 11px; color: var(--muted); font-weight: 400; margin-left: 2px; }
+  .readout .k { font-size: 12px; color: var(--muted); }
+  @media (max-width: 480px) { .readout { grid-template-columns: repeat(2, 1fr); } #graph { height: 190px; } }
 </style>
 </head>
 <body>
@@ -119,6 +141,7 @@
     <div class="state"><b id="stateText">Hazır</b><span class="cid num" id="callId"></span></div>
     <p class="hint" id="hint">112'yi aramak için Ara'ya basın.</p>
     <div class="tiers" id="tiers" role="group" aria-label="Kademe seçimi">
+      <button class="tier" id="auto" aria-pressed="false"><div class="n">Otomatik</div><div class="t">Hatta göre</div><div class="r">ölçer, seçer</div></button>
       <button class="tier" data-tier="1" aria-pressed="false"><div class="n">Kademe 1</div><div class="t">Normal ses</div><div class="r num">6 kbps</div></button>
       <button class="tier" data-tier="2" aria-pressed="false"><div class="n">Kademe 2</div><div class="t">Yapay zekâ codec'i</div><div class="r num">1,1 kbps</div></button>
       <button class="tier" data-tier="3" aria-pressed="false"><div class="n">Kademe 3</div><div class="t">Anlam modu</div><div class="r num">~0,1 kbps</div></button>
@@ -150,6 +173,22 @@
       <div class="kpi"><div class="v num" id="rate">0,0<small>kbps</small></div><div class="k">anlık hız</div></div>
       <div class="kpi"><div class="v num" id="frames">0</div><div class="k">çerçeve</div></div>
       <div class="kpi"><div class="v num" id="acks">0 / 0</div><div class="k">iletilen / düşen</div></div>
+    </div>
+  </section>
+
+  <section id="graphSec">
+    <div class="graph-head"><h2>Hat ve kademe</h2><span class="verdict" id="verdict" data-v=""><i></i><span id="verdictText">ölçüm yok</span></span></div>
+    <canvas id="graph" role="img" aria-label="Son 60 saniyede hat genişliği, iletilen hız ve kademe"></canvas>
+    <div class="legend">
+      <span><i class="sw sw-link"></i>hat genişliği, kbps (aktarıcı)</span>
+      <span><i class="sw sw-good"></i>iletilen (ack'lerden)</span>
+      <span><i class="sw sw-tier"></i>kademe</span>
+    </div>
+    <div class="readout">
+      <div><div class="v num" id="mLink">–</div><div class="k">hat</div></div>
+      <div><div class="v num" id="mGood">–</div><div class="k">iletilen</div></div>
+      <div><div class="v num" id="mDelay">–</div><div class="k">ek gecikme</div></div>
+      <div><div class="v num" id="mLoss">–</div><div class="k">kayıp</div></div>
     </div>
   </section>
 
@@ -230,9 +269,10 @@
     send({ type: "call", kadem });
   };
   kademBtn.onclick = () => { if (inCall()) return; kadem = !kadem; render(); };
-  for (const el of document.querySelectorAll(".tier")) {
+  for (const el of document.querySelectorAll(".tier[data-tier]")) {
     el.onclick = () => { if (kadem && !st.loading) send({ type: "tier", tier: Number(el.dataset.tier) }); };
   }
+  $("auto").onclick = () => { if (kadem && !st.loading) send({ type: "auto" }); };
   const NOTES = { "tier_busy:no_capacity": "Hatta bu kademe için yer yok; kademe değişmedi.",
                   "codec_unavailable:2": "Kademe 2 codec'i yüklenemedi (torch/moshi kurulu mu?)." };
   const KINDS = { intro: "ilk bilgi: konum + sayılar", utterance: "konuşma: yazı + tonlama + alanlar" };
@@ -270,27 +310,33 @@
     if (st.state === "ended" && st.reason === "remote_hangup") h = "112 görüşmeyi kapattı.";
     $("hint").textContent = h;
     $("callId").textContent = st.call_id || "";
-    const pick = st.pick || 1;
-    for (const el of document.querySelectorAll(".tier")) {
+    const pick = st.pick || 1, auto = st.auto !== false;
+    for (const el of document.querySelectorAll(".tier[data-tier]")) {
       const t = Number(el.dataset.tier);
       el.classList.toggle("on", inCall() && t === st.tier);
       el.classList.toggle("off", !kadem && t > 1);
-      el.setAttribute("aria-pressed", String(kadem && t === pick));
+      el.setAttribute("aria-pressed", String(kadem && !auto && t === pick));
       el.disabled = !kadem || !!st.loading || st.state === "calling";
     }
+    const autoBtn = $("auto");
+    autoBtn.setAttribute("aria-pressed", String(kadem && auto));
+    autoBtn.classList.toggle("off", !kadem);
+    autoBtn.disabled = !kadem || !!st.loading || st.state === "calling";
     const tn = $("tierNote");
     let note = "", warn = false;
     if (st.loading) note = "Codec yükleniyor…";
+    else if (st.note && auto && st.note.startsWith("tier_busy")) note = `Hat kademe ${st.tier - 1} için henüz yetmiyor; kademe ${st.tier} sürüyor.`;
     else if (st.note) { note = NOTES[st.note] || st.note; warn = true; }
     else if (!kadem) note = "";
     else if (inCall() && pick !== st.tier) note = `Kademe ${pick} isteniyor…`;
-    else note = inCall() ? "Kademeyi elle değiştirebilirsiniz." : `Arama kademe ${pick} ile başlar.`;
+    else if (auto) note = inCall() ? "Kademe hatta göre kendiliğinden iner ve çıkar." : "Arama kademe 1 ile başlar; hat daraldıkça kademe iner.";
+    else note = inCall() ? "Kademe elle seçildi; hat değişse de kalır." : `Arama kademe ${pick} ile başlar.`;
     tn.textContent = note;
     tn.classList.toggle("warn", warn);
     kademBtn.setAttribute("aria-checked", String(kadem));
     kademBtn.disabled = inCall();
     $("kademText").textContent = kadem ? "Kadem açık" : "Kadem kapalı";
-    $("kademNote").textContent = kadem ? "Hat daraldıkça kademe iner; arama kopmaz. Konuşma yazı olarak da gider."
+    $("kademNote").textContent = kadem ? "Hat daraldıkça kademe kendiliğinden iner, düzelince geri çıkar; arama kopmaz. Konuşma yazı olarak da gider."
       : "Bugünkü telefon: yalnız normal ses, hat doluysa meşgul.";
     dial.textContent = inCall() ? "Kapat" : "112'yi ara";
     dial.classList.toggle("hang", inCall());
@@ -331,6 +377,110 @@
     const kbps = now > t0 ? ((st.bytes_sent - b0) * 8) / (now - t0) : 0;
     $("rate").innerHTML = `${Math.max(0, kbps).toFixed(1).replace(".", ",")}<small>kbps</small>`;
   }, 250);
+
+  // --- live graph: relay link width (monitor), goodput from acks, tier ---------------------
+  const SPAN_MS = 60000, LO = 0.1, HI = 100;  // kbps, log scale
+  const VERDICT = { good: "hat iyi", ok: "hat orta", bad: "hat kötü", unknown: "ölçüm az" };
+  const fmt = (x, d = 1) => x.toFixed(d).replace(".", ",");
+  let series = [], linkKbps = null, mon = null, monUrl = null;
+
+  function watchLink() {
+    if (!st.monitor || (mon && monUrl === st.monitor)) return;
+    monUrl = st.monitor;
+    try { mon = new WebSocket(monUrl); } catch { mon = null; return; }
+    mon.onmessage = (e) => {
+      try { const l = JSON.parse(e.data).links?.[st.link || "main"]; linkKbps = l ? l.link_kbps : null; } catch {}
+    };
+    mon.onclose = () => { mon = null; linkKbps = null; setTimeout(watchLink, 2000); };
+  }
+
+  function sampleGraph() {
+    watchLink();
+    const now = Date.now(), m = st.meas || {}, live = st.state === "connected";
+    series.push({ t: now, link: linkKbps, good: live ? (m.goodput_kbps ?? 0) : null, tier: live ? st.tier : null });
+    series = series.filter((p) => now - p.t <= SPAN_MS + 1000);
+    $("mLink").innerHTML = linkKbps == null ? "–" : `${fmt(linkKbps)}<small>kbps</small>`;
+    $("mGood").innerHTML = live && m.goodput_kbps != null ? `${fmt(m.goodput_kbps, 2)}<small>kbps</small>` : "–";
+    $("mDelay").innerHTML = live && m.delay_ms != null ? `${Math.round(m.delay_ms)}<small>ms</small>` : "–";
+    $("mLoss").innerHTML = live && m.frames ? `${Math.round(m.loss_pct)}<small>%</small>` : "–";
+    const v = live ? (st.verdict || "unknown") : "";
+    $("verdict").dataset.v = v;
+    $("verdictText").textContent = live ? VERDICT[v] || v : "arama yok";
+    drawGraph(now);
+  }
+
+  function drawGraph(now) {
+    const cv = $("graph"), dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    }
+    const css = getComputedStyle(document.documentElement), c = (n) => css.getPropertyValue(n).trim();
+    const g = cv.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    g.font = '11px ui-monospace, "SF Mono", Consolas, monospace';
+    const L = 34, R = 8, laneH = 18, tierTop = h - 3 * laneH - 4, top = 4, bot = tierTop - 14;
+    const x = (t) => L + ((t - (now - SPAN_MS)) / SPAN_MS) * (w - L - R);
+    const y = (k) => bot - ((Math.log10(Math.min(HI, Math.max(LO, k))) - Math.log10(LO)) / 3) * (bot - top);
+    const laneY = (tier) => tierTop + (tier - 0.5) * laneH;
+
+    // link width as a filled pipe under the grid, its edge on top
+    const pts = series.filter((p) => p.link != null);
+    const edge = () => {
+      g.beginPath();
+      pts.forEach((p, i) => (i ? g.lineTo(x(p.t), y(p.link)) : g.moveTo(x(p.t), y(p.link))));
+    };
+    if (pts.length > 1) {
+      edge();
+      g.lineTo(x(pts[pts.length - 1].t), bot); g.lineTo(x(pts[0].t), bot); g.closePath();
+      g.fillStyle = c("--track"); g.fill();
+    }
+    // grid and tier reference rates
+    g.fillStyle = c("--muted"); g.strokeStyle = c("--line"); g.lineWidth = 1;
+    for (const [k, label] of [[0.1, "0,1"], [1, "1"], [10, "10"], [100, "100"]]) {
+      g.beginPath(); g.moveTo(L, y(k) + 0.5); g.lineTo(w - R, y(k) + 0.5); g.stroke();
+      g.fillText(label, 2, y(k) + 4);
+    }
+    const refs = [[6, "K1 6"], [1.1, "K2 1,1"]];
+    g.setLineDash([2, 4]);
+    for (const [k] of refs) {
+      g.beginPath(); g.moveTo(L, y(k) + 0.5); g.lineTo(w - R, y(k) + 0.5); g.stroke();
+    }
+    g.setLineDash([]);
+    for (const tier of [1, 2, 3]) {
+      g.fillText(`K${tier}`, 2, laneY(tier) + 4);
+      g.beginPath(); g.moveTo(L, laneY(tier) + 0.5); g.lineTo(w - R, laneY(tier) + 0.5); g.stroke();
+    }
+
+    if (pts.length > 1) { edge(); g.strokeStyle = c("--muted"); g.lineWidth = 1.5; g.stroke(); }
+    // goodput and tier: broken where there is no call (or nothing sent)
+    const line = (key, map, color, width, step) => {
+      g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+      let prev = null;
+      for (const p of series) {
+        const v = p[key];
+        if (v == null || (key === "good" && v <= 0)) { prev = null; continue; }
+        const px = x(p.t), py = map(v);
+        if (prev == null) g.moveTo(px, py);
+        else if (step) { g.lineTo(px, prev); g.lineTo(px, py); }
+        else g.lineTo(px, py);
+        prev = py;
+      }
+      g.stroke();
+    };
+    line("good", y, c("--accent"), 2, false);
+    line("tier", laneY, c("--ink"), 2.5, true);
+    // tier reference labels last, on a plate, so the goodput line never runs through them
+    for (const [k, label] of refs) {
+      const tw = g.measureText(label).width, lx = w - R - tw - 3, ly = y(k);
+      g.fillStyle = c("--panel"); g.fillRect(lx - 3, ly - 7, tw + 6, 14);
+      g.fillStyle = c("--muted"); g.fillText(label, lx, ly + 4);
+    }
+  }
+
+  setInterval(sampleGraph, 250);
+  window.addEventListener("resize", () => drawGraph(Date.now()));
 
   render();
   connect();

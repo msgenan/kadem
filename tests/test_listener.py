@@ -13,7 +13,7 @@ from kadem.codecs import anlam
 from kadem.codecs.anlam import AnlamFields, Counts, Hazard, Location, Prosody
 from kadem.codecs.opus import OpusEncoder
 from kadem.edge import relay_client as rc
-from kadem.edge.listener import Listener, describe
+from kadem.edge.listener import AUDIO_FRAME_PCM, Listener, concealment, describe
 
 HERE = Location(4098100, 2872150)
 TEXT = "bina çöktü üç kişi enkaz altında"
@@ -65,3 +65,34 @@ async def test_listener_speaks_tier3_and_saves_the_call(
     pcm, sr = sf.read(tmp_path / "mac-1.wav", dtype="int16")
     # 60 ms Opus (less the decoder's first-frame delay) + 0.1 s speech
     assert sr == 24_000 and abs(np.asarray(pcm).size - (1440 + 2400)) <= 32
+
+
+def test_concealment_fills_only_gaps_between_audio_frames_of_one_tier() -> None:
+    assert concealment(None, 5, 1, 60) == b""
+    assert concealment((4, "audio", 1, 0), 5, 1, 60) == b""
+    assert concealment((4, "audio", 1, 0), 7, 1, 180) == bytes(2 * AUDIO_FRAME_PCM[1])  # 2 x 60 ms
+    assert len(concealment((4, "audio", 2, 0), 6, 2, 650)) == 15360  # one 320 ms Mimi payload
+    assert concealment((4, "utterance", 1, 0), 7, 1, 180) == b""  # the gap may have been text
+    assert concealment((4, "audio", 1, 0), 7, 2, 180) == b""  # tier changed in between
+    assert concealment((4, "audio", 1, 0), 3, 1, 180) == b""  # out of order: nothing to fill
+
+
+def test_lost_text_frame_between_audio_frames_is_not_silence() -> None:
+    # seq 5 was an utterance that got dropped; the audio itself arrived back to back.
+    assert concealment((4, "audio", 1, 1000), 6, 1, 1062) == b""
+    assert concealment((4, "audio", 2, 1000), 6, 2, 1310) == b""
+    # one text frame and one audio frame lost: one frame of silence, not two
+    assert concealment((4, "audio", 1, 1000), 7, 1, 1118) == bytes(AUDIO_FRAME_PCM[1])
+    # a pause in push-to-talk is a long send gap but loses nothing
+    assert concealment((4, "audio", 1, 1000), 5, 1, 9000) == b""
+
+
+async def test_lost_audio_frame_becomes_silence(tmp_path: Path) -> None:
+    listener = Listener(tmp_path, speak=False, play=False)
+    await listener.handle({"type": "call_incoming", "call_id": "c", "tier": 1, "caller": {}})
+    enc = OpusEncoder()
+    frames = enc.encode_frames(bytes(2880 * 3))
+    await listener.handle(rc.frame("c", 1, 1, "audio", frames[0], t_send_ms=1000))
+    await listener.handle(rc.frame("c", 3, 1, "audio", frames[2], t_send_ms=1120))  # seq 2 lost
+    log = listener.calls["c"]
+    assert log.concealed == AUDIO_FRAME_PCM[1]
