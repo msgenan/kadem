@@ -109,6 +109,12 @@ exten => s,1,Set(ID=${FILTER(0-9a-f-,${SHELL(cat /proc/sys/kernel/random/uuid)})
 exten => s,1,Set(ID=${FILTER(0-9a-f-,${SHELL(cat /proc/sys/kernel/random/uuid)})})
  same => n,AudioSocket(${ID},127.0.0.1:9093)
  same => n,Hangup()
+
+[kadem-direct-a]
+; kıyas araması (call.sh direct): A açınca burada bekler; B açınca B'nin Bridge()'i A'yı alır.
+; AudioSocket ve geçit yok: iki G.711 bacağı Asterisk'te doğrudan köprülenir. B gelmezse 120 sn sonra kapanır.
+exten => s,1,Wait(120)
+ same => n,Hangup()
 EOF
 
 echo "$NET" | sed -E 's/([0-9]+\.[0-9]+\.[0-9]+)\.0/\1.x/' > /etc/kadem/state/net.txt

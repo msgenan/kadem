@@ -107,7 +107,7 @@ yazar (değer içerenler `root:asterisk 640`):
 | `logger.conf` | yalnız `messages => warning,error`; `full` log yok (KVKK: numara loga düşmez) |
 | `pjsip.conf` | UDP `0.0.0.0:5070` (öntanımlı 5060 değil), `endpoint_identifier_order=ip`, `acl-santral` (her yer `deny`, yalnız `<santral-ağı>` `permit`); `640` |
 | `pjsip_wizard.conf` | `gw-a` ve `gw-b` sihirbazları: santrale kayıt (`contact_user` `gw-a`/`gw-b`), kimlik, `alaw,ulaw`, `direct_media=no`, `rtp_symmetric`, `force_rport`, `rewrite_contact`, `identify/match=<santral-ağı>`, `aor/qualify_frequency=0`; `640` |
-| `extensions.conf` | `kadem-in` (gelen her aramayı kapatır), `kadem-echo`, `kadem-out-a`, `kadem-out-b` (7. bölüm) |
+| `extensions.conf` | `kadem-in` (gelen her aramayı kapatır), `kadem-echo`, `kadem-out-a`, `kadem-out-b`, `kadem-direct-a` (7. bölüm) |
 | `/etc/kadem/state/net.txt` | hesaplanan ağ, son bayt `x` |
 
 Denenip öğrenilenler:
@@ -289,9 +289,37 @@ root: /etc/kadem/call.sh pair
 5. Kapanış aynı: bir telefon kapatınca geçitler çifti bitirir, karşı geçit kendi AudioSocket'ini kapatır,
    Asterisk o telefonu da kapatır (sözleşme 8.3, Hangup).
 
-`call.sh` alt komutları: `echo-a`, `echo-b` (yankı testi, 2. bölüm), `pair` (çift). `b-pair` yalnız B'yi arar;
+`call.sh` alt komutları: `echo-a`, `echo-b` (yankı testi, 2. bölüm), `pair` (çift), `direct` (Kadem'siz kıyas, aşağıda). `b-pair` yalnız B'yi arar;
 `pair`'in B adımı aksarsa elle yedek olarak kullanılır. Durdurmak: telefonu kapatın ya da `asterisk -rx "channel request hangup all"`
 (sunucuda başka arama yoktur).
+
+### Kıyas araması: Kadem'siz doğrudan köprü (`call.sh direct`, #172)
+
+Tur 1'de kademe 1 "normal telefondan çok boğuk" bulundu. Santral yolu G.711 dar bant (3,4 kHz), cep-cep VoLTE HD
+(7 kHz); kaybın santral yolundan mı Kadem'den mi geldiğini ayırmak için aynı hat Kadem'siz de aranır:
+
+```
+root: /etc/kadem/call.sh direct
+  ├─ originate PJSIP/<A>@gw-a ─► telefon A açar ─► kadem-direct-a: Wait(120)
+  ├─ A'nın kanalı Up olana kadar bekler (0,5 sn aralıkla, en çok 45 sn), kanal adını alır
+  └─ originate PJSIP/<B>@gw-b application Bridge(<A'nın kanalı>,x) ─► B açınca iki bacak köprülenir
+```
+
+AudioSocket, tünel ve geçit yoktur; iki G.711 bacağı Asterisk'te doğrudan köprülenir (`direct_media=no`, ses
+sunucudan geçer ama kodlanıp çözülmez). Dışarı arama kuralları aynı: yalnız `kadem.env`'deki iki numara, yalnız
+`root` `call.sh` ile; numara yalnız `channel originate` komutuna girer, yazdırılmaz. Bir telefon kapatınca öteki
+de kapanır (`Bridge`'in `x` seçeneği); B açmazsa A 120 sn sonra kapanır. Durdurmak `pair` ile aynı.
+
+Kurulum (lider, sunucuda, bir kez): güncel `render.sh` ve `call.sh`'yi `scp` ile `/etc/kadem/`'e koyun, sonra
+`/etc/kadem/render.sh && asterisk -rx "dialplan reload"`. Doğrulama: `asterisk -rx "dialplan show kadem-direct-a"`
+bağlamı gösterir. `pair` değişmez; bağlam yalnız `direct` ile kullanılır.
+
+Demo kontrolünden: `POST /api/demo/call?mode=direct`. Hazırlık denetimi yalnız `pbx`'e bakar (relay, geçit ve
+tüneller gerekmez); arama sürüyorsa yine `409`.
+
+Geri alma: önceki `render.sh` ve `call.sh`'yi geri koyup `/etc/kadem/render.sh && asterisk -rx "dialplan reload"`;
+`render.sh` `extensions.conf`'u tamamen yeniden yazdığı için `kadem-direct-a` kalkar. Yalnız aramayı durdurmak
+için `asterisk -rx "channel request hangup all"`.
 
 ### Asterisk'in kullanıcısı (çözüldü)
 
@@ -372,6 +400,7 @@ sayfanın düz form gönderimi CORS'a takılmadan arama başlatamasın diye).
 |---|---|---|
 | `GET /api/demo/status` | relay ve sunucuyu yoklar (1 sn önbellek) | `200`, durum gövdesi |
 | `POST /api/demo/call` | yalnız tüm denetimler `ok` ve arama `idle` iken sunucuda `call.sh pair` başlatır | `202 {"started":true,"status":...}`; arama sürüyorsa `409`, bir denetim down ise `503`, ikisinde de `{"error":"...","status":...}` |
+| `POST /api/demo/call?mode=direct` | Kadem'siz kıyas araması (7. bölüm): yalnız `pbx` `ok` ve arama `idle` iken `call.sh direct` | yanıtlar aynı; geçersiz `mode` `422` |
 | `POST /api/demo/hangup` | sunucuda `call.sh`'yi durdurur ve `channel request hangup all` | `200`, durum gövdesi |
 
 Durum gövdesi (alan adları sabit; değişirse #149 ve #150'ye yazılır):

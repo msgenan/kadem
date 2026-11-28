@@ -131,6 +131,22 @@ def test_open_channels_or_running_call_sh_block_a_second_call() -> None:
     assert admit(status(dialing=True))[0] == 409
 
 
+def test_direct_call_needs_only_the_pbx() -> None:
+    no_kadem = status(
+        relay=RelayProbe(False, "relay'e ulaşılamıyor"),
+        server=parse_probe("pbx up\nchannels 0\ndialer 0\n"),
+    )
+    assert not no_kadem["ready"]
+    assert admit(no_kadem)[0] == 503
+    assert admit(no_kadem, "direct") == (202, "aranıyor")
+    pbx_down = status(server=parse_probe(PROBE_OK.replace("pbx up", "pbx down")))
+    assert admit(pbx_down, "direct") == (503, "hazır değil: pbx")
+    active = status(server=parse_probe(PROBE_OK.replace("channels 0", "channels 2")))
+    assert admit(active, "direct") == (409, "arama sürüyor")
+    unknown = status(server=ServerProbe(False, "sunucuya ulaşılamadı (ssh)"))
+    assert admit(unknown, "direct")[0] == 503
+
+
 # --- controller ------------------------------------------------------------------------------
 
 
@@ -141,13 +157,15 @@ class StubOps:
         self.server = SERVER_OK
         self.probes = self.pairs = self.hangups = 0
         self.quick = quick
+        self.modes: list[demo.CallMode] = []
 
     async def probe(self) -> ServerProbe:
         self.probes += 1
         return self.server
 
-    async def pair(self) -> tuple[int, str]:
+    async def pair(self, mode: demo.CallMode = "pair") -> tuple[int, str]:
         self.pairs += 1
+        self.modes.append(mode)
         if not self.quick:
             await asyncio.sleep(3600)
         return 0, "aranıyor: telefon B (çift)"
@@ -249,7 +267,7 @@ class FailingOps(StubOps):
         super().__init__()
         self.outcome = outcome
 
-    async def pair(self) -> tuple[int, str]:
+    async def pair(self, mode: demo.CallMode = "pair") -> tuple[int, str]:
         self.pairs += 1
         if isinstance(self.outcome, Exception):
             raise self.outcome
@@ -329,6 +347,26 @@ def test_http_status_call_twice_and_hangup(client: tuple[TestClient, StubOps]) -
     assert second.json()["status"]["call"]["state"] == "dialing"
     assert ops.pairs == 1
     assert c.post("/api/demo/hangup").json()["call"]["state"] == "idle"
+
+
+def test_http_direct_call_runs_call_sh_direct_without_gateways() -> None:
+    async def relay_down() -> RelayProbe:
+        return RelayProbe(False, "relay'e ulaşılamıyor")
+
+    ops = StubOps(quick=True)
+    app = demo.create_app(DemoController(ops, relay_down))
+    with TestClient(app, base_url="http://127.0.0.1:8700") as c:
+        assert c.post("/api/demo/call").status_code == 503
+        assert c.post("/api/demo/call", params={"mode": "nope"}).status_code == 422
+        assert ops.modes == []
+        assert c.post("/api/demo/call", params={"mode": "direct"}).status_code == 202
+    assert ops.modes == ["direct"]
+
+
+async def test_fake_direct_call_dials_no_gateway() -> None:
+    ops = demo.FakeOps(b"", ports=(1, 2))
+    assert await ops.pair("direct") == (0, "sahte: doğrudan köprü (geçit yok)")
+    assert not ops.phones
 
 
 def test_http_foreign_host_is_refused(client: tuple[TestClient, StubOps]) -> None:

@@ -8,6 +8,9 @@ Subcommands (default `serve`):
                                       `/etc/kadem/call.sh pair` on the server (202; 409 while a
                                       call is up, so one press is one pair of real calls; 503 if
                                       something is down)
+                                      `?mode=direct` runs `call.sh direct` instead: the
+                                      comparison call, both phones bridged in Asterisk without
+                                      Kadem (#172); it needs only the PBX, not relay or gateways
               POST /api/demo/hangup   stops call.sh and hangs up every channel on the server
   status    print the same status once
   prepare   start what is not running yet (the ssh tunnel: relay 8800 in, AudioSocket 9092 out;
@@ -84,7 +87,6 @@ PROBE_CMD = "\n".join(
         "echo \"dialer $(pgrep -fc '[/]etc/kadem/call[.]sh')\"",
     ]
 )
-PAIR_CMD = f"{CALL_SH} pair 2>&1"
 HANGUP_CMD = (
     "pkill -f '[/]etc/kadem/call[.]sh';"
     " if asterisk -rx 'channel request hangup all' >/dev/null 2>&1;"
@@ -92,6 +94,7 @@ HANGUP_CMD = (
 )
 
 CallState = Literal["idle", "dialing", "active", "unknown"]
+CallMode = Literal["pair", "direct"]  # call.sh's subcommand: through Kadem, or bridged without it
 
 
 # --- probes and status (pure) ----------------------------------------------------------------
@@ -217,12 +220,14 @@ def build_status(
     }
 
 
-def admit(status: dict[str, Any]) -> tuple[int, str]:
-    """May a call start now? `(202, ...)` yes, `(409, ...)` one is up, `(503, ...)` not ready."""
+def admit(status: dict[str, Any], mode: CallMode = "pair") -> tuple[int, str]:
+    """May a call start now? `(202, ...)` yes, `(409, ...)` one is up, `(503, ...)` not ready.
+    A `direct` call bridges the phones in Asterisk, so it needs only the PBX check."""
     state = status["call"]["state"]
     if state in ("dialing", "active"):
         return 409, "arama sürüyor"
-    down = [name for name, c in status["checks"].items() if c["state"] != "ok"]
+    checks = status["checks"].items()
+    down = [n for n, c in checks if c["state"] != "ok" and (mode == "pair" or n == "pbx")]
     if down:
         return 503, "hazır değil: " + ", ".join(down)
     if state != "idle":
@@ -242,8 +247,8 @@ def last_line(text: str) -> str:
 class ServerOps(Protocol):
     async def probe(self) -> ServerProbe: ...
 
-    async def pair(self) -> tuple[int, str]:
-        """Run call.sh pair to the end: exit code and its last line."""
+    async def pair(self, mode: CallMode = "pair") -> tuple[int, str]:
+        """Run `call.sh <mode>` to the end: exit code and its last line."""
         ...
 
     async def hangup(self) -> str: ...
@@ -317,9 +322,9 @@ class SshOps:
             return ServerProbe(False, "sunucuya ulaşılamadı (ssh)")
         return parse_probe(out)
 
-    async def pair(self) -> tuple[int, str]:
+    async def pair(self, mode: CallMode = "pair") -> tuple[int, str]:
         try:
-            code, out = await self._run(PAIR_CMD, PAIR_TIMEOUT_S)
+            code, out = await self._run(f"{CALL_SH} {mode} 2>&1", PAIR_TIMEOUT_S)
         except TimeoutError:
             return 124, f"call.sh {PAIR_TIMEOUT_S:.0f} sn'de bitmedi"
         if code == 255:
@@ -349,7 +354,9 @@ class FakeOps:
         listening = frozenset(f"127.0.0.1:{p}" for p in (PORT_A, PORT_B))
         return ServerProbe(True, "", listening, True, len(live), False)
 
-    async def pair(self) -> tuple[int, str]:
+    async def pair(self, mode: CallMode = "pair") -> tuple[int, str]:
+        if mode == "direct":  # Asterisk would bridge the phones; there is nothing local to dial
+            return 0, "sahte: doğrudan köprü (geçit yok)"
         self._dial(self.ports[0])
         await asyncio.sleep(self.gap_s)
         self._dial(self.ports[1])
@@ -427,33 +434,33 @@ class DemoController:
                 self._probes, self._probed_at = (relay, server), self.clock()
         return self._compose()
 
-    async def call(self) -> tuple[int, dict[str, Any]]:
+    async def call(self, mode: CallMode = "pair") -> tuple[int, dict[str, Any]]:
         async with self._call_lock:
             if self.dialing:
                 return 409, {"error": "arama sürüyor", "status": self._compose()}
             status = await self.status(fresh=True)
-            code, reason = admit(status)
+            code, reason = admit(status, mode)
             if code != 202:
                 return code, {"error": reason, "status": status}
             self.last = "aranıyor"
-            self._dialer = asyncio.create_task(self._pair())
-            log.info("demo: call.sh pair started")
+            self._dialer = asyncio.create_task(self._pair(mode))
+            log.info("demo: call.sh %s started", mode)
             return 202, {"started": True, "status": self._compose()}
 
-    async def _pair(self) -> None:
+    async def _pair(self, mode: CallMode) -> None:
         try:
-            code, line = await self.ops.pair()
+            code, line = await self.ops.pair(mode)
         except asyncio.CancelledError:
             self.last = "arama kapatıldı"
             raise
         except Exception as exc:
-            log.warning("demo: call.sh pair failed: %s", type(exc).__name__)
+            log.warning("demo: call.sh %s failed: %s", mode, type(exc).__name__)
             self.last = "call.sh çalıştırılamadı"
             return
         finally:
             self._probed_at = -math.inf  # the next status looks again
         self.last = line if code == 0 else f"call.sh hata ({code}): {line}"
-        log.info("demo: call.sh pair exited %d", code)
+        log.info("demo: call.sh %s exited %d", mode, code)
 
     async def hangup(self) -> dict[str, Any]:
         if self._dialer is not None and self.dialing:
@@ -503,8 +510,8 @@ def create_app(controller: DemoController) -> FastAPI:
         return await controller.status()
 
     @app.post("/api/demo/call")
-    async def post_call() -> JSONResponse:
-        code, body = await controller.call()
+    async def post_call(mode: CallMode = "pair") -> JSONResponse:
+        code, body = await controller.call(mode)
         return JSONResponse(body, status_code=code)
 
     @app.post("/api/demo/hangup")
