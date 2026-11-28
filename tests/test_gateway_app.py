@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -21,13 +22,18 @@ from kadem.codecs.stt import Transcriber, Word
 from kadem.edge.meaning import TextChannel
 from kadem.gateway import app as gateway_app
 from kadem.gateway import frames as binframes
-from kadem.gateway.__main__ import parse_config
-from kadem.gateway.app import Gateway, GatewayConfig, tone
+from kadem.gateway import logsafe
+from kadem.gateway.__main__ import parse_config, startup
+from kadem.gateway.app import ANNOUNCEMENT, Gateway, GatewayConfig, tone
 from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
 from kadem.gateway.pairing import Route
+from kadem.gateway.seal import TAG_BYTES, LegSeal, SealError
 from kadem.relay.server import Relay, create_app
 
 TEXT = "Merhaba, beni duyuyor musun"
+KEY = bytes(range(32))
+OTHER_KEY = bytes(range(1, 33))
+TTS_LEVEL = 3000  # FakeSpeaker's constant sample value
 
 
 class FakeWhisper:
@@ -41,7 +47,7 @@ class FakeSpeaker:
 
     def speak(self, text: str, prosody: Prosody | None = None) -> bytes:
         self.said.append(text)
-        return np.full(12_000, 3000, dtype="<i2").tobytes()  # 0.5 s at 24 kHz
+        return np.full(12_000, TTS_LEVEL, dtype="<i2").tobytes()  # 0.5 s at 24 kHz
 
 
 def speech(seconds: float) -> bytes:
@@ -107,9 +113,13 @@ class Rig:
 
 @contextlib.asynccontextmanager
 async def rig(
-    link_kbps: float | None = None, kadem: bool = True, binary: bool = True
+    link_kbps: float | None = None,
+    kadem: bool = True,
+    binary: bool = True,
+    keys: tuple[bytes | None, bytes | None] = (None, None),
 ) -> AsyncGenerator[Rig]:
-    """Two gateways on a real relay; `binary=False`: a relay whose `welcome` never says binary."""
+    """Two gateways on a real relay; `binary=False`: a relay whose `welcome` never says binary;
+    `keys`: the seal keys of gateways A and B."""
     relay = Relay()
     if not binary:
         connect = relay.connect
@@ -124,13 +134,12 @@ async def rig(
     port = server.servers[0].sockets[0].getsockname()[1]
     speakers = {"a": FakeSpeaker(), "b": FakeSpeaker()}
     gws = []
-    for name, far, route in (
-        ("a", "b", Route("a", "call", "b")),
-        ("b", "a", Route("b", "meet")),
+    for (name, far, route), key in zip(
+        (("a", "b", Route("a", "call", "b")), ("b", "a", Route("b", "meet"))), keys, strict=True
     ):
         cfg = GatewayConfig(name, far, route, kadem=kadem, relay_url=f"ws://127.0.0.1:{port}")
         text = TextChannel(Transcriber(backend=FakeWhisper(), sample_rate=SAMPLE_RATE), SAMPLE_RATE)
-        gws.append(Gateway(cfg, text=text, speaker=speakers[name]))
+        gws.append(Gateway(cfg, text=text, speaker=speakers[name], seal_key=key))
     tasks = [asyncio.create_task(gw.run(warm=False, serve_phones=False)) for gw in gws]
     try:
         for gw in gws:
@@ -342,3 +351,113 @@ async def test_a_reused_leg_id_routes_to_the_new_call() -> None:
     await gw.on_relay({"type": "call_incoming", "call_id": "next", "tier": 3, "leg": 5})
     await gw.on_binary(frame)
     assert gw.legs == {5: "next"} and gw.sunk == {"new": 1, "next": 1}
+
+
+# --- seal and opening announcement (G11, #132) -----------------------------------------------
+
+
+def capture_binary(relay: Relay) -> list[tuple[str, binframes.BinFrame]]:
+    """Every binary frame the relay takes in, with the call id of its `leg`."""
+    seen: list[tuple[str, binframes.BinFrame]] = []
+    handle = relay.handle_binary
+
+    def captured(peer: Any, data: bytes) -> None:
+        frame = binframes.decode(data)
+        seen.append((relay.legs.get(frame.leg, ""), frame))
+        handle(peer, data)
+
+    relay.handle_binary = captured  # type: ignore[method-assign]
+    return seen
+
+
+def tts_heard(pcm: bytes | bytearray) -> bool:
+    """FakeSpeaker's constant level reached the phone (ringback and Opus speech never sit there)."""
+    x = np.frombuffer(bytes(pcm), dtype="<i2")
+    return int(np.count_nonzero(np.abs(x.astype(np.int32) - TTS_LEVEL) < 100)) > 1000
+
+
+async def test_sealed_tier_1_both_ways_with_the_opening_announcement() -> None:
+    async with rig(keys=(KEY, KEY)) as r:
+        seen = capture_binary(r.relay)
+        phone_a, phone_b = await meet(r)
+        await until(lambda: tts_heard(phone_a.played) and tts_heard(phone_b.played))
+        assert r.speakers["a"].said == [ANNOUNCEMENT] and r.speakers["b"].said == [ANNOUNCEMENT]
+        heard_a, heard_b = len(phone_a.played), len(phone_b.played)
+        phone_a.say(speech(1.5))
+        phone_b.say(speech(1.5))
+        await asyncio.sleep(2.5)
+        assert level_at(bytes(phone_b.played[heard_b:]), 300) > 500
+        assert level_at(bytes(phone_a.played[heard_a:]), 300) > 500
+        assert all(rx.receiver.unopened == 0 for gw in (r.a, r.b) for rx in gw.inbound.values())
+
+        # What crossed the relay opens with the key for its own leg only.
+        audio = [(cid, f) for cid, f in seen if f.kind == "audio" and f.seq < 2**16]
+        assert {cid for cid, _ in audio} == set(r.relay.calls)
+        for cid, f in audio[:20]:
+            plain = LegSeal(KEY, cid).open(f.seq, f.payload, tier=f.tier, kind=f.kind)
+            assert len(f.payload) == len(plain) + TAG_BYTES
+            with pytest.raises(SealError):
+                LegSeal(OTHER_KEY, cid).open(f.seq, f.payload, tier=f.tier, kind=f.kind)
+
+        await phone_a.hangup()
+        await until(lambda: phone_b.hung_up.is_set(), timeout=3)
+        await until(lambda: not r.relay.calls, timeout=10)
+
+
+async def test_sealed_tier_3_text_both_ways() -> None:
+    async with rig(link_kbps=1, keys=(KEY, KEY)) as r:
+        phone_a, phone_b = await meet(r)
+        assert {c.tier for c in r.relay.calls.values()} == {3}
+        phone_a.say(speech(1.5))
+        await until(lambda: r.speakers["b"].said == [ANNOUNCEMENT, TEXT])
+        phone_b.say(speech(1.5))
+        await until(lambda: r.speakers["a"].said == [ANNOUNCEMENT, TEXT])
+        await phone_b.hangup()
+        await until(lambda: phone_a.hung_up.is_set(), timeout=3)
+
+
+async def test_a_wrong_key_drops_every_frame() -> None:
+    async with rig(keys=(KEY, OTHER_KEY)) as r:
+        phone_a, phone_b = await meet(r)
+        heard_a, heard_b = len(phone_a.played), len(phone_b.played)
+        phone_a.say(speech(1.5))
+        phone_b.say(speech(1.5))
+        await asyncio.sleep(2.5)
+        assert level_at(bytes(phone_b.played[heard_b:]), 300) < 50
+        assert level_at(bytes(phone_a.played[heard_a:]), 300) < 50
+        assert all(rx.receiver.unopened > 10 for gw in (r.a, r.b) for rx in gw.inbound.values())
+        assert all(rx.receiver.frames_in == 0 for gw in (r.a, r.b) for rx in gw.inbound.values())
+        await phone_a.hangup()
+        await until(lambda: phone_b.hung_up.is_set(), timeout=3)
+
+
+async def test_no_key_no_announcement() -> None:
+    async with rig() as r:
+        phone_a, phone_b = await meet(r)
+        await asyncio.sleep(1.0)
+        assert not r.speakers["a"].said and not r.speakers["b"].said
+        assert not tts_heard(phone_a.played) and not tts_heard(phone_b.played)
+        await phone_a.hangup()
+        await until(lambda: phone_b.hung_up.is_set(), timeout=3)
+
+
+def test_startup_reads_the_key_and_installs_the_log_filter(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    root = logging.getLogger()
+    before = {h: list(h.filters) for h in root.handlers}
+    try:
+        assert startup({"KADEM_GATEWAY_KEY": KEY.hex()}) == KEY
+        assert root.handlers
+        for h in root.handlers:
+            assert any(isinstance(f, logsafe.NumberFilter) for f in h.filters)
+        with caplog.at_level(logging.WARNING):
+            assert startup({}) is None
+        assert "KADEM_GATEWAY_KEY is not set" in caplog.text
+        bad = "zz" * 32
+        with pytest.raises(SystemExit) as exc:
+            startup({"KADEM_GATEWAY_KEY": bad})
+        assert bad not in str(exc.value) and "KADEM_GATEWAY_KEY" in str(exc.value)
+    finally:
+        for h, filters in before.items():
+            h.filters[:] = filters

@@ -16,6 +16,13 @@ One `Gateway` is one relay peer `gw-<name>` whose `hello` link is its outbound d
 - **Relay messages** go to the leg with that `call_id`. A `hangup` (or busy, or an error) that ends
   an outbound leg is reported as `out_ended`: the far gateway hangs up our outbound leg when its
   phone hangs up, and `Pairing.in_hangup` only knows inbound legs.
+- **Seal** (contract 8.4): given `seal_key` (the master key, read once at start from
+  `KADEM_GATEWAY_KEY` by `seal.startup_key`), every sender leg seals and every receiver opens the
+  frame payloads; both gateways of a pair need the same key. Without a key frames go unsealed.
+- **Opening announcement**: with a seal key and a speaker, each phone hears `ANNOUNCEMENT`
+  (Piper, rendered once) when its pair starts playing, before the far side's audio; it is queued
+  as TTS speech, so the echo gate keeps it out of the sender. Without a key there is no
+  announcement, because the line is not sealed.
 - **Warm-up** before the AudioSocket port opens: Whisper, every Mimi model of the pool (one encode
   and decode each, a cold model cuts the start of the first utterance) and Piper, so the first
   call does not wait for model loads.
@@ -36,6 +43,8 @@ from typing import Any
 import numpy as np
 from websockets.exceptions import ConnectionClosed
 
+from kadem.codecs.audio import SAMPLE_RATE as TTS_SAMPLE_RATE
+from kadem.codecs.audio import resample, to_float, to_int16
 from kadem.codecs.telephony import PHONE_SAMPLE_RATE
 from kadem.edge import relay_client as rc
 from kadem.edge.meaning import TextChannel
@@ -70,6 +79,7 @@ TONE_DBFS = -20.0  # soft
 RINGBACK = (1.0, 4.0)  # seconds on, off
 BUSY = (0.5, 0.5)
 BUSY_S = 3.0  # how long a busy phone hears the busy tone before it is hung up
+ANNOUNCEMENT = "Bu görüşme Kadem üzerinden, şifreli hatla iletiliyor."  # owner approved (#132)
 
 
 def tone(on_s: float, off_s: float, hz: float = TONE_HZ, dbfs: float = TONE_DBFS) -> bytes:
@@ -143,8 +153,10 @@ class Gateway:
         mimi: MimiPool | None = None,
         select: SelectConfig | None = None,
         clock: Callable[[], float] = time.monotonic,
+        seal_key: bytes | None = None,
     ) -> None:
         self.cfg = cfg
+        self.seal_key = seal_key
         self.peer = f"gw-{cfg.name}"
         self.far_peer = f"gw-{cfg.far}"
         self.pairing = Pairing(cfg.name, cfg.far, cfg.route, kadem=cfg.kadem, live=cfg.live)
@@ -159,6 +171,7 @@ class Gateway:
         self.sunk: dict[str, int] = {}  # inbound call_id -> frames dropped (load generator)
         self.legs: dict[int, str] = {}  # binary-frame short id -> inbound call_id (4.2)
         self.connected = asyncio.Event()
+        self._announcement: bytes | None = None  # 8 kHz PCM, rendered once
         self._client: rc.RelayClient | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
 
@@ -194,7 +207,10 @@ class Gateway:
                 log.warning("Mimi not warmed (tier 2 will be skipped): %s", exc)
         if self.speaker is not None:
             try:
-                await asyncio.to_thread(self.speaker.speak, "Merhaba.")
+                if self._announces:
+                    await self._render_announcement()
+                else:
+                    await asyncio.to_thread(self.speaker.speak, "Merhaba.")
             except Exception as exc:
                 log.warning("Piper not warmed (tier 3 will not be spoken): %s", exc)
         log.info("%s: models warm in %.1f s", self.peer, time.monotonic() - started)
@@ -408,6 +424,7 @@ class Gateway:
             select=self.select,
             monotonic=self.clock,
             send_bytes=self.send_bytes if self._client and self._client.binary else None,
+            seal_key=self.seal_key,
         )
         phone.sender = sender
         self.senders[sender.call_id] = sender
@@ -426,10 +443,37 @@ class Gateway:
             speaker=self.speaker,
             mimi=self.mimi,
             clock=self.clock,
+            seal_key=self.seal_key,
         )
+        if self._announces:
+            if self._announcement is not None:  # queued before any far-side audio
+                receiver.playout.add(self._announcement, self.clock(), speech=True)
+            else:
+                self._spawn(self._announce(in_call, receiver), f"announce {in_call}")
         task = self._spawn(receiver.run(), f"play {in_call}")
         self.inbound[in_call] = Inbound(in_call, pair, self.pairing.in_dir, receiver, task)
         log.info("%s: playing %s", self.peer, in_call)
+
+    # --- opening announcement ------------------------------------------------------------------
+
+    @property
+    def _announces(self) -> bool:
+        return self.seal_key is not None and self.speaker is not None
+
+    async def _render_announcement(self) -> bytes:
+        """`ANNOUNCEMENT` as 8 kHz PCM, spoken by Piper the first time only."""
+        if self._announcement is None and self.speaker is not None:
+            pcm = await asyncio.to_thread(self.speaker.speak, ANNOUNCEMENT)
+            audio = resample(to_float(pcm), TTS_SAMPLE_RATE, PHONE_SAMPLE_RATE)
+            self._announcement = to_int16(audio).tobytes()
+        return self._announcement or b""
+
+    async def _announce(self, in_call: str, receiver: Receiver) -> None:
+        """Queue the announcement once it is rendered (models not warmed at start)."""
+        pcm = await self._render_announcement()
+        rx = self.inbound.get(in_call)
+        if pcm and rx is not None and rx.receiver is receiver:  # the pair may be over already
+            receiver.playout.add(pcm, self.clock(), speech=True)
 
     async def _end(self, end: End) -> None:
         """Stop playing, hang up the phone (busy tone first if busy), let the outbound leg send

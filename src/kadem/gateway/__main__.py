@@ -5,6 +5,8 @@ other one `meet` (its phone waits for the far side), unless `--mode` says otherw
 default to the gateway names, so `--name a --peer-to b` dials extension `b` at gateway B, which
 serves extension `b`. The relay comes from `KADEM_RELAY_URL`, the AudioSocket port from
 `KADEM_GATEWAY_AUDIO_PORT` (default 9092; a second gateway on the same machine uses 9093).
+Frame payloads are sealed when `KADEM_GATEWAY_KEY` (64 hex characters, the same on both
+gateways) is set; then each phone also hears a short opening announcement.
 
 Try it without a PBX (two terminals per gateway, one for the fake phone):
   uv run python -m kadem.relay
@@ -20,8 +22,10 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import os
+from collections.abc import Mapping
 
-from kadem.gateway import audiosocket
+from kadem.gateway import audiosocket, logsafe, seal
 from kadem.gateway.app import Gateway, GatewayConfig
 from kadem.gateway.mimi_pool import DEFAULT_STREAMS, MimiPool
 from kadem.gateway.pairing import Route
@@ -63,18 +67,32 @@ def parse_config(argv: list[str] | None = None) -> tuple[GatewayConfig, argparse
     return cfg, args
 
 
+def startup(env: Mapping[str, str] | None = None) -> bytes | None:
+    """Content-free logging (contract 8.3), then the seal key, read once (None: unsealed).
+
+    A malformed key stops the process; the message never holds the value.
+    """
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    logsafe.install()
+    try:
+        return seal.startup_key(os.environ if env is None else env)
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}") from None
+
+
 def main(argv: list[str] | None = None) -> None:
     cfg, args = parse_config(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    key = startup()
     from kadem.codecs.tts import Speaker
 
-    gateway = Gateway(cfg, speaker=Speaker(), mimi=MimiPool(cfg.mimi_streams))
+    gateway = Gateway(cfg, speaker=Speaker(), mimi=MimiPool(cfg.mimi_streams), seal_key=key)
     logging.getLogger("kadem.gateway").info(
-        "gw-%s: route %s, extension %s, kadem %s",
+        "gw-%s: route %s, extension %s, kadem %s, seal %s",
         cfg.name,
         cfg.route.mode,
         cfg.route.extension,
         "on" if cfg.kadem else "off",
+        "on" if key is not None else "off",
     )
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(gateway.run(warm=not args.no_warm))
