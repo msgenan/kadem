@@ -217,3 +217,18 @@ def test_echo_of_played_audio_is_not_captured(sr: int) -> None:
         out += seg.push(capture[i : i + win], muted=not gate.is_open(now))
     assert len(out) == 1
     assert out[0].start_s == pytest.approx(2.85, abs=FRAME_S)
+
+
+@pytest.mark.parametrize("sr", RATES)
+def test_empty_pushes_change_nothing(sr: int) -> None:
+    seg = Segmenter(sr)
+    assert seg.push(b"") == [] and seg.push(np.zeros(0, dtype=np.int16)) == []
+    assert seg.flush() is None
+    audio = cat(silence(sr, 0.5), tone(sr, 1.0), silence(sr, 1))
+    want = run(Segmenter(sr), audio)
+    got: list[Utterance] = []
+    for i in range(0, audio.size, 333):
+        got += seg.push(audio[i : i + 333]) + seg.push(b"")
+    last = seg.flush()
+    got += [last] if last else []
+    assert [(u.start_s, u.end_s) for u in got] == [(u.start_s, u.end_s) for u in want]
