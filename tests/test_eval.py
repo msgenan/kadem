@@ -245,3 +245,14 @@ def test_markdown_wire_column_and_telephone_labels() -> None:
     # Without wire bytes the old table stays as it was.
     plain = render_markdown(rows[:1], {0: clips[0]}, "not")
     assert "Hat üstü" not in plain
+
+
+def test_phone_path_odd_length_and_empty() -> None:
+    from kadem.codecs.telephony import StreamResampler
+
+    x = tone(440, 24_000, 0.5)[:12_345]  # not a whole number of 20 ms chunks
+    out = resample_stream(x, 24_000, 8_000)
+    assert np.allclose(out, StreamResampler(24_000, 8_000).process(x), atol=1e-5)
+    phone, law = to_phone(np.zeros(0, dtype=np.float32), 24_000)
+    assert phone.size == 0 and law == b""
+    assert from_phone(phone, 24_000).size == 0
