@@ -8,12 +8,14 @@ Change it only through an issue labelled `ortak`; both lanes must agree before t
 | Process | Module | Runs on | Port | Role |
 |---|---|---|---|---|
 | Edge (caller app) | `kadem.edge` | Mac | 8700 | Browser UI, mic capture, tier encoders, measurement, tier selection |
-| Relay (network simulator) | `kadem.relay` | Mac | 8800 | Shared bottleneck link, admission, delay, loss, acks, control UI |
+| Relay (network simulator) | `kadem.relay` | Team server (Ubuntu), reached over an SSH tunnel; Mac as fallback | 8800 | Shared bottleneck link, admission, delay, loss, acks, control UI |
 | Center (112) | `kadem.center` | Windows | 8900 | Peer `112`: receives calls, decodes, merges reports, panels |
 | Load generator | `kadem.loadgen` | Windows | — | 40 synthetic callers, Kadem off and on |
 
 Addresses come from environment variables: `KADEM_RELAY_URL` (default `ws://127.0.0.1:8800`),
 `KADEM_CENTER_URL` (default `http://127.0.0.1:8900`). Nothing is hard-coded to an IP.
+The relay listens on `127.0.0.1:8800` on the server; each laptop reaches it through `ssh -L 8800:127.0.0.1:8800`, so
+`KADEM_RELAY_URL` keeps its default. Setup and fallback: `docs/server.md`.
 
 ## 2. Audio format
 
