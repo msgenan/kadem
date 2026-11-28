@@ -11,13 +11,15 @@ kod lideri (sahip onayıyla) ya da sahiptir.
   kademede yerelde yazıya çevirir, intro/utterance paketleri sesin yanında gider; kademe 3 = ses yok, yalnız yazı.
 - Gerçek şebeke yok, simülatör var; sahte arayanların sesi önceden kaydedilmiş ve yazıya çevrilmiş. Sunumda açıkça söylenir.
 - Konuşanın sesini taklit etmek (ses klonlama) kapsam dışı; destede vaat yok.
+- **Sayılar alt sınır** (sahip, 28 Kas 11:40, #31): "mahsur kalanlar var" = en az 1, hiç geçmiyorsa 255, "yaralı yok"
+  = 0; `people` en büyük sayı (toplam değil). Merkez önceliği varlığı kaçırmasın diye.
 
 ## Teknik seçimler
 | Parça | Seçim | Neden | Kanıt | Açık risk |
 |---|---|---|---|---|
 | Biçim | Tarayıcı + Python yerel uygulama | Mac/Windows aynı, modeller Python | — | Mikrofon yalnız localhost/https'te; Mac arayan localhost'ta |
 | Kademe 1 | Opus 6 kbps (PyAV) | Aktarıcıyla tam kontrol | 5,74 kbps ölçüldü, #24 | — |
-| Kademe 2 | **Mimi** 8 codebook 1,1 kbps (sahip, 28 Kas 11:00, #1) | Sunumdaki sayı, daha az veri | Dinlendi "gayet iyi"; tek örnek WER Mimi %42, EnCodec %32 | Gerçek zamanlılık ölçülmedi (özellikle Windows RTX 3050) |
+| Kademe 2 | **Mimi** 8 codebook 1,1 kbps (sahip, 28 Kas 11:00, #1) | Sunumdaki sayı, daha az veri | Dinlendi "gayet iyi"; tek örnek WER Mimi %42, EnCodec %32 | Mac'te gerçek zamanlı (CPU 24 ms / 320 ms, #34); Windows RTX 3050 ölçülmedi (#35) |
 | Ses tanıma | Whisper large-v3-turbo, yerel (Mac mlx, Windows faster-whisper) | Türkçe güçlü, internetsiz | Kayıtta sayı yazımı dışında hatasız | Sessizlikte uydurma ("Altyazı M.K.") → VAD şart |
 | Alan çıkarma | Kurallar | Hafif, internetsiz, testlenir | — | Kapsam; hedef 40 senaryodan 35 |
 | Seslendirme | Piper tr_TR (dfki/fahrettin) | Hızlı, yerel | **Dinlenmedi** | Robotik olabilir; yedek tarayıcı sesi |
