@@ -217,9 +217,11 @@
     f("reached").textContent = K.count(c.reached);
     f("reached-bar").style.width = c.callers ? `${(100 * c.reached) / c.callers}%` : "0";
     f("busy").textContent = K.count(c.busy);
-    const busyText = c.busy_signals ? `${c.busy_signals} meşgul sinyali` : "meşgul yok";
-    // two lines (CSS pre-line) so "N kademe düşürme" is never cut off
-    f("busy-s").textContent = c.fallbacks ? `${busyText}\n${c.fallbacks} kademe düşürme` : busyText;
+    // "meşgul yok" only when nothing else to say; both facts go on separate lines (CSS pre-line)
+    const busyLines = [];
+    if (c.busy_signals) busyLines.push(`${c.busy_signals} meşgul sinyali`);
+    if (c.fallbacks) busyLines.push(`${c.fallbacks} kademe düşürme`);
+    f("busy-s").textContent = busyLines.length ? busyLines.join("\n") : "meşgul yok";
     f("first").innerHTML = c.first_info_median_ms == null ? "—" : `${K.seconds(c.first_info_median_ms)}<span class="unit">sn</span>`;
     f("first-s").textContent = c.first_info_ms?.length ? `ilk aramadan · ${c.first_info_ms.length} arayan` : "ilk aramadan ilk bilgiye";
   }
