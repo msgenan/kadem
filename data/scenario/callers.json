@@ -1,0 +1,362 @@
+[
+  {
+    "id": "c01",
+    "label": "Arayan 01",
+    "lat": 40.979184,
+    "lon": 28.725604,
+    "text": "Avcılar Denizköşkler, Yelkovan Sokak 14, 8 kişi içeride kaldı diyorlar, biz dışarıdayız, gaz kokusu da var.",
+    "audio": "recordings/scenario/c01.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c02",
+    "label": "Arayan 02",
+    "lat": 40.978876,
+    "lon": 28.72563,
+    "text": "Denizköşkler mahallesi Yelkovan Sokak, on dört numara, enkaz altında en az üç kişi, birinin sesi kesildi.",
+    "audio": "recordings/scenario/c02.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c03",
+    "label": "Arayan 03",
+    "lat": 40.978879,
+    "lon": 28.72534,
+    "text": "Serçe Apartmanı çöktü, sekiz kişi falan içeride, iki yaralıyı çıkardık, gaz kokusu var, Yelkovan Sokak.",
+    "audio": "recordings/scenario/c03.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c04",
+    "label": "Arayan 04",
+    "lat": 40.976466,
+    "lon": 28.723597,
+    "text": "Denizköşkler Ilgaz Çıkmazı, üç numaralı bina yıkıldı, içeride bir aile var, anne baba ve iki çocuk.",
+    "audio": "recordings/scenario/c04.wav",
+    "incident": "bina-3"
+  },
+  {
+    "id": "c05",
+    "label": "Arayan 05",
+    "lat": 40.982888,
+    "lon": 28.7289,
+    "text": "Gümüşpala Fesleğen Sokak yirmi iki, bina hasarlı, annem ve babam merdivende sıkıştı, babamın bacağı kırık.",
+    "audio": "recordings/scenario/c05.wav",
+    "incident": "bina-4"
+  },
+  {
+    "id": "c06",
+    "label": "Arayan 06",
+    "lat": 40.979115,
+    "lon": 28.725343,
+    "text": "Denizköşkler'de Yelkovan Sokak on dört numara çöktü, Serçe Apartmanı, içeride en az sekiz kişi var, sesler geliyor, lütfen çabuk gelin.",
+    "audio": "recordings/scenario/c06.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c07",
+    "label": "Arayan 07",
+    "lat": 40.978852,
+    "lon": 28.725477,
+    "text": "Denizköşkler Yelkovan Sokak, Serçe Apartmanı tamamen çöktü, en az beş kişi enkaz altında, bir çocuk ağlıyor.",
+    "audio": "recordings/scenario/c07.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c08",
+    "label": "Arayan 08",
+    "lat": 40.979058,
+    "lon": 28.72535,
+    "text": "Merhaba, Yelkovan Sokağı'ndaki on katlı bina çöktü, enkaz altında mahsur kalanlar var, sesleri geliyor, ekip gönderin.",
+    "audio": "recordings/scenario/c08.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c09",
+    "label": "Arayan 09",
+    "lat": 40.979094,
+    "lon": 28.725535,
+    "text": "Lütfen yardım edin, Yelkovan Sokak, bina çöktü, babam enkaz altında, sesimi duyuyor ama çıkamıyor.",
+    "audio": "recordings/scenario/c09.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c10",
+    "label": "Arayan 10",
+    "lat": 40.979002,
+    "lon": 28.725776,
+    "text": "Ben dördüncü kattan çıkabildim, bina çöktü, yukarıda komşularım kaldı, en az beş kişi, Yelkovan Sokak on dört.",
+    "audio": "recordings/scenario/c10.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c11",
+    "label": "Arayan 11",
+    "lat": 40.979084,
+    "lon": 28.725492,
+    "text": "Abi Serçe Apartmanı gitti, tamamen yıkıldı, içeride çocuklar vardı, iki çocuk bir de anneleri, Yelkovan Sokak.",
+    "audio": "recordings/scenario/c11.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c12",
+    "label": "Arayan 12",
+    "lat": 40.9836,
+    "lon": 28.732995,
+    "text": "Gümüşpala'da Kumru Sokak yedi numarada bina çöktü, alt katta yangın çıktı, iki kişi yaralı, duman var.",
+    "audio": "recordings/scenario/c12.wav",
+    "incident": "bina-2"
+  },
+  {
+    "id": "c13",
+    "label": "Arayan 13",
+    "lat": 40.979055,
+    "lon": 28.72568,
+    "text": "Serçe Apartmanı çöktü abi, enkaz altında üç kişi var, birinin sesini duyuyoruz, ayağı sıkışmış galiba, yardım edin.",
+    "audio": "recordings/scenario/c13.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c14",
+    "label": "Arayan 14",
+    "lat": 40.982903,
+    "lon": 28.728591,
+    "text": "Fesleğen Sokak 22, iki yaşlı insan mahsur kaldı, merdiven çöktü, biri yaralı, aşağı inemiyorlar.",
+    "audio": "recordings/scenario/c14.wav",
+    "incident": "bina-4"
+  },
+  {
+    "id": "c15",
+    "label": "Arayan 15",
+    "lat": 40.98363,
+    "lon": 28.7329,
+    "text": "Kumru Sokak 7, yangın var, bina hasarlı, içeride mahsur kalan bir aile var, üç kişi, ateş büyüyor.",
+    "audio": "recordings/scenario/c15.wav",
+    "incident": "bina-2"
+  },
+  {
+    "id": "c16",
+    "label": "Arayan 16",
+    "lat": 40.978966,
+    "lon": 28.725436,
+    "text": "Ben komşu binadan arıyorum, karşımızdaki on katlı bina çöktü, Yelkovan Sokak'ta, insanlar bağırıyor, kaç kişi bilmiyorum.",
+    "audio": "recordings/scenario/c16.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c17",
+    "label": "Arayan 17",
+    "lat": 40.976567,
+    "lon": 28.72376,
+    "text": "Ilgaz Çıkmazı'nda bina çöktü, 4 kişi kaldı içeride, çocuğun sesini duyuyorum, lütfen acele edin.",
+    "audio": "recordings/scenario/c17.wav",
+    "incident": "bina-3"
+  },
+  {
+    "id": "c18",
+    "label": "Arayan 18",
+    "lat": 40.978986,
+    "lon": 28.725399,
+    "text": "yelkofan sokak 14 numra çöktü yardım edin içerde insanlar var çabuk olun lütfen sesleri geliyor",
+    "audio": "recordings/scenario/c18.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c19",
+    "label": "Arayan 19",
+    "lat": 40.979029,
+    "lon": 28.725298,
+    "text": "Şey, sokağın sonundaki bina, eczanenin yanındaki, Serçe Apartmanı çöktü, enkazdan çocuk sesi geliyor, ne yapacağız.",
+    "audio": "recordings/scenario/c19.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c20",
+    "label": "Arayan 20",
+    "lat": 40.978854,
+    "lon": 28.725366,
+    "text": "Denizköşklerdeyiz, Yelkovan Sokak, on dört numaralı apartman yıkıldı, enkazdan ses geliyor, bir kişi elini sallıyor.",
+    "audio": "recordings/scenario/c20.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c21",
+    "label": "Arayan 21",
+    "lat": 40.978995,
+    "lon": 28.725327,
+    "text": "On katlı bina, Yelkovan Sokak 14, yarısı çöktü, üst katlarda mahsur kalanlar var, balkondan el sallıyorlar.",
+    "audio": "recordings/scenario/c21.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c22",
+    "label": "Arayan 22",
+    "lat": 40.979048,
+    "lon": 28.725507,
+    "text": "Yelkovan 14 numara, Denizköşkler mahallesi. İki yaralıyı dışarı çıkardık, kanaması var, içeride hâlâ mahsur kalanlar var.",
+    "audio": "recordings/scenario/c22.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c23",
+    "label": "Arayan 23",
+    "lat": 40.979044,
+    "lon": 28.725553,
+    "text": "Yelkovan Sokak on dört numara, Denizköşkler, üç kişi enkaz altında, bir kadın bağırıyor, sesi geliyor.",
+    "audio": "recordings/scenario/c23.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c24",
+    "label": "Arayan 24",
+    "lat": 40.978985,
+    "lon": 28.725338,
+    "text": "Yelkovan 14'te bina çöktü, dışarıda üç yaralı var, birinin bacağı kırık, içeridekilere ulaşamıyoruz.",
+    "audio": "recordings/scenario/c24.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c25",
+    "label": "Arayan 25",
+    "lat": 40.979129,
+    "lon": 28.725449,
+    "text": "Yelkovan Sokağı on dört numara, enkaz var, insanlar altında kaldı, lütfen çabuk gelin, lütfen.",
+    "audio": "recordings/scenario/c25.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c26",
+    "label": "Arayan 26",
+    "lat": 40.976562,
+    "lon": 28.723767,
+    "text": "Ilgaz Çıkmazı üç numara çöktü, Denizköşkler, dört kişi enkaz altında, biri küçük çocuk, sesleri geliyor.",
+    "audio": "recordings/scenario/c26.wav",
+    "incident": "bina-3"
+  },
+  {
+    "id": "c27",
+    "label": "Arayan 27",
+    "lat": 40.978984,
+    "lon": 28.725785,
+    "text": "Serçe Apartmanı, Yelkovan Sokak, toz duman her yer, kaç kişi var bilmiyorum ama çok kişi var içeride.",
+    "audio": "recordings/scenario/c27.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c28",
+    "label": "Arayan 28",
+    "lat": 40.979174,
+    "lon": 28.725495,
+    "text": "Alo alo, Yelkovan Sokak 14, bina yarısına kadar yıkıldı, annem ve babam üçüncü kattaydı, ulaşamıyorum, sesleri geliyor.",
+    "audio": "recordings/scenario/c28.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c29",
+    "label": "Arayan 29",
+    "lat": 40.976077,
+    "lon": 28.72817,
+    "text": "Kavak Sokak dokuz numara, Denizköşkler, bodrum katı su bastı, borular patladı, bir kişi bodrumda mahsur kaldı.",
+    "audio": "recordings/scenario/c29.wav",
+    "incident": "bina-5"
+  },
+  {
+    "id": "c30",
+    "label": "Arayan 30",
+    "lat": 40.979041,
+    "lon": 28.725754,
+    "text": "Alo, bina yıkıldı, Yelkovan Sokak on dört, ben de yaralıyım, kolum kanıyor, içeride ailem var, dört kişi.",
+    "audio": "recordings/scenario/c30.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c31",
+    "label": "Arayan 31",
+    "lat": 40.979005,
+    "lon": 28.725409,
+    "text": "Alo 112, Serçe Apartmanı çöktü, Yelkovan Sokak, üç kişi enkaz altında, ikisi yaralı dışarıda, ambulans lazım.",
+    "audio": "recordings/scenario/c31.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c32",
+    "label": "Arayan 32",
+    "lat": 40.978965,
+    "lon": 28.725752,
+    "text": "Bina çöktü bina, Serçe Apartmanı, annem içeride, lütfen, lütfen çabuk gelin, Yelkovan Sokak, on dört numara.",
+    "audio": "recordings/scenario/c32.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c33",
+    "label": "Arayan 33",
+    "lat": 40.978992,
+    "lon": 28.725733,
+    "text": "Yelkovan Sokak'ta bina yıkıldı, on dört numara, yaşlı bir teyze var enkazda, nefes alıyor, sesini duyuyoruz.",
+    "audio": "recordings/scenario/c33.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c34",
+    "label": "Arayan 34",
+    "lat": 40.978888,
+    "lon": 28.725679,
+    "text": "Yelkovan Sokak 14, elektrik telleri yere düştü, bina yıkık, içeride insanlar var, dikkatli gelin.",
+    "audio": "recordings/scenario/c34.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c35",
+    "label": "Arayan 35",
+    "lat": 40.98353,
+    "lon": 28.733013,
+    "text": "Gümüşpala Kumru Sokak, dokuz katlı bina, gaz kokusu ve yangın var, yaralılar var, itfaiye de lazım.",
+    "audio": "recordings/scenario/c35.wav",
+    "incident": "bina-2"
+  },
+  {
+    "id": "c36",
+    "label": "Arayan 36",
+    "lat": 40.978964,
+    "lon": 28.725599,
+    "text": "Eczanenin yanındaki bina çöktü, Yelkovan Sokak, enkazdan vurma sesi geliyor, biri yaşıyor, çabuk gelin.",
+    "audio": "recordings/scenario/c36.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c37",
+    "label": "Arayan 37",
+    "lat": 40.978912,
+    "lon": 28.725743,
+    "text": "Komşumuzun binası çöktü, Serçe Apartmanı, sekizinci katta yaşlı bir amca vardı, yürüyemiyordu, Yelkovan Sokak.",
+    "audio": "recordings/scenario/c37.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c38",
+    "label": "Arayan 38",
+    "lat": 40.979089,
+    "lon": 28.725398,
+    "text": "Yelkovan Sokak on dört, bina yan yattı, içeride yedi sekiz kişi var, biri yaralı, merdivenler çökmüş.",
+    "audio": "recordings/scenario/c38.wav",
+    "incident": "bina-1"
+  },
+  {
+    "id": "c39",
+    "label": "Arayan 39",
+    "lat": 40.979511,
+    "lon": 28.730639,
+    "text": "Martı Sitesi B Blok, on üç katlı bina, asansörde iki kişi kaldı, elektrik kesildi, kıvılcım çıkıyor, yaralı yok.",
+    "audio": "recordings/scenario/c39.wav",
+    "incident": "bina-6"
+  },
+  {
+    "id": "c40",
+    "label": "Arayan 40",
+    "lat": 40.979,
+    "lon": 28.725531,
+    "text": "Lütfen çabuk, Yelkovan Sokak on dört, kardeşim beşinci katta kaldı, telefonu açmıyor, bina tamamen çöktü.",
+    "audio": "recordings/scenario/c40.wav",
+    "incident": "bina-1"
+  }
+]
