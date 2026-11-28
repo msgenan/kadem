@@ -32,30 +32,47 @@ uvx pre-commit install                 # commit öncesi kontroller (gitleaks kur
 ```
 
 ## Çalıştırma
-Çalıştırma komutları her bileşen yazıldıkça burada güncellenir. Bileşenler ve aralarındaki sözleşme:
-[docs/contract.md](docs/contract.md).
+Bileşenler ve aralarındaki sözleşme: [docs/contract.md](docs/contract.md). Demo günü kim nerede ne koşar,
+sahne adımları ve ayar değerleri: [docs/demo.md](docs/demo.md).
 
 ```sh
-uv run python -m kadem.relay             # aktarıcı, :8800 (denetim sayfası tarayıcıda)
-uv run python -m kadem.edge              # arayan uygulaması, http://127.0.0.1:8700
-uv run python -m kadem.edge.listener     # geçici 112 dinleyicisi (merkezin /live'ı gelene kadar)
+uv run python -m kadem.relay                                 # aktarıcı, :8800 (denetim sayfası http://127.0.0.1:8800)
+uv run python -m kadem.edge                                  # arayan uygulaması, http://127.0.0.1:8700
+uv run python -m kadem.center                                # 112 merkezi, http://127.0.0.1:8900/panel ve /live
+uv run python -m kadem.loadgen --link kapali --kadem off     # 40 arayan, Kadem kapalı
+uv run python -m kadem.loadgen --link acik --kadem on        # 40 arayan, Kadem açık
+uv run python -m kadem.eval                                  # kademe başına bayt ve kelime hata oranı, out/eval.md
 ```
 
-Başka makinedeki aktarıcı için `KADEM_RELAY_URL=ws://<ip>:8800` verin.
+Bileşenler aktarıcıyı `KADEM_RELAY_URL` ile bulur (varsayılan `ws://127.0.0.1:8800`). Portlar
+`KADEM_RELAY_PORT`, `KADEM_EDGE_PORT`, `KADEM_CENTER_PORT` ile değişir. `kadem.eval` kayıt yoksa
+örnekleri Piper'a okutur (`--synth` her seferinde yeniden okutur); `--voices a,b` yalnız seçilen sesleri ölçer.
 
-**Arayan sayfası.** Kadem açıkken kademe elle seçilir (1 Opus, 2 Mimi, 3 anlam modu; otomatik seçim
-ayrı işte gelir). Arama kabul edilince `intro` paketi (konum + sayılar), her bas-konuştan sonra telefonda
-yazıya çevrilmiş `utterance` paketi gider; kademe 3'te ses hiç gönderilmez. Son paketin boyutu ve yazısı
-sayfada görünür. İlk açılışta Whisper ve Mimi arka planda yüklenir (birkaç saniye).
+**Sunucu ve SSH tüneli.** Demoda aktarıcı ekip sunucusunda systemd servisi olarak koşar ve yalnız
+`127.0.0.1:8800`'ü dinler; iki dizüstü ona SSH tüneliyle bağlanır, böylece salon wifi'ı istemcileri ayırsa da
+çalışır. Her makinede tüneli açın, `KADEM_RELAY_URL` varsayılanında kalır:
+
+```sh
+ssh -N -L 8800:127.0.0.1:8800 -o ServerAliveInterval=15 -o ExitOnForwardFailure=yes \
+  -i ~/.ssh/kadem_server -o IdentitiesOnly=yes root@<sunucu>
+```
+
+`<sunucu>` ekipte ayrıca paylaşılır, repoya yazılmaz. Windows (PowerShell) komutu, kurulum, anahtar ve servis ayrıntıları:
+[docs/server.md](docs/server.md). Tünel açıkken o makinede yerel aktarıcı koşturmayın (port çakışır).
+
+**Arayan sayfası.** Kademe elle (1 Opus, 2 Mimi, 3 anlam modu) ya da "Otomatik" ile seçilir; otomatik
+modda edge onaylardan hattı ölçer ve kademeyi kendisi indirip çıkarır. Arama kabul edilince `intro` paketi
+(konum + sayılar), her bas-konuştan sonra telefonda yazıya çevrilmiş `utterance` paketi gider; kademe 3'te ses
+hiç gönderilmez. İlk açılışta Whisper ve Mimi arka planda yüklenir (birkaç saniye).
 
 **Arayanın konumu.** Dizüstünün tarayıcı konumu salonu gösterir; bu yüzden edge sabit bir nokta gönderir:
 `KADEM_CALLER_LAT` / `KADEM_CALLER_LON` (derece). Varsayılan Avcılar'da senaryo olaylarına birkaç yüz metre
 uzak bir nokta (40.98100, 28.72150); canlı aramayı bir senaryo olayıyla birleştirmek için o olayın
 koordinatını verin.
 
-**Dinleyici.** Gelen her paketin yazısını, alanlarını ve boyutunu yazar; kademe 3'te yazıyı Piper ile
-arayanın hızında okur ve çalar (Windows'ta `winsound`, macOS'ta `afplay`). Aramanın tamamı
-`recordings/<call_id>.wav` dosyasına yazılır. `--no-speak` yalnız yazı, `--no-play` yalnız dosya.
+**Geçici dinleyici.** `uv run python -m kadem.edge.listener` merkez olmadan denemek içindir: gelen paketleri
+yazar, kademe 3'te yazıyı Piper ile okur ve aramayı `recordings/<call_id>.wav` dosyasına kaydeder (`--no-speak`
+yalnız yazı, `--no-play` yalnız dosya). Merkezle aynı anda koşturmayın.
 
 ## Geliştirme
 `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest` — CI aynısını koşar.
