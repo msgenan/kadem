@@ -1,0 +1,68 @@
+/* Kadem relay dashboard tokens: "Harita" palette, ink and contour colours on warm map paper (light, for projectors).
+   Sized for a 1080p projector. Change values here, nowhere else. */
+:root {
+  color-scheme: light;
+
+  /* neutral ramp */
+  --bg: #f1ead9;
+  --surface: #f7f1e3;
+  --raised: #fbf8ef;
+  --sunken: #e4d9c1;
+  --line: rgba(42, 36, 28, 0.10);
+  --line-strong: rgba(42, 36, 28, 0.26);
+  --scrim: rgba(241, 234, 217, 0.80);
+  --plate: rgba(247, 241, 227, 0.96);
+
+  /* text roles */
+  --text: #2a241c;
+  --text-2: #4d4437;
+  --muted: #675c4b;
+  --ink-on-color: #fbf8ef;
+
+  /* the two sides of the comparison; "on" is also the one accent */
+  --off: #8a4b1f;
+  --on: #1d4f91;
+  --on-soft: rgba(29, 79, 145, 0.16);
+  --accent: var(--on);
+
+  /* semantic */
+  --ok: #3d6b2f;
+  --warn: #8a5a00;
+  --danger: #a3361f;
+  --danger-soft: rgba(163, 54, 31, 0.14);
+
+  /* priority bands, warm sequence (4 most urgent); kept in sync with BAND_COLOR in common.js */
+  --p4: #ef5b4c;
+  --p3: #ea8a3e;
+  --p2: #d8bd4a;
+  --p1: #8c8c94;
+
+  /* type: one family; Segoe UI Variable on Windows, SF Pro on macOS */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-fig: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  --t-xs: 14px;
+  --t-sm: 16px;
+  --t-md: 20px;
+  --t-lg: 24px;
+  --t-xl: 30px;
+  --t-2xl: 40px;
+  --t-3xl: 56px;
+  --t-hero: 104px;
+
+  /* 4px grid */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px; --s12: 48px;
+
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 16px;
+  --r-full: 999px;
+  --hi: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --float: 0 8px 24px rgba(0, 0, 0, 0.35);
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --d-fast: 150ms;
+  --d-mid: 200ms;
+  --d-enter: 400ms;
+  --d-step: 700ms; /* the tier plate walking the stair on the live dashboard */
+  --ease-step: cubic-bezier(0.65, 0, 0.35, 1);
+}
