@@ -5,7 +5,8 @@ değişikliği yok. Erişim bilgileri (sunucu adı/adresi, belge adresleri, hesa
 sahibin yerel `.env`'inde.
 
 Durum (28 Kas, yazar-48): sunucu salt okunur incelendi, SMS ve santral belgeleri okundu (API çağrısı yapılmadı,
-SMS gönderilmedi, arama başlatılmadı, ayar değiştirilmedi). Claude ölçümü bekliyor: `.env`'deki anahtar boş.
+SMS gönderilmedi, arama başlatılmadı, ayar değiştirilmedi). Claude gecikmesi sahip onayıyla 10 kısa çağrıyla
+ölçüldü. Etkinlik alanında internet var (sahip): internetsiz kalma riski düşük, yedekler yalnız ağ kesintisi için.
 
 ## 1. Ekip sunucusu (Ubuntu)
 
@@ -59,7 +60,7 @@ kapalı, jüri telefonlarından gelen trafik ve canlı sahnede yeni bir hata kay
 
 ### İş süresi ve risk
 - İş: ~1 sa (uv kurulumu, `uv sync`, relay'i başlatmak, iki makinede tünel, bir prova). Sahip onayı gerekir.
-- Risk: etkinlik ağı 22'yi keserse hotspot; internetsiz sahnede relay Mac'e geri döner (`KADEM_RELAY_URL` boş
+- Risk: etkinlik ağı 22'yi keserse hotspot; ağ kesilirse relay Mac'e geri döner (`KADEM_RELAY_URL` boş
   bırakmak yeter). Sunucu **yedekli bir seçenek**, tek yol değil. Hotspot'tan RTT prova sırasında ölçülmeli.
 
 ## 2. SMS API ("kademe 4")
@@ -173,22 +174,34 @@ Kaba maliyet: olay başına ~1 500 giriş + ~150 çıkış token. Haiku 5.5 ile 
 ~$0,02; Opus 5.5 ile çağrı başına ~$0,01 (düşünme token'ları hariç), 100 güncelleme ~$1. Hackathon ölçeğinde
 maliyet sorun değil; seçim gecikmeye göre yapılmalı. **Model seçimi sahibin kararı.**
 
-### Gecikme — BEKLİYOR
-Ölçüm sahip onaylı, ama `.env`'deki anahtar boş (erişim sayfasında maskeli). Anahtar gelince: senaryodaki 6 olayın
-her biri için seçilen modelle birkaç çağrı, ilk token ve toplam süre. Ekip sunucusundan api.anthropic.com'a
-bağlantı 40 ms, yani özet merkezde ya da sunucuda üretilebilir.
+### Gecikme (ölçüldü, 28 Kas ~14:45, Mac'ten, sahip onaylı 10 çağrı)
+Senaryonun üç olayı (`bina-1` 30 bildirim, `bina-2` ve `bina-3` 3'er bildirim); istek: sistem talimatı + olayın
+bütün bildirim yazıları, cevap: en çok 2 cümle özet + 1 cümle öncelik gerekçesi. Akışla ölçüldü; ilk token = ilk
+yazı parçası. `effort: low`. Çıktı token'larına düşünme dahil.
 
-| Model | İlk token | Toplam | Not |
-|---|---|---|---|
-| | | | |
+| Model, düşünme | Çağrı | İlk token (sn) | Toplam (sn) | Giriş / çıkış token |
+|---|---|---|---|---|
+| `claude-haiku-5-5`, adaptif | 3 | 0,61 / 3,15 / 3,34 (medyan 3,15) | 1,53 / 4,06 / 4,78 (medyan 4,06) | 354-2 090 / 200-706 |
+| `claude-haiku-5-5`, kapalı (`disabled`) | 2 | 0,59 / 0,72 | 1,55 / 1,76 | 353-2 089 / 210-243 |
+| `claude-sonnet-5-5`, adaptif | 3 | 0,59 / 0,71 / 1,32 (medyan 0,71) | 2,92 / 3,48 / 3,84 (medyan 3,48) | 354-2 090 / 296-368 |
+| `claude-sonnet-5-5`, kapalı (`between_tools`) | 2 | 0,75 / 0,81 | 2,93 / 3,40 | 353-2 089 / 293-338 |
 
-Özet olay güncellenince arka planda üretilir; panel beklemez, özet gelince yerine oturur.
+- Haiku adaptif düşünmede iki çağrıda uzun düşündü (çıktı 559-706 token) ve Sonnet'ten yavaş kaldı; düşünme
+  kapalıyken en hızlısı (~1,6 sn toplam). Sonnet düşünme açık ya da kapalı ~3-3,5 sn.
+- 30 bildirimlik olay bile ~2 100 giriş token'ı; maliyet ihmal edilebilir (Haiku ile çağrı başına < $0,001).
+- Örnek küçük (model başına 5 çağrı); sayılar sıralama için, kesin değer için değil.
+- Öneri: hız önemliyse `claude-haiku-5-5` düşünme kapalı; üslup önemliyse `claude-sonnet-5-5`. İkisi de arka planda
+  üretilen bir özet için yeterince hızlı. **Seçim sahibin.**
 
-### İnternetsiz sahne yedeği
-Her olay için **kural tabanlı şablon özet** her zaman üretilir (rapor sayısı, sayılar, tehlikeler, öncelik
-bileşenleri; hepsi merkezde zaten var). Claude erişilebilirse şablonun yerine geçer, değilse şablon kalır; panelde
-hangisi olduğu küçük bir etiketle görünür. Özetler olay sürümüne göre önbelleğe alınır, aynı olay için tekrar
-çağrı yapılmaz. Böylece internet kopması paneli bozmaz.
+Özet olay güncellenince arka planda üretilir; panel beklemez, özet gelince yerine oturur. Ekip sunucusundan
+api.anthropic.com'a bağlantı 40 ms, yani özet merkezde ya da sunucuda üretilebilir.
+
+### Ağ kesintisi yedeği
+Etkinlik alanında internet var (sahip, 28 Kas): Claude API ve harita karoları için internetsiz kalma riski
+**düşük**. Yine de ağ kesintisine karşı her olay için **kural tabanlı şablon özet** üretilir (rapor sayısı, sayılar,
+tehlikeler, öncelik bileşenleri; hepsi merkezde zaten var). Claude cevap verirse şablonun yerine geçer, vermezse
+şablon kalır; panelde hangisi olduğu küçük bir etiketle görünür. Özetler olay sürümüne göre önbelleğe alınır, aynı
+olay için tekrar çağrı yapılmaz.
 
 ### Veri notu
 Senaryo yazıları uydurma, kişisel veri yok. Gerçek 112'de çağrı yazıları hassas kişisel veridir (KVKK); sunumda
@@ -204,15 +217,15 @@ Senaryo yazıları uydurma, kişisel veri yok. Gerçek 112'de çağrı yazılar�
    RTT ~28 ms, saatler senkron; internet yoksa Mac'e geri dönülür.
 2. **Sunuma iki ölçüm** (0 iş): "anlam paketi tek SMS'e sığıyor ve konumu taşıyor" ve kodek karşılaştırması
    (G.711 64 / G.729 8 / Kadem 6 - 1,1 - ~0,1 kbps).
-3. **Claude ile olay özeti, şablon yedekli** (~2-3 sa, P2): operatör deneyimine katkı, risksiz; model seçimi ve
-   gecikme ölçümü anahtar gelince.
+3. **Claude ile olay özeti, şablon yedekli** (~2-3 sa, P2): operatör deneyimine katkı, risksiz; ölçülen toplam
+   süre Haiku 5.5 (düşünme kapalı) ~1,6 sn, Sonnet 5.5 ~3-3,5 sn; model seçimi sahibin.
 4. **Merkezden teyit SMS'i ya da TTS araması** (~1-2 sa): sponsor API kullanımı; ortak hesaptan gerçek SMS/arama,
    yalnız sahip isterse ve M3-M4 bittiyse.
 5. **Canlı kademe 4 SMS ve telefon köprüsü:** yapma (MO SMS gerçek telefon ister; telefon şebekesi Kadem'i
    göstermez, sahne riski yüksek).
 
 ## Açık kalanlar
-- Claude gecikme ölçümü: tam anahtar `.env`'e girince.
+- Claude modeli seçimi (sahip).
 - Hotspot'tan sunucu RTT'si: prova sırasında.
 - Ortak SMS hesabında kısa numara / anahtar kelime ve kota (yalnız teyit SMS'i yapılacaksa).
 - Afette SMS iddiasının kaynağı (sahip doğrulamalı).
