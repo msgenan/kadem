@@ -109,3 +109,25 @@
 - 20:46 Sahip onayı: ikili çerçeve #105 (ortak, P1, N3), G8a-2 sonrası; sözleşme kısmı sahip + Salih onayına.
 - 20:50 Lider: sahip 'dur' diyene kadar tam kapasite. Açılan: G8a-2, #105 ikili çerçeve, #19 sunum (Opus); #107 Mimi gerçek zaman, #108 Sahne 1
   betiği, progress docs (Sonnet). #106 G11 testte (cryptography bağımlılığı sahip onaylı).
+- 21:05 Lider: sahip sorunsuz PR'ları sormadan birleştirme yetkisi verdi (sözleşme hariç). Birleşti #106 G11 seal, #110 progress, #115 kart betiği,
+  #116 Mimi ölçümü (Mac M4: 2 akış rahat, RTF 0,16/0,05, 1,3 GB; 4 sınırda; havuz 2). Sunum akışı sahip onaylı (Sahne 2 32 kbps, panel
+  ayrı pencere, SMS yedekte). Yeni: #112 çift kimliği (P0), #113 seal kablolama, #118 Mimi event loop.
+- 21:24 Lider: #123 G8a-2 geçit süreci birleşti: iki sahte telefonla k1 iki yönlü, k3 yazı iki yönlü, kapatma iki ucu bitiriyor (N2 ölçütü,
+  testçi doğruladı). #125 ikili çerçeve (k1 hat üstü 31,5k -> 9,3k B/10 sn), #127 Salih CUDA graph. Riskler: #118 k2 tek makinede bozuk,
+  #130 k3 yük altında ~10 sn (P0), #129 kapatma 5 sn, #128 Windows'ta 3 test (Salih). Panel #124 Salih'te.
+- 22:07 Santral: sahip onayıyla panelde 201 ve 202 dahilileri açıldı (WebRTC ve ses kaydı kapalı); şifreler .env'de. Ortak DID başka ekibin
+  asistanına gidiyor; yol büyük ihtimalle dışarı arama. Lider bilgilendirildi.
+- 22:07 Lider: iki makineli sahte telefon turu sürüyor (A Mac'te hazır, gw-b bekleniyor, relay main'e güncel). Sonra G5 adımları sahibe;
+  dışarı arama tasarım notu (Asterisk iki telefonu arar, bacaklar AudioSocket'e, eşleştirme aynı).
+- 22:10 Sahip kararı: K2 'sistem arar' (santral sahibi ve Salih'i dışarı arar). Lidere iletildi.
+- 22:10 Lider: #139 (P0, docs) plan K2 + gateway.md dışarı arama. Açık soru: aramayı sunucudaki Asterisk yaptığı için iki numara da
+  sunucuda olmalı; Salih'in yalnız tünel anahtarı var, numarayı sahip mi girecek?
+- 22:12 Sahip: iki numarayı sunucuya kendisi girecek (root-only dosya, G5 adımlarında). Lidere iletildi.
+- 22:17 Sahip: görevliler dışarı arama/bakiye onayladı. Lidere G5 ve dışarı arama için uygulama yetkisi verildi (gizli değer yazmadan,
+  numaraları sahip girecek, 992 kuralına dokunulmaz).
+- 22:20 Sahip: Salih geçit B'yi Windows'ta açtı.
+- 22:29 Lider: İLK GERÇEK İKİ TELEFONLU KADEM GÖRÜŞMESİ 22:28'de çalıştı (santral sahibi ve Salih'i aradı, A Mac + B Windows, iki yönlü
+  k1 ses, 0 düşen kare, iki yönde yazı). Asterisk sunucuda, 201/202 kayıtlı, iptables yalnız santral. Sırada daraltma turu.
+- 22:45 Lider: gerçek iki telefonlu tam tur 22:39-22:42: iki yönde 1-2-3-2-1, kopma yok, 0 düşen kare (7 510), relay içi k1 ~85 ms, k2 ~200 ms,
+  daralmada 0,85-1,8 sn. Sahip: k1 kalitesi + gecikme (#144), pürüzsüz geçiş (#145). Sıfırlama başladı; main d5a9d10.
+- 22:48 Süreç: handoff.md son hâli lidere verildi (açık PR'lar, worktree'ler, sunucu, öncelikler).
