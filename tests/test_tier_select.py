@@ -253,3 +253,13 @@ def test_lossy_link_backs_off_its_up_probes() -> None:
     gaps = [b - a for a, b in itertools.pairwise(ups)]
     assert len(gaps) >= 2 and gaps == sorted(gaps)  # up tries get rarer instead of flapping
     assert gaps[-1] >= CFG.up_hold_max_ms
+
+
+@pytest.mark.xfail(reason="#49 review: 10 % random loss flaps 1/2/3 (tier 3 probes blind)")
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_random_loss_inside_the_band_does_not_flap(seed: int) -> None:
+    # 10 % loss sits between loss_good (3 %) and loss_bad (20 %) and the link has room for tier 1.
+    # Stepping down does not reduce random loss, so the call should settle instead of cycling.
+    call = Call(kbps=64.0, loss_pct=10.0, seed=seed)
+    call.run(180_000)
+    assert len(call.changes) <= 4
