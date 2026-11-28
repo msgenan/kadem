@@ -14,7 +14,7 @@ import logging
 import random
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from kadem.gateway import frames
 from kadem.relay.capacity import calls_that_fit, tier3_rate_kbps
 from kadem.relay.link import TIER_KBPS, Link, LinkConfig, Outcome
-from kadem.relay.metrics import LinkWindow
+from kadem.relay.metrics import LinkWindow, WindowFrame
 
 log = logging.getLogger("kadem.relay")
 
@@ -74,6 +74,7 @@ class Call:
     bytes_sent: int = 0
     delivered: int = 0
     dropped: int = 0
+    dropped_stale: int = 0  # old-tier audio dropped from the queue on a step down (4.2)
     # Tier-3 payload and time, for the measured tier-3 rate behind `fits` (contract 4.4).
     tier3_bytes: int = 0
     tier3_ms: int = 0
@@ -99,6 +100,22 @@ class Call:
         return self.tier3_bytes, ms
 
 
+@dataclass
+class _Pending:
+    """A frame on its way: on the link, or waiting for its delivery (or drop) callback."""
+
+    sender: Peer
+    call: Call
+    seq: Any
+    msg: dict[str, Any]
+    raw: bytes | None
+    kind: Any
+    tier: int
+    outcome: Outcome
+    frame: WindowFrame
+    handle: asyncio.TimerHandle | None = None
+
+
 class Relay:
     """All relay state. `handle` is synchronous; delayed deliveries use the running event loop."""
 
@@ -114,6 +131,8 @@ class Relay:
         self.peer_metrics: dict[str, dict[str, Any]] = {}
         self.legs: dict[int, str] = {}  # binary-frame short id -> call_id
         self._next_leg = frames.LEG_MIN
+        self._pending: dict[int, _Pending] = {}  # link key -> frame not settled yet
+        self._next_key = 0
 
     # --- links -----------------------------------------------------------------------------
 
@@ -141,6 +160,7 @@ class Relay:
                         "bytes_sent": c.bytes_sent,
                         "delivered": c.delivered,
                         "dropped": c.dropped,
+                        "dropped_stale": c.dropped_stale,
                     }
                     for c in calls
                 },
@@ -259,9 +279,12 @@ class Relay:
                 {"type": "tier_busy", "call_id": call_id, "tier": tier, "reason": "no_capacity"}
             )
             return
+        old = call.tier
         call.set_tier(tier, self.clock())
         peer.send({"type": "tier_accepted", "call_id": call_id, "tier": tier})
         self._send_to(call.callee, {"type": "tier_changed", "call_id": call_id, "tier": tier})
+        if tier > old:  # a step down: the old tier's queued audio would only delay the new one
+            self._drop_stale(call, tier)
 
     def _frame(self, peer: Peer, msg: dict[str, Any]) -> None:
         call = self.calls.get(str(msg["call_id"]))
@@ -309,17 +332,64 @@ class Relay:
         """Put one frame on the call's link; `raw` is the binary message it came as, if any."""
         link = self.link(call.link)
         now = self.clock()
-        outcome = link.send(now, payload_len)
+        key = self._next_key
+        self._next_key += 1
+        outcome = link.send(now, payload_len, key)
         wire = link.wire_bytes(payload_len)
         call.bytes_sent += wire
         if isinstance(tier, bool) or not isinstance(tier, int) or tier not in TIER_KBPS:
             tier = call.tier
-        self.windows[call.link].record(now, tier, payload_len, wire, outcome)
+        frame = self.windows[call.link].record(now, tier, payload_len, wire, outcome)
         if tier == 3 and call.tier == 3:
             call.tier3_bytes += payload_len
-        delay_s = max(0, outcome.t_ms - now) / 1000
+        pending = _Pending(peer, call, seq, msg, raw, msg.get("kind"), tier, outcome, frame)
+        self._pending[key] = pending
+        self._schedule(key, pending, now)
+
+    def _schedule(self, key: int, pending: _Pending, now: int) -> None:
+        if pending.handle is not None:
+            pending.handle.cancel()
+        delay_s = max(0, pending.outcome.t_ms - now) / 1000
         loop = asyncio.get_running_loop()
-        loop.call_later(delay_s, self._settle, peer, call, seq, msg, raw, outcome)
+        pending.handle = loop.call_later(delay_s, self._settle_key, key)
+
+    def _settle_key(self, key: int) -> None:
+        pending = self._pending.pop(key, None)
+        if pending is not None:
+            self._settle(pending)
+
+    def _drop_stale(self, call: Call, tier: int) -> None:
+        """A step down to `tier` was accepted: drop the call's queued audio of a lower tier number.
+
+        Frames that have not started on the wire go (ack `delivered:false`, counted in
+        `dropped_stale`); everything queued behind them on the link leaves earlier. Text frames
+        (`intro`, `utterance`) always stay (contract 4.2).
+        """
+        keys = {
+            k
+            for k, p in self._pending.items()
+            if p.call is call and p.kind == "audio" and p.tier < tier
+        }
+        if not keys:
+            return
+        now = self.clock()
+        dropped, earlier = self.link(call.link).drop_waiting(now, keys)
+        for key in dropped:
+            pending = self._pending.pop(key)
+            if pending.handle is not None:
+                pending.handle.cancel()
+            pending.outcome = Outcome(False, now, "stale")
+            pending.frame.delivered, pending.frame.stale = False, True
+            pending.frame.t_outcome_ms = now
+            self._settle(pending)
+        for key, ms in earlier.items():
+            pending = self._pending.get(key)
+            if pending is None:
+                continue
+            t_ms = max(now, round(pending.outcome.t_ms - ms))
+            pending.outcome = replace(pending.outcome, t_ms=t_ms)
+            pending.frame.t_outcome_ms = t_ms
+            self._schedule(key, pending, now)
 
     def _metrics(self, peer: Peer, msg: dict[str, Any]) -> None:
         """Keep the peer's last view of its calls for the monitor (4.5); not forwarded."""
@@ -328,20 +398,20 @@ class Relay:
             return
         self.peer_metrics[peer.name] = msg
 
-    def _settle(
-        self,
-        sender: Peer,
-        call: Call,
-        seq: Any,
-        msg: dict[str, Any],
-        raw: bytes | None,
-        outcome: Outcome,
-    ) -> None:
+    def _settle(self, pending: _Pending) -> None:
         """At delivery (or drop) time: forward the frame and ack the sender.
 
         A binary frame goes on unchanged to a callee that asked for binary frames, as JSON to
         any other; a JSON frame stays JSON.
         """
+        sender, call, seq, msg, raw = (
+            pending.sender,
+            pending.call,
+            pending.seq,
+            pending.msg,
+            pending.raw,
+        )
+        outcome = pending.outcome
         if outcome.delivered:
             call.delivered += 1
             dest = self.peers.get(call.other(sender.name))
@@ -350,6 +420,8 @@ class Relay:
                     dest.send(raw)
                 else:
                     dest.send({**msg, "t_recv_ms": outcome.t_ms})
+        elif outcome.reason == "stale":
+            call.dropped_stale += 1
         else:
             call.dropped += 1
         if self.peers.get(sender.name) is sender:
