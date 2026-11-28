@@ -187,3 +187,10 @@ def test_startup_key_warns_once_when_unset(caplog):
     assert [r.getMessage() for r in caplog.records] == [
         f"{KEY_ENV} is not set: frames cross the relay unsealed"
     ]
+
+
+def test_number_filter_still_masks_numbers_glued_to_a_word_or_dash():
+    """Skipping pair ids opens no gap: a number right after a letter, `_` or `-` is masked."""
+    for text in ("dial-05321112253", "TR05321112253", "id_05321112253", "num-+905321112253"):
+        assert "05321112253" not in logsafe._mask_all(text)
+        assert logsafe._mask_all(text).endswith("**53")

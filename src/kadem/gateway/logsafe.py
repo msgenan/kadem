@@ -8,8 +8,8 @@ logs a description of it:
   without the number; without the key it cannot be reversed by trying all numbers.
 - `describe_text` / `describe_audio`: length only (`42 chars`, `1.28 s`).
 - `NumberFilter`: a safety net that masks any phone-number-like digit run left in a record or its
-  traceback (seven or more digits, spaces, dashes or a leading `+` allowed between them, not
-  glued to a word or a dash before it, so a pair id like `a-153402-7f3c9a1e` stays readable).
+  traceback (seven or more digits, spaces, dashes or a leading `+` allowed between them). The
+  `-<HHMMSS>-<8 hex>` part of a pair id (#117) is skipped, so `a-153402-7f3c9a1e` stays readable.
   Attach it to a handler (`install`): a filter on a logger does not run for records of its child
   loggers.
 """
@@ -21,7 +21,8 @@ import hmac
 import logging
 import re
 
-_NUMBER = re.compile(r"(?<![\w-])\+?\d(?:[\s-]?\d){6,}")
+# A pair id's `-<HHMMSS>-<8 hex>` (group 1, kept as is) or a phone-number-like digit run (masked).
+_NUMBER = re.compile(r"(-\d{6}-[0-9a-f]{8})(?![0-9a-f])|\+?\d(?:[\s-]?\d){6,}")
 
 
 def mask_number(number: str) -> str:
@@ -75,4 +76,4 @@ def install(logger: logging.Logger | None = None) -> None:
 
 
 def _mask_all(text: str) -> str:
-    return _NUMBER.sub(lambda m: mask_number(m.group()), text)
+    return _NUMBER.sub(lambda m: m.group(1) or mask_number(m.group()), text)
