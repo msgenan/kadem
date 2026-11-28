@@ -24,21 +24,12 @@ ssh <kullanici>@<sunucu>
 curl -LsSf https://astral.sh/uv/install.sh | sh
 source ~/.local/bin/env
 
-# repo: main dalı. Repo özel olduğundan salt okunur bir deploy key gerekir (aşağıda).
-git clone git@github.com:msgenan/kadem.git ~/kadem
-cd ~/kadem
-uv sync --no-dev        # yalnız temel bağımlılıklar; model ekstraları sunucuya kurulmaz
+mkdir -p ~/kadem
 ```
 
-Deploy key: sunucuda `ssh-keygen -t ed25519 -f ~/.ssh/kadem_deploy -N ""`, açık anahtarı
-(`~/.ssh/kadem_deploy.pub`) GitHub'da repo ayarları > Deploy keys'e salt okunur ekleyin, sonra sunucuda
-`~/.ssh/config` içine:
-
-```
-Host github.com
-  IdentityFile ~/.ssh/kadem_deploy
-  IdentitiesOnly yes
-```
+Kod sunucuya GitHub'dan değil, Mac'ten gider: sunucuda GitHub kimliği yoktur. `main`'in temiz kopyası 5. bölümdeki
+komutla gönderilir (ilk kurulumda da aynı komut; servis henüz yoksa sondaki `restart` hata verir, sorun değil).
+Komut `uv sync --no-dev` ile yalnız temel bağımlılıkları kurar; model ekstraları sunucuya kurulmaz.
 
 ### Servis (systemd kullanıcı birimi)
 
@@ -114,11 +105,18 @@ uçları düşürür. Edge ve merkezi yeniden bağlanmaları için yeniden başl
 
 ## 5. Sunucuda main'i güncellemek
 
+Mac'te, repo kökünde (tek komut):
+
 ```sh
-ssh <kullanici>@<sunucu> 'cd ~/kadem && git pull --ff-only && ~/.local/bin/uv sync --no-dev && systemctl --user restart kadem-relay'
+git fetch origin && REV=$(git rev-parse origin/main) && git archive "$REV" | ssh <kullanici>@<sunucu> \
+  "cd ~/kadem && find . -mindepth 1 -maxdepth 1 ! -name .venv -exec rm -rf {} + && tar -x && echo $REV > REVISION \
+   && ~/.local/bin/uv sync --no-dev --frozen && systemctl --user restart kadem-relay"
 ```
 
-Sunucudaki kopya yalnız `main`'i izler; orada dal açılmaz, dosya düzenlenmez.
+- `git archive` yalnız git'teki dosyaları gönderir: `.env`, `recordings/`, `.venv` gibi yerel dosyalar gitmez.
+- Sunucuda `.venv` dışındaki her şey silinip yeniden açılır; `main`'den kaldırılan dosya sunucuda kalmaz.
+- Koşan sürüm: `ssh <kullanici>@<sunucu> cat ~/kadem/REVISION` (gönderilen `origin/main` commit kimliği).
+- Sunucudaki kopya yalnız `main`'dir; orada dosya düzenlenmez.
 
 ## 6. Saat kontrolü (her prova öncesi)
 
