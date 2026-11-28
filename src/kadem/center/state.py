@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from kadem.center import view
+from kadem.center.summary import Summarizer
 from kadem.codecs import anlam
 
 log = logging.getLogger("kadem.center")
@@ -85,13 +86,14 @@ def _merge_count(old: int | None, new: int | None) -> int | None:
 
 
 class CenterState:
-    def __init__(self) -> None:
+    def __init__(self, summarizer: Summarizer | None = None) -> None:
         self.reports: dict[str, Report] = {}
         self._tracks: dict[str, _CallTrack] = {}
         self.busy: dict[str, int] = {}
         self.busy_notices: list[view.BusyNotice] = []
         self.relay_connected = False
         self.live_sink: LiveSink | None = None
+        self.summarizer = summarizer or Summarizer()  # template only unless given a client
         self.version = 0
 
     def _changed(self) -> None:
@@ -130,7 +132,9 @@ class CenterState:
             self._changed()
 
     def tick(self, now_ms: int) -> None:
-        """Close Kadem-off first utterances that have gone quiet."""
+        """Close Kadem-off first utterances that have gone quiet; pick up finished summaries."""
+        if self.summarizer.take_fresh():
+            self._changed()
         for call_id, track in self._tracks.items():
             if track.first_info_done or track.last_audio_local is None:
                 continue
@@ -142,6 +146,7 @@ class CenterState:
         self._tracks.clear()
         self.busy.clear()
         self.busy_notices.clear()
+        self.summarizer.reset()
         self._changed()
 
     # --- message handlers ----------------------------------------------------------------------
@@ -274,10 +279,12 @@ class CenterState:
 
     def snapshot(self) -> dict[str, Any]:
         """Body of `GET /api/state` and `/ws/panel` pushes (contract 6.2)."""
+        incidents = view.incidents(self.reports.values())
+        self.summarizer.apply(incidents, self.reports)
         return {
             "links": self.link_counters(),
             "sides": view.side_counters(self.reports.values(), self.busy_notices),
-            "incidents": view.incidents(self.reports.values()),
+            "incidents": incidents,
             "reports": [asdict(r) for r in self.reports.values()],
             "relay": {"connected": self.relay_connected},
             "version": self.version,

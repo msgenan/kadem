@@ -87,6 +87,7 @@ def create_app(
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            state.summarizer.close()
 
     app = FastAPI(title="Kadem 112 center", lifespan=lifespan)
     app.state.center = state

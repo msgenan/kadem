@@ -195,6 +195,13 @@ Incident: id, lat, lon, report_ids, people, injured, trapped, hazards, priority,
     | `labels` | str[] | caller labels of the reports |
     | `tiers` | int[] | tiers the reports were on, sorted |
     | `text` | str | text of the earliest report that has text, cut at 160 characters |
+    | `summary` | str | 1-2 sentences on the incident plus one sentence (`Öncelik ...`) on why it has its priority |
+    | `summary_source` | `"template"` \| `"claude"` | who wrote `summary` |
+
+    `summary` (`kadem.center.summary`) is always present: a rule-based template from the fields above, replaced
+    by a Claude summary of the same data and the report texts once one has arrived (`ANTHROPIC_API_KEY` set).
+    Claude runs in the background, never delays the state, and does not change priority, merging or order; on
+    any failure the template stays.
 
     Sorted by side (`off`, then `on`), then `priority` descending, then `first_ms`.
   - `reports[]`, `relay`, `version` unchanged. All existing fields keep their name, type and meaning; the
