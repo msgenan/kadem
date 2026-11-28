@@ -36,6 +36,11 @@ uvx pre-commit install                 # commit öncesi kontroller (gitleaks kur
   `torch/lib` klasöründen alır ve torch yoksa açık bir hata verir.
 - Kullanıcı klasörü Türkçe karakterliyse (`C:\Users\salih adıgüzzel`) Piper'ın espeak-ng verisi 8.3 kısa yol
   ile açılır. Birimde 8.3 adları kapalıysa çalışmaz (günlükte uyarı çıkar); projeyi ASCII bir yola kur.
+- Kullanıcı klasörü adında Türkçe ya da başka ASCII dışı karakter varsa uv'nin Python kurulumu "Missing expected
+  target directory for Python minor version link" hatasıyla bozulur: `UV_PYTHON_INSTALL_DIR`'ı ASCII bir yola
+  ayarla, örneğin kalıcı olarak `setx UV_PYTHON_INSTALL_DIR C:\uv\python`.
+- faster-whisper'a dosya yolu değil 16 kHz float32 numpy dizisi verilir: PyAV 19'da `transcribe(yol)`
+  `metadata_errors` `TypeError`'ı verir.
 - Windows'ta PyTorch'ta Triton yoktur: Mimi CUDA'da `torch.compile` olmadan koşar (CUDA graph'lar açık,
   320 ms için encode + decode ~11 ms). Merkez açılışta Mimi'yi bir kez ısıtmalıdır (ilk çağrı ~300 ms).
 
