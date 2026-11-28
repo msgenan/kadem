@@ -4,69 +4,39 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kadem · canlı ölçüm</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/dashboard/tokens.css">
 <link rel="stylesheet" href="/dashboard/dashboard.css">
 </head>
 <body>
-<header class="top">
-  <h1 class="brand">
-    <svg class="mark" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h6v7h6v7h6"/></svg>
-    Kadem <span class="ctx">Dar hatta canlı ölçüm</span>
-  </h1>
-  <span class="spacer"></span>
-  <span id="conn" class="status" role="status">Ölçüm akışı: bağlanıyor</span>
-</header>
-<div id="banner" class="banner" role="alert" hidden></div>
-<main class="dirs" id="dirs">
-  <!-- one column per direction, filled from the template below -->
-</main>
-<p class="footnote">Sayılar codec veri hızıdır: yalnız yük baytları sayılır. Kademe 3 için sığan görüşme bir <b>tahmindir</b> (o hattaki ölçülen ortalama, yoksa 0,11 kbps).</p>
-
-<template id="dir-tpl">
-  <section class="dir" aria-labelledby="">
-    <div class="dir-head">
-      <h2 class="dir-name"></h2>
-      <span class="dir-peers"></span>
-      <span class="dir-verdict"></span>
+<div class="scene">
+  <header class="head">
+    <div class="art" aria-hidden="true"></div>
+    <div class="brandrow">
+      <h1 class="brand"><svg class="mark" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h6v7h6v7h6"/></svg>Kadem <span class="ctx">Dar hatta kesintisiz görüşme</span></h1>
+      <span class="spacer"></span>
+      <div class="op-chrome"><span class="status" id="status" role="status"></span><span id="tog"></span></div>
     </div>
-    <div class="stair idle" aria-hidden="true">
-      <i class="plate"></i>
-      <div class="step" data-t="1"><div class="k">Kademe 1</div><div class="l">Normal ses</div><div class="r num">Opus 6 kbps</div></div>
-      <div class="step" data-t="2"><div class="k">Kademe 2</div><div class="l">Yapay zekâ codec'i</div><div class="r num">Mimi 1,1 kbps</div></div>
-      <div class="step" data-t="3"><div class="k">Kademe 3</div><div class="l">Anlam paketi</div><div class="r num">Metin ~0,1 kbps</div></div>
-    </div>
-    <p class="sr-only tier-live" aria-live="polite"></p>
-    <div class="chart-wrap">
-      <div class="chart-head">
-        <h3>Son 60 saniye</h3>
-        <span class="legend"><i class="sw link"></i>Hat bandı <i class="sw tier"></i>Kadem'in kademesi</span>
-      </div>
-      <svg class="chart" role="img" aria-label="Son 60 saniyede hat bandı ve Kadem kademesi"></svg>
-      <div class="chart-note" hidden></div>
-    </div>
-    <dl class="figs">
-      <div class="fig"><dt>Hat bandı</dt><dd class="num" data-f="link">—</dd></div>
-      <div class="fig"><dt>Gönderim</dt><dd class="num" data-f="tx">—</dd></div>
-      <div class="fig minor"><dt>Son paket</dt><dd class="num" data-f="payload">—</dd></div>
-      <div class="fig minor"><dt>Gecikme</dt><dd class="num" data-f="delay">—</dd></div>
-      <div class="fig minor"><dt>Kayıp</dt><dd class="num" data-f="loss">—</dd></div>
-    </dl>
-    <div class="fits">
-      <h3 class="fits-title num">Bu hatta kaç görüşme sığar</h3>
-      <div class="fit-row" data-k="g711"><span class="fit-name">G.711<small>64 kbps</small></span><span class="fit-val"><span class="slots" aria-hidden="true"></span><b class="num">—</b></span></div>
-      <div class="fit-row" data-k="amr"><span class="fit-name">AMR<small>12,2 kbps</small></span><span class="fit-val"><span class="slots" aria-hidden="true"></span><b class="num">—</b></span></div>
-      <div class="fit-row kadem" data-k="kadem"><span class="fit-name">Kadem<small class="kadem-tier" hidden></small></span><span class="fit-val"><span class="slots" aria-hidden="true"></span><b class="num">—</b></span></div>
-      <p class="fit-more num"></p>
-    </div>
-    <div class="ctl" hidden>
-      <div class="presets" role="group"></div>
-      <label class="ctl-label">Hattı ayarla</label>
-      <input class="ctl-range" type="range" min="0" max="1000" step="1" value="1000">
-      <output class="ctl-val num">—</output>
-    </div>
+    <div class="hl"><span class="verdict" id="verdict"></span><span class="clock" id="clockbox"><span id="clock-l"></span><b id="clock"></b></span></div>
+  </header>
+  <div class="lanes" id="lanes"></div>
+  <section class="cap" aria-labelledby="cap-h">
+    <h2 id="cap-h">Hat bekleniyor</h2>
+    <div class="c"><span class="l"><span class="nm">Klasik telefon</span><span class="sub num">G.711 · 64 kbps</span></span><b class="num" data-c="g711"></b></div>
+    <div class="c"><span class="l"><span class="nm">Mobil ses</span><span class="sub num">AMR · 12,2 kbps</span></span><b class="num" data-c="amr"></b></div>
+    <div class="c k"><span class="l"><span class="nm">Kadem</span><span class="sub num" data-c="kt"></span></span><b class="num" data-c="kadem"></b></div>
+  </section>
+</div>
+<template id="tpl">
+  <section class="lane">
+    <div class="tierbox"><h2></h2><div class="tb"><span class="n num" data-f="n"></span><span class="tx2"><span class="nm" data-f="name"></span><span class="cd num" data-f="codec"></span></span></div></div>
+    <div class="viz"><svg class="band" role="img"></svg><svg class="trace" aria-hidden="true"></svg></div>
+    <div class="rate num"><div data-f="rate"></div><ol class="log" data-f="log" aria-label="Bu yöndeki son değişiklikler"></ol></div>
+    <div class="caption" data-f="cap" role="status"></div>
   </section>
 </template>
-
+<script src="/dashboard/dashboard-model.js"></script>
+<script src="/dashboard/dashboard-drawer.js"></script>
 <script src="/dashboard/dashboard.js"></script>
 </body>
 </html>

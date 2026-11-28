@@ -66,3 +66,26 @@
   --d-step: 700ms; /* the tier plate walking the stair on the live dashboard */
   --ease-step: cubic-bezier(0.65, 0, 0.35, 1);
 }
+
+/* Live dashboard (#149): one projected screen read from the back of a room. One type scale, one grid. */
+:root {
+  --ty-1: 24px;   /* floor: legends, codec, sub lines */
+  --ty-2: 32px;   /* labels, names */
+  --ty-3: 48px;   /* section title */
+  --ty-4: 96px;   /* verdict, clock, link rate, legacy counts */
+  --ty-5: 160px;  /* each direction's tier, Kadem's count */
+  --edge: 64px;   /* outer margin */
+  --gutter: 32px;
+  --lane-l: 520px; /* left column: direction, tier, name; the capacity title sits in it too */
+  --lane-r: 300px; /* right column: link rate and this direction's last changes */
+  --rail: 1px;
+  --drawer-w: 560px;
+  --bed: #fffcf5;  /* the link channel: brighter than paper so it reads as a thing */
+  --trace-zone: rgba(42, 36, 28, 0.05);
+  /* capacity strip: ink, with light versions of the comparison colours (contrast 6.7-13:1) */
+  --ink-panel: #2a241c;
+  --on-ink-text: #f4ede0;
+  --on-ink-text-2: #cbbfa9;
+  --on-ink-accent: #93b5e9;
+  --on-ink-off: #dc9f6d;
+}

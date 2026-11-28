@@ -1,4 +1,5 @@
 import base64
+import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -7,7 +8,7 @@ from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
-from kadem.relay.server import Call, Relay, create_app
+from kadem.relay.server import DASHBOARD_ASSETS, WEB_DIR, Call, Relay, create_app
 
 
 @pytest.fixture
@@ -275,9 +276,26 @@ def test_dashboard_is_served(client: TestClient) -> None:
     page = client.get("/dashboard")
     assert page.status_code == 200
     assert "Kadem · canlı ölçüm" in page.text
-    for name in ("dashboard.js", "dashboard.css", "tokens.css"):
-        assert client.get(f"/dashboard/{name}").status_code == 200
+    for name in DASHBOARD_ASSETS:
+        assert client.get(f"/dashboard/{name}").status_code == 200, name
+    assert client.get("/dashboard/dashboard-terraces.webp").headers["content-type"] == "image/webp"
+    assert client.get("/dashboard/dashboard-tier-1.svg").headers["content-type"] == "image/svg+xml"
     assert client.get("/dashboard/server.py").status_code == 404
+    assert client.get("/dashboard/index.html").status_code == 404
+
+
+def test_dashboard_references_only_served_files() -> None:
+    """Every /dashboard/<name> the page, its styles and scripts ask for is on the list, and
+    nothing on the list is a large file: the page runs offline from the repo (#149)."""
+    asked: set[str] = set()
+    for name in ("dashboard.html", *DASHBOARD_ASSETS):
+        if name.endswith((".html", ".css", ".js")):
+            text = (WEB_DIR / name).read_text("utf-8")
+            asked |= set(re.findall(r"/dashboard/([\w.-]+?)(?=[\"'`)])", text))
+    asked |= {f"dashboard-tier-{t}.svg" for t in (1, 2, 3)}  # dashboard.js builds these names
+    assert asked <= set(DASHBOARD_ASSETS)
+    for name in DASHBOARD_ASSETS:
+        assert (WEB_DIR / name).stat().st_size < 300_000, name
 
 
 # --- contract v2: window, fits, peers and the metrics message (4.4, 4.5) ------------------------
