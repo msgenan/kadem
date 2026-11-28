@@ -70,6 +70,10 @@ class SelectConfig:
     # (6 / 12 kbps is ~0.52 of the payload, ~0.59 sealed): skip the floor, go straight to tier 2.
     floor_share: float = 0.55
     sharp_ms: float = 100.0  # ... once the newest deliveries wait this long (not just jitter)
+    wide_hold_ms: int = 20000  # floor good this long before widening (hysteresis: > up_hold_ms)
+    wide_hold_max_ms: int = 240_000  # x4 per failed widening, reset only by a proven one
+    drain_carry: float = 1.0  # after a narrowing: delivering at least the send rate drains
+    widen_carry: float = 0.95  # an unproven widening that the link carries less of has failed
 
 
 def verdict(s: Sample, cfg: SelectConfig) -> Verdict:
@@ -92,11 +96,16 @@ def verdict(s: Sample, cfg: SelectConfig) -> Verdict:
     return "ok"
 
 
-def sharp(s: Sample, cfg: SelectConfig) -> bool:
-    """A sharp drop: a queue has started and the link carries under `floor_share` of the rate."""
+def _queue_under(s: Sample, cfg: SelectConfig, share: float) -> bool:
+    """A queue has started and the link carries under `share` of the send rate."""
     if s.carry is None or s.recent_ms is None:
         return False
-    return s.carry < cfg.floor_share and s.recent_ms >= cfg.sharp_ms
+    return s.carry < share and s.recent_ms >= cfg.sharp_ms
+
+
+def sharp(s: Sample, cfg: SelectConfig) -> bool:
+    """A sharp drop: the link carries under `floor_share` of the wide rate (the floor's share)."""
+    return _queue_under(s, cfg, cfg.floor_share)
 
 
 class TierSelector:
@@ -120,6 +129,9 @@ class TierSelector:
         self._pending_ms = 0
         self._calm_ms = now_ms  # last time the link was not good
         self._up_ms: int | None = None  # when the last up-step was granted, until proven
+        self.wide_hold_ms = self.cfg.wide_hold_ms
+        self._widened_ms: int | None = None  # the last widening, until proven
+        self._probe_queue = False  # on the floor after a narrowing: the wide queue still drains
 
     @property
     def window_ms(self) -> int:
@@ -147,10 +159,22 @@ class TierSelector:
             self._calm_ms = now_ms
         if v == "good" and self._up_ms is not None and now_ms - self._calm_ms >= cfg.probe_ms:
             self.hold_ms, self._up_ms = cfg.up_hold_ms, None  # the last up-step held
+        if v == "good" and self._widened_ms is not None and now_ms - self._calm_ms >= cfg.probe_ms:
+            self.wide_hold_ms, self._widened_ms = cfg.wide_hold_ms, None  # the widening held
+        if v == "good":
+            self._probe_queue = False
         settled = now_ms - self.changed_ms >= cfg.settle_ms
         # A widening not proven yet goes back to the floor it came from: that one fit.
-        if self.wide and settled and self._up_ms is None and sharp(s, cfg):
+        if self.wide and settled and self._widened_ms is None and sharp(s, cfg):
             return self._ask(self.tier + 1, now_ms)  # the floor would not fit either
+        # After a narrowing the floor drains the queue the wide rate left: no step down while
+        # the link delivers at least what is sent and nothing is lost.
+        draining = self._probe_queue and s.carry is not None and s.carry >= cfg.drain_carry
+        if v == "bad" and draining and s.tail_lost < cfg.tail_lost_bad:
+            v = "ok"
+        # A widening still on probation fails as soon as a queue starts building under it.
+        if self.wide and self._widened_ms is not None and _queue_under(s, cfg, cfg.widen_carry):
+            v = "bad"
         if v == "bad" and self.tier < BOTTOM and settled:
             if self.wide:
                 self._step_rate(False, now_ms)  # a mild narrowing: try the floor first
@@ -158,7 +182,7 @@ class TierSelector:
             return self._ask(self.tier + 1, now_ms)
         floor = self.wide_step and self.tier == TOP and not self.wide
         calm_ms = now_ms - max(self.changed_ms, self._calm_ms)
-        if (self.tier > TOP or floor) and calm_ms >= self.hold_ms:
+        if (self.tier > TOP or floor) and calm_ms >= (self.wide_hold_ms if floor else self.hold_ms):
             if floor:
                 self._step_rate(True, now_ms)
                 return None
@@ -167,9 +191,10 @@ class TierSelector:
 
     def _step_rate(self, wide: bool, now_ms: int) -> None:
         """Move within tier 1 (no relay message); bookkept like a granted tier change."""
-        if not wide and self._up_ms is not None:
-            self._back_off()  # narrowed again before the last widening was proven
-        self._up_ms = now_ms if wide else None
+        if not wide and self._widened_ms is not None:  # narrowed before the widening was proven
+            self.wide_hold_ms = min(self.wide_hold_ms * 4, self.cfg.wide_hold_max_ms)
+        self._probe_queue = not wide
+        self._widened_ms = now_ms if wide else None
         self.wide, self._rate_ms = wide, now_ms
         self.changed_ms = self._calm_ms = now_ms
 
@@ -188,6 +213,7 @@ class TierSelector:
         self._up_ms = now_ms if tier < self.tier else None
         if tier != self.tier:  # into tier 1 at the floor rate; the wide step follows a hold
             self.wide, self._rate_ms = False, None
+            self._widened_ms, self._probe_queue = None, False
         self.tier, self.pending = tier, None
         self.changed_ms = self._calm_ms = now_ms
 

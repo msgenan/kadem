@@ -1,9 +1,10 @@
 """Tier 1 codec: Opus over PyAV (contract sections 2 and 3).
 
-Audio is PCM s16le, mono, 24 kHz, 20 ms packets (480 samples). Opus runs at 6 kbps (`BITRATE`, the
-floor that admission reserves) or, in the gateway while the link is wide, 12 kbps (`WIDE_BITRATE`,
-contract 8.4). One contract frame payload is 3 packets (60 ms), each prefixed by its length as one
-unsigned byte. The decoder reads the rate from each packet, so it needs no setting.
+Audio is PCM s16le, mono, 24 kHz, 20 ms packets (480 samples). Opus runs at 6 kbps (`BITRATE`,
+the floor that admission reserves, the default everywhere) or, in a gateway started with an
+optional wide rate, e.g. 12 kbps (`WIDE_BITRATE`, contract 8.4). One contract frame payload is
+3 packets (60 ms), each prefixed by its length as one unsigned byte. The decoder reads the rate
+from each packet, so it needs no setting.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ PACKET_SAMPLES = 480  # 20 ms
 PACKET_BYTES_PCM = PACKET_SAMPLES * 2
 PACKETS_PER_FRAME = 3
 BITRATE = 6_000  # tier-1 floor (contract 3)
-WIDE_BITRATE = 12_000  # tier 1 while the link is wide (gateway, contract 8.4)
+WIDE_BITRATE = 12_000  # the usual optional wide rate (gateway, contract 8.4; off by default)
 
 
 def pack_frame(packets: list[bytes]) -> bytes:

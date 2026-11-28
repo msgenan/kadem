@@ -839,7 +839,7 @@ async def test_a_narrowing_without_a_pause_lets_tier2_follow(relay: MemoryRelay)
 
 
 async def test_up_from_tier2_lands_on_the_floor_then_widens(relay: MemoryRelay) -> None:
-    cfg = SelectConfig(settle_ms=0, min_frames=3, tail_lost_bad=3, up_hold_ms=300)
+    cfg = SelectConfig(settle_ms=0, min_frames=3, tail_lost_bad=3, up_hold_ms=300, wide_hold_ms=300)
     r = await rig(relay, opus_wide_bps=WIDE_BITRATE, select=cfg)
     await until(lambda: r.leg.state == "connected")
     relay.drop = True

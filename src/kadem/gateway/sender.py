@@ -21,11 +21,12 @@ edge does for a browser caller, with the phone leg as the microphone and no push
   `call_id`. Kadem off stays in tier 1 and a full line ends the leg as `busy`. Back up from tier 3,
   audio starts with the next utterance: the one being spoken goes as text only, so the far side
   neither hears half of it nor hears it twice.
-- **Tier-1 rate** (contract 8.4, #155): with Kadem on, tier 1 starts at 12 kbps (`opus_wide_bps`)
-  and a mildly bad link first narrows it to the 6 kbps floor before tier 2 (a sharp drop skips
-  the floor, `tier_select.sharp`); the selector widens it again
-  after the usual hold. The new rate starts at the next pause between utterances with a new
-  encoder. Back up from tier 2 the call lands on the floor. Kadem off stays at 6 kbps.
+- **Tier-1 rate** (contract 8.4, #155): 6 kbps by default. With an optional wide rate
+  (`opus_wide_bps` above 6000) and Kadem on, tier 1 starts at that rate and a mildly bad link first
+  narrows it to the 6 kbps floor before tier 2 (a sharp drop skips the floor, `tier_select.sharp`);
+  the selector widens it again after its hold. The new rate starts at the next pause between
+  utterances with a new encoder. Back up from tier 2 the call lands on the floor. Kadem off stays
+  at 6 kbps.
 - **Mimi**: the tier-2 encoder takes its own model from the gateway's `MimiPool` and gives it back
   when the leg goes up to tier 1 or ends. Through tier 3 it keeps the model, so a return to tier 2
   goes on with the stream the far decoder is in (the far side resets its decoder only after tier-1
@@ -65,7 +66,6 @@ from kadem.codecs.opus import (
     BITRATE,
     PACKET_BYTES_PCM,
     PACKETS_PER_FRAME,
-    WIDE_BITRATE,
     OpusEncoder,
 )
 from kadem.codecs.telephony import PHONE_FRAME_S, PHONE_SAMPLE_RATE, StreamResampler
@@ -161,7 +161,7 @@ class SenderLeg:
         monotonic: Callable[[], float] = time.monotonic,
         send_bytes: SendBytes | None = None,
         seal_key: bytes | None = None,
-        opus_wide_bps: int = WIDE_BITRATE,
+        opus_wide_bps: int = BITRATE,  # the floor: no wide step (owner decision C, #160)
     ) -> None:
         self._send = send
         self._send_bytes = send_bytes

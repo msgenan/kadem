@@ -5,8 +5,8 @@ other one `meet` (its phone waits for the far side), unless `--mode` says otherw
 default to the gateway names, so `--name a --peer-to b` dials extension `b` at gateway B, which
 serves extension `b`. The relay comes from `KADEM_RELAY_URL`, the AudioSocket port from
 `KADEM_GATEWAY_AUDIO_PORT` (default 9092; a second gateway on the same machine uses 9093).
-Tier 1's wide Opus rate (contract 8.4) comes from `--opus-wide-kbps` or `KADEM_OPUS_WIDE_KBPS`
-(default 12; 6 or less keeps tier 1 at its 6 kbps floor), so a round can compare 12 with 16.
+Tier 1 is 6 kbps. An optional wide Opus rate (contract 8.4) comes from `--opus-wide-kbps` or
+`KADEM_OPUS_WIDE_KBPS` (default 6: off), so a round can compare 12 with 16.
 
 Try it without a PBX (two terminals per gateway, one for the fake phone):
   uv run python -m kadem.relay
@@ -24,7 +24,7 @@ import contextlib
 import logging
 import os
 
-from kadem.codecs.opus import WIDE_BITRATE
+from kadem.codecs.opus import BITRATE
 from kadem.gateway import audiosocket
 from kadem.gateway.app import Gateway, GatewayConfig
 from kadem.gateway.mimi_pool import DEFAULT_STREAMS, MimiPool
@@ -52,8 +52,8 @@ def parse_config(argv: list[str] | None = None) -> tuple[GatewayConfig, argparse
     parser.add_argument(
         "--opus-wide-kbps",
         type=float,
-        default=float(os.environ.get("KADEM_OPUS_WIDE_KBPS") or WIDE_BITRATE / 1000),
-        help="tier 1 while the link is wide (default: KADEM_OPUS_WIDE_KBPS or 12)",
+        default=float(os.environ.get("KADEM_OPUS_WIDE_KBPS") or BITRATE / 1000),
+        help="optional wide tier-1 rate, e.g. 12 or 16 (default: KADEM_OPUS_WIDE_KBPS or 6: off)",
     )
     args = parser.parse_args(argv)
     if args.name == args.peer_to:

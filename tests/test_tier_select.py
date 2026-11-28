@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import heapq
 import itertools
 import random
@@ -215,18 +216,18 @@ def test_floor_widens_after_the_hold_and_a_failed_widening_backs_off() -> None:
     sel.accepted(1, CFG.up_hold_ms)
     assert not sel.wide  # up from tier 2: the floor first
     t = CFG.up_hold_ms
-    assert sel.decide(GOOD, t + CFG.up_hold_ms - 1) is None
-    assert sel.decide(GOOD, t + CFG.up_hold_ms) is None and sel.wide  # widen, no relay message
-    t += CFG.up_hold_ms
+    assert sel.decide(GOOD, t + CFG.wide_hold_ms - 1) is None
+    assert sel.decide(GOOD, t + CFG.wide_hold_ms) is None and sel.wide  # widen, no relay message
+    t += CFG.wide_hold_ms
     sel.rate_applied(t + 100)
     # A widening waiting for its pause can be taken back at once (the floor is still on the wire);
-    # the widening was not proven yet, so the hold doubles.
+    # the widening was not proven yet, so its hold grows x4.
     assert sel.decide(BAD, t + 100 + CFG.settle_ms) is None and not sel.wide
-    assert sel.hold_ms == 2 * CFG.up_hold_ms
+    assert sel.wide_hold_ms == 4 * CFG.wide_hold_ms
     t2 = t + 100 + CFG.settle_ms
     sel.rate_applied(t2)
-    assert sel.decide(GOOD, t2 + CFG.up_hold_ms) is None and not sel.wide
-    assert sel.decide(GOOD, t2 + 2 * CFG.up_hold_ms) is None and sel.wide
+    assert sel.decide(GOOD, t2 + CFG.wide_hold_ms) is None and not sel.wide
+    assert sel.decide(GOOD, t2 + 4 * CFG.wide_hold_ms) is None and sel.wide
 
 
 SHARP = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=300, trend_ms=100, carry=0.3,
@@ -259,8 +260,8 @@ def test_a_failed_widening_goes_back_to_the_floor_even_on_a_sharp_drop() -> None
     assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide
     t = CFG.settle_ms
     sel.rate_applied(t)
-    assert sel.decide(GOOD, t + CFG.up_hold_ms) is None and sel.wide  # widen, not proven yet
-    t += CFG.up_hold_ms
+    assert sel.decide(GOOD, t + CFG.wide_hold_ms) is None and sel.wide  # widen, not proven yet
+    t += CFG.wide_hold_ms
     sel.rate_applied(t)
     assert sel.decide(SHARP, t + CFG.settle_ms) is None and not sel.wide  # the floor fit before
 
@@ -310,6 +311,7 @@ class Call:
         self.wide, self.pause_ms = wide, pause_ms
         self.sent_wide = self.sel.wide
         self.rates: list[tuple[int, bool]] = []  # (time, wide) when a rate step started
+        self.lost_text = 0
         self.now = self.seq = 0
         self.acks: list[tuple[int, int, bool]] = []
         self.next_audio = self.next_text = 0
@@ -319,10 +321,11 @@ class Call:
     def tier(self) -> int:
         return self.sel.tier
 
-    def _send(self, nbytes: int) -> None:
+    def _send(self, nbytes: int, text: bool = False) -> None:
         self.seq += 1
         self.meter.sent(self.seq, self.now, nbytes)
         out = self.link.send(self.now, nbytes)
+        self.lost_text += text and not out.delivered
         late = self._jitter.randint(0, self.jitter_ms) if self.jitter_ms else 0
         heapq.heappush(self.acks, (max(out.t_ms + late, self.now), self.seq, out.delivered))
 
@@ -350,7 +353,7 @@ class Call:
                 self._send(nbytes)
                 self.next_audio = self.now + every
             if self.now >= self.next_text:
-                self._send(TEXT_BYTES)
+                self._send(TEXT_BYTES, text=True)
                 self.next_text = self.now + TEXT_EVERY_MS
             if self.now % DECIDE_MS == 0:
                 sample = self.meter.sample(self.now, self.sel.changed_ms, self.sel.window_ms)
@@ -539,22 +542,22 @@ def test_a_sharp_drop_skips_the_floor_and_reaches_tier2_no_later_than_one_rate()
     assert call.changes[0][0] <= one_rate.changes[0][0]
     call.set_kbps(64.0)
     back = call.now
-    call.run(back + 3 * CFG.up_hold_ms + 2000)
-    assert call.tier == 1 and call.sent_wide  # tier 2 -> floor -> wide, one hold each
+    call.run(back + 2 * CFG.up_hold_ms + CFG.wide_hold_ms + 2000)
+    assert call.tier == 1 and call.sent_wide  # tier 2 -> floor -> wide, each after its hold
     ((t_up, _),) = [(t, tier) for t, tier in call.changes if t > back]
     ((t_wide, _),) = [(t, w) for t, w in call.rates if t > back]
-    assert t_wide - t_up >= CFG.up_hold_ms
+    assert t_wide - t_up >= CFG.wide_hold_ms
 
 
-def test_stage_ladder_10_then_3_kbps_steps_wide_floor_tier2() -> None:
+def test_10_then_3_kbps_steps_wide_floor_tier2() -> None:
     call = Call(wide=WIDE)
     call.run(5000)
-    call.set_kbps(10.0)  # scripts/stage_link.py's second step
-    call.run(25_000)
+    call.set_kbps(10.0)  # a mild narrowing: 12.4 kbps no longer fits, 6.4 does
+    call.run(15_000)
     assert call.changes == [] and not call.sent_wide
-    call.set_kbps(3.0)
-    call.run(35_000)
-    assert [t for _, t in call.changes] == [2] and call.changes[0][0] - 25_000 <= 2000
+    call.set_kbps(3.0)  # from the floor, as without the wide step
+    call.run(25_000)
+    assert [t for _, t in call.changes] == [2] and call.changes[0][0] - 15_000 <= 2000
 
 
 @pytest.mark.parametrize("seed", [0, 1, 2])
@@ -562,3 +565,50 @@ def test_delivery_jitter_is_not_a_sharp_drop(seed: int) -> None:
     call = Call(seed=seed, jitter_ms=200, wide=WIDE)
     call.run(120_000)
     assert call.changes == [] and call.rates == []
+
+
+@pytest.mark.parametrize("kbps", [7.0, 7.3, 7.6])
+def test_a_link_between_the_rates_does_not_oscillate(kbps: float) -> None:
+    # #160 review: 6.8-7.6 kbps cycled 12 -> 6 -> 2 -> 1 -> 12 every ~31 s (19-21 tier changes and
+    # lost text in 300 s). The floor now drains the wide rate's queue in place, and widening has
+    # its own hold that grows x4 per failed try.
+    call = Call(wide=WIDE)
+    call.run(5000)
+    call.set_kbps(kbps)
+    call.run(305_000)
+    assert len(call.changes) <= 2 and call.lost_text == 0
+    assert sum(1 for _, wide in call.rates if wide) <= 3
+
+
+def test_failed_widenings_back_off_x4_and_a_proven_one_resets() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide
+    t = CFG.settle_ms
+    sel.rate_applied(t)
+    assert sel.wide_hold_ms == CFG.wide_hold_ms  # the call's start at 12 kbps was no widening
+    assert sel.decide(GOOD, t + CFG.wide_hold_ms - 1) is None and not sel.wide
+    assert sel.decide(GOOD, t + CFG.wide_hold_ms) is None and sel.wide
+    t += CFG.wide_hold_ms
+    sel.rate_applied(t)
+    assert sel.decide(MILD, t + CFG.settle_ms) is None and not sel.wide  # a queue under the try
+    assert sel.wide_hold_ms == 4 * CFG.wide_hold_ms
+    t += CFG.settle_ms
+    sel.rate_applied(t)
+    assert sel.decide(GOOD, t + 4 * CFG.wide_hold_ms) is None and sel.wide
+    t += 4 * CFG.wide_hold_ms
+    sel.rate_applied(t)
+    sel.decide(GOOD, t + CFG.probe_ms)  # this one held
+    assert sel.wide_hold_ms == CFG.wide_hold_ms
+
+
+def test_the_floor_drains_a_narrowing_queue_in_place() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide
+    sel.rate_applied(CFG.settle_ms)
+    t = 2 * CFG.settle_ms
+    queued = Sample(frames=20, delivered=20, delay_ms=900, recent_ms=900, trend_ms=0, carry=1.05,
+                    tail_frames=100)  # fmt: skip
+    assert verdict(queued, CFG) == "bad"
+    assert sel.decide(queued, t) is None and sel.tier == 1  # draining: stay on the floor
+    worse = dataclasses.replace(queued, carry=0.7)
+    assert sel.decide(worse, t + 250) == 2  # not draining: the link narrowed again

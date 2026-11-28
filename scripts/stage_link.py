@@ -1,13 +1,11 @@
-"""Issue #108: drive relay links on a timeline for stage scene 1 (tier 1 at 12 -> 6 kbps -> 2 -> 3
--> 2 -> 1).
+"""Issue #108: drive relay links on a timeline for stage scene 1 (tier 1 -> 2 -> 3 -> 2 -> 1).
 
 Each step sets links with `PUT /api/links/{name}` (contract 4.4), then waits its duration.
 Press Enter to jump to the next step early; with `--manual` a step lasts until Enter is pressed.
 
 The schedule comes from `--steps` (`seconds:kbps[:loss_pct[:latency_ms]]`, comma separated), from a
 JSON file (`--schedule`, a list of `{"süre_s", "link_kbps", "loss"?, "latency_ms"?}`; `sure_s` also
-works), or defaults to 64 -> 10 -> 3 -> 0.6 -> 3 -> 64 kbps, 20 s each (10 kbps: tier 1 steps from
-12 to 6 kbps and stays in tier 1, #155). The relay address comes from
+works), or defaults to 64 -> 3 -> 0.6 -> 3 -> 64 kbps, 20 s each. The relay address comes from
 `KADEM_RELAY_URL` (a `ws://` URL is turned into `http://`) unless `--relay` is given.
 
 A field a step leaves out keeps its previous value on the relay (a 5 % loss from a rehearsal would
@@ -40,8 +38,7 @@ DEFAULT_LINKS = ("a-b", "b-a")
 DEFAULT_LOSS_PCT = 0
 DEFAULT_LATENCY_MS = 20  # stage value (#144), also the relay's default since #155 (contract 4.4)
 DEFAULT_STEPS = ",".join(
-    f"20:{kbps}:{DEFAULT_LOSS_PCT}:{DEFAULT_LATENCY_MS}"
-    for kbps in ("64", "10", "3", "0.6", "3", "64")
+    f"20:{kbps}:{DEFAULT_LOSS_PCT}:{DEFAULT_LATENCY_MS}" for kbps in ("64", "3", "0.6", "3", "64")
 )
 HTTP_TIMEOUT_S = 5.0
 
