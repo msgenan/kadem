@@ -17,7 +17,9 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=int(os.environ.get("KADEM_EDGE_PORT", "8700")))
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
-    uvicorn.run(create_app(peer=args.peer, link=args.link), host=args.host, port=args.port)
+    uvicorn.run(
+        create_app(peer=args.peer, link=args.link, warm_up=True), host=args.host, port=args.port
+    )
 
 
 if __name__ == "__main__":
