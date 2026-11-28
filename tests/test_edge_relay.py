@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import threading
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -19,6 +20,7 @@ from kadem.codecs.anlam import Location
 from kadem.codecs.neural import PAYLOAD_BYTES_PCM
 from kadem.codecs.opus import SAMPLE_RATE, OpusDecoder, OpusEncoder
 from kadem.codecs.stt import Transcriber, Transcript, Word
+from kadem.edge import app as edge_app
 from kadem.edge import meaning
 from kadem.edge import relay_client as rc
 from kadem.edge.app import FRAME_PCM_BYTES, CallState, EdgeSession, create_app, default_encoder
@@ -248,6 +250,33 @@ def test_browser_garbage_keeps_the_socket_open() -> None:
         ws.send_json({"type": "call", "kadem": False})
         status = ws.receive_json()
         assert status["state"] == "error" and status["relay"] is False
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_page_hears_when_the_models_are_warm(monkeypatch: pytest.MonkeyPatch, ok: bool) -> None:
+    gate = threading.Event()
+
+    def warm_mimi() -> None:
+        assert gate.wait(5)
+        if not ok:
+            raise RuntimeError("no moshi")
+
+    async def no_whisper(_: meaning.TextChannel) -> None:
+        return None
+
+    monkeypatch.setattr(edge_app, "_warm_mimi", warm_mimi)
+    monkeypatch.setattr(meaning.TextChannel, "warm_up", no_whisper)
+    app = create_app(relay_url="ws://127.0.0.1:9", warm_up=True)
+    with TestClient(app) as client, client.websocket_connect("/ws/caller") as ws:
+        assert ws.receive_json()["warm"] == "warming"
+        gate.set()
+        assert ws.receive_json()["warm"] == ("ready" if ok else "failed")
+
+
+def test_without_warm_up_the_page_starts_ready() -> None:
+    client = TestClient(create_app(relay_url="ws://127.0.0.1:9"))
+    with client.websocket_connect("/ws/caller") as ws:
+        assert ws.receive_json()["warm"] == "ready"
 
 
 async def test_unreachable_relay_is_an_error() -> None:

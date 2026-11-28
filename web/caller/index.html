@@ -7,7 +7,8 @@
 <link rel="stylesheet" href="/static/tokens.css">
 <style>
   /* Values come from tokens.css. Layout: call controls on the left; on the right what the jury reads
-     first, the tier stair, the link graph and what was sent. One column below 1200 px. */
+     first, the tier stair, the link graph and what was sent. Two columns down to 1200 px wide,
+     compact below 960 px high (MacBook browser, about 1512x850); one column below 1200 px. */
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body { background: var(--bg); color: var(--text); font: var(--t-sm)/1.4 var(--font-ui); display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; }
@@ -20,25 +21,24 @@
   header { height: 64px; flex: none; display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s6); border-bottom: 1px solid var(--line); }
   header h1 { margin: 0; display: flex; align-items: center; gap: var(--s3); font-size: var(--t-lg); font-weight: 600; }
   header h1 svg { color: var(--accent); }
-  header .sub { font-size: var(--t-md); color: var(--text-2); }
+  header .sub { font-size: var(--t-md); color: var(--text-2); font-weight: 400; }
   #conn { margin-left: auto; display: flex; align-items: center; gap: var(--s2); color: var(--danger); font-size: var(--t-sm); }
   #conn i { width: 10px; height: 10px; border-radius: var(--r-full); background: var(--danger); display: inline-block; }
   #conn.on { color: var(--text-2); }
   #conn.on i { background: var(--ok); }
 
-  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 480px minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); column-gap: var(--s8); padding: var(--s6); }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 460px minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); column-gap: var(--s8); padding: var(--s6); }
   h2 { margin: 0; font-size: var(--t-md); font-weight: 600; color: var(--text); }
 
-  /* ---- left: the call, one group of controls */
+  /* ---- left: the call, one group of controls; the push-to-talk pad takes the rest of the height */
   .call { grid-column: 1; grid-row: 1 / -1; min-height: 0; display: flex; flex-direction: column; gap: var(--s5);
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s6); }
   .state { display: flex; align-items: baseline; gap: var(--s3); }
   .state b { font-family: var(--font-fig); font-size: var(--t-3xl); font-weight: 600; line-height: 1; }
   .state .cid { margin-left: auto; color: var(--muted); font-size: var(--t-sm); }
-  .hint { color: var(--text-2); font-size: var(--t-md); margin: 0; min-height: 1.4em; }
-  [data-state="connected"] .state b { color: var(--text); }
+  .hint { color: var(--text-2); font-size: var(--t-md); margin: var(--s2) 0 0; min-height: 1.4em; }
   [data-state="busy"] .state b, [data-state="error"] .state b { color: var(--danger); }
-  [data-state="calling"] .state b { color: var(--warn); }
+  [data-state="calling"] .state b, [data-warm="warming"] .state b { color: var(--warn); }
 
   .switch-row { display: flex; flex-direction: column; gap: var(--s2); padding-top: var(--s5); border-top: 1px solid var(--line); }
   .switch { display: inline-flex; align-items: center; gap: var(--s3); border: 0; background: none; padding: 0; align-self: flex-start; }
@@ -48,64 +48,92 @@
     transition: transform var(--d-mid) var(--ease), background-color var(--d-fast) var(--ease); }
   .switch[aria-checked="true"] .track { background: var(--accent); border-color: var(--accent); }
   .switch[aria-checked="true"] .track::after { transform: translateX(24px); background: var(--ink-on-color); }
-  .switch:disabled { opacity: .6; }
-  .switch .lbl { font-size: var(--t-lg); font-weight: 600; }
+  .switch .lbl { font-size: var(--t-lg); font-weight: 600; color: var(--text); }
+  .switch[aria-checked="false"] .lbl { color: var(--text-2); }
+  /* locked during a call: the label stays readable, only the track says it cannot move */
+  .switch:disabled .track { opacity: .7; }
   .switch-note { color: var(--muted); font-size: var(--t-sm); margin: 0; }
 
-  #dial { display: flex; align-items: center; justify-content: center; gap: var(--s3); height: 64px; border-radius: var(--r-md);
-    border: 1px solid var(--text); background: var(--text); color: var(--ink-on-color); font-size: var(--t-lg); font-weight: 600;
-    transition: background-color var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease); }
+  #dial { flex: none; display: flex; align-items: center; justify-content: center; gap: var(--s3); height: 64px; border-radius: var(--r-md);
+    border: 0; background: var(--text); color: var(--ink-on-color); font-size: var(--t-lg); font-weight: 600;
+    transition: background-color var(--d-fast) var(--ease); }
   #dial::before { content: ""; width: 24px; height: 24px; background: currentColor; flex: none;
     -webkit-mask: var(--ic-phone) center / contain no-repeat; mask: var(--ic-phone) center / contain no-repeat; }
-  #dial.hang { background: var(--danger-strong); border-color: var(--danger-strong); color: var(--on-danger); }
+  #dial.hang { background: var(--danger-strong); color: var(--on-danger); }
   #dial.hang::before { -webkit-mask-image: var(--ic-phone-off); mask-image: var(--ic-phone-off); }
   #dial:active { transform: scale(.98); }
-  #dial.hang:focus-visible { outline-color: var(--text); }
+  #dial.hang:focus-visible { outline-color: var(--danger); }
 
-  .ptt-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s4); padding-top: var(--s5); border-top: 1px solid var(--line); }
-  #ptt { width: 200px; height: 200px; border-radius: var(--r-full); border: 2px solid var(--accent); background: var(--raised); color: var(--text);
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2); font-size: var(--t-lg); font-weight: 600;
+  #ptt { flex: 1; min-height: 168px; width: 100%; position: relative; border-radius: var(--r-lg);
+    border: 2px solid var(--accent); background: var(--raised); color: var(--text);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2); padding: var(--s5) var(--s5) var(--s8);
     touch-action: none; user-select: none; -webkit-user-select: none;
     transition: transform 80ms var(--ease), background-color var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease); }
   #ptt svg { color: var(--accent); }
-  #ptt:disabled { border-color: var(--line-strong); color: var(--muted); background: transparent; }
+  #ptt .pl { font-size: var(--t-xl); font-weight: 600; line-height: 1.1; }
+  #ptt .ptt-note { color: var(--muted); font-size: var(--t-sm); font-weight: 400; }
+  #ptt .meter { position: absolute; left: var(--s5); right: var(--s5); bottom: var(--s4); height: 6px; border-radius: var(--r-full); background: var(--line); overflow: hidden; }
+  #ptt .meter span { display: block; height: 100%; width: 0; background: var(--ok); transition: width 60ms linear; }
+  #ptt:disabled { border: 2px dashed var(--line-strong); color: var(--muted); background: transparent; }
   #ptt:disabled svg { color: var(--muted); }
-  #ptt.down { background: var(--accent); border-color: var(--accent); color: var(--ink-on-color); transform: scale(.97); }
-  #ptt.down svg { color: var(--ink-on-color); }
-  .meter { width: 200px; height: 8px; border-radius: var(--r-full); background: var(--raised); overflow: hidden; }
-  .meter div { height: 100%; width: 0; background: var(--ok); transition: width 60ms linear; }
-  .ptt-note { color: var(--muted); font-size: var(--t-sm); }
+  #ptt:disabled .meter { visibility: hidden; }
+  #ptt.down { background: var(--accent); border-color: var(--accent); color: var(--ink-on-color); transform: scale(.985); }
+  #ptt.down svg, #ptt.down .ptt-note { color: var(--ink-on-color); }
+  #ptt.down .meter { background: rgba(20, 21, 23, .25); }
+  #ptt.down .meter span { background: var(--ink-on-color); }
   kbd { font: var(--t-xs) var(--font-ui); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--r-sm); padding: 0 6px; color: var(--text-2); }
-  .err { color: var(--danger); font-size: var(--t-sm); margin: 0; text-align: center; }
+  #ptt.down kbd { color: var(--ink-on-color); border-color: currentColor; }
+  .err { color: var(--danger); font-size: var(--t-sm); margin: 0; }
 
-  /* ---- right, row 1: kademe merdiveni; the lit step is the tier in use, the outlined one the choice */
-  .tiers-sec { grid-column: 2; grid-row: 1; padding-bottom: var(--s4); border-bottom: 1px solid var(--line); }
-  .tiers { display: grid; grid-template-columns: minmax(0, .9fr) repeat(3, minmax(0, 1.2fr)); align-items: end; height: 212px; }
-  .tier { height: 100%; border: 0; border-top: 4px solid var(--line-strong); background: none; color: var(--muted); text-align: left;
-    padding: var(--s3) var(--s5) 0; position: relative; transition: background-color var(--d-mid) var(--ease), border-color var(--d-mid) var(--ease); }
-  .tier[data-tier="2"] { height: 80%; }
-  .tier[data-tier="3"] { height: 60%; }
-  .tier[data-tier] + .tier[data-tier] { border-left: 4px solid var(--line-strong); }
+  /* ---- right, row 1: kademe merdiveni. Each step is a label standing on its tread; treads and risers
+     form one unbroken profile that walks down to the right as the line narrows. The lit landing is the
+     tier in use, the treads already walked keep a faint trace, the outlined step is the one picked. */
+  .tiers-sec { grid-column: 2; grid-row: 1; padding-bottom: var(--s4); border-bottom: 1px solid var(--line); --lab: 108px; --drop: 44px; --tread: 4px; }
+  .tiers-head { display: flex; align-items: center; gap: var(--s4); margin-bottom: var(--s3); }
+  .tier-note { flex: 1; min-width: 0; color: var(--text-2); font-size: var(--t-sm); margin: 0; }
+  .tier-note.warn { color: var(--warn); }
+  #auto { flex: none; display: inline-flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 var(--s4); border-radius: var(--r-md);
+    border: 1px solid var(--line-strong); background: none; color: var(--text-2); font-size: var(--t-sm);
+    transition: background-color var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease); }
+  #auto .box { width: 18px; height: 18px; border-radius: var(--r-sm); border: 2px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; }
+  #auto b { font-weight: 600; color: var(--text); }
+  #auto[aria-pressed="true"] { border-color: var(--accent); }
+  #auto[aria-pressed="true"] .box { background: var(--accent); border-color: var(--accent); }
+  #auto[aria-pressed="true"] .box::after { content: ""; width: 10px; height: 6px; border: solid var(--ink-on-color); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+  #auto:not(:disabled):hover { background: var(--raised); }
+  #auto.off { opacity: .4; }
+
+  .tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: calc(var(--lab) + 2 * var(--drop) + var(--s6)); }
+  .tier { display: flex; flex-direction: column; min-width: 0; border: 0; padding: 0; background: none; color: var(--muted); text-align: left; position: relative; }
+  .tier[data-tier="2"] { margin-top: var(--drop); }
+  .tier[data-tier="3"] { margin-top: calc(2 * var(--drop)); }
+  .tier .lab { height: var(--lab); display: flex; flex-direction: column; justify-content: flex-end; padding: 0 var(--s5) var(--s3); border-radius: var(--r-md) var(--r-md) 0 0; }
   .tier .n { font-size: var(--t-sm); }
-  .tier .t { font-size: var(--t-xl); font-weight: 600; color: var(--text-2); line-height: 1.2; }
+  .tier .t { font-size: var(--t-xl); font-weight: 600; color: var(--text-2); line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tier .r { font-size: var(--t-sm); }
-  #auto { height: auto; align-self: start; margin-right: var(--s6); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: var(--s3) var(--s4); }
-  .tier:not(:disabled):hover { background: var(--raised); }
-  .tier[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
-  #auto { align-self: start; }
-  #auto .t { font-size: var(--t-lg); }
-  #auto[aria-pressed="true"] { border-color: var(--accent); background: none; box-shadow: none; }
-  #auto[aria-pressed="true"] .t { color: var(--text-2); }
-  .tier.on { border-top-color: var(--accent); background: var(--accent); color: var(--ink-on-color); }
-  .tier.on .t { color: var(--ink-on-color); font-size: var(--t-2xl); }
-  .tier.on .n::after { content: " · şu an"; font-weight: 600; }
-  .tier.on:not(:disabled):hover { background: var(--accent); }
+  .tier .tread { flex: 1; position: relative; border-top: var(--tread) solid var(--line-strong);
+    transition: background-color var(--d-mid) var(--ease), border-color var(--d-mid) var(--ease); }
+  /* the riser: from the step above down to this tread, joined at both corners */
+  .tier + .tier .tread::before { content: ""; position: absolute; left: 0; width: var(--tread); top: calc(-1 * var(--drop) - var(--tread)); height: calc(var(--drop) + var(--tread));
+    background: var(--line-strong); transition: background-color var(--d-mid) var(--ease); }
+  .tier:not(:disabled):hover .lab { background: var(--raised); }
+  .tier[aria-pressed="true"] .lab { box-shadow: inset 0 0 0 2px var(--accent); }
+  .tier.on .lab { color: var(--text-2); }
+  .tier.on .t { color: var(--text); font-size: var(--t-2xl); }
+  .tier.on .n { color: var(--accent); font-weight: 600; }
+  .tier.on .n::after { content: " · şu an"; }
+  .tier.on .tread { border-top-color: var(--accent); background: var(--on-soft); }
+  .tier.on .tread::before { background: var(--accent); }
+  /* treads already walked: a faint accent trace of the way down */
+  .tier:has(~ .tier.on) .tread { border-top-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+  .tier:has(~ .tier.on) + .tier .tread::before { background: color-mix(in srgb, var(--accent) 45%, transparent); }
   .tier.off { opacity: .4; }
   .tier:disabled { cursor: default; }
-  .tier-note { color: var(--text-2); font-size: var(--t-md); margin: var(--s3) 0 0; min-height: 1.4em; }
-  .tier-note.warn { color: var(--warn); }
+  .stair-axis { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s2); color: var(--muted); font-size: var(--t-xs); }
+  .stair-axis i { flex: 1; height: 1px; background: var(--line-strong); position: relative; }
+  .stair-axis i::after { content: ""; position: absolute; right: 0; top: -3px; width: 7px; height: 7px; border: solid var(--line-strong); border-width: 1px 1px 0 0; transform: rotate(45deg); }
 
-  /* ---- right, row 2: the link graph, the line width reading leads */
+  /* ---- right, row 2: the link graph; the call's tier is drawn on the same scale as the line */
   #graphSec { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; gap: var(--s3); padding: var(--s5) 0; border-bottom: 1px solid var(--line); }
   .graph-head { display: flex; align-items: baseline; gap: var(--s4); }
   .verdict { margin-left: auto; font-size: var(--t-md); color: var(--muted); display: inline-flex; align-items: center; gap: var(--s2); }
@@ -114,23 +142,25 @@
   .verdict[data-v="ok"] { color: var(--text); } .verdict[data-v="ok"] i { background: var(--warn); }
   .verdict[data-v="bad"] { color: var(--text); } .verdict[data-v="bad"] i { background: var(--danger); }
   .graph-body { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--s6); align-items: stretch; }
-  .readout { display: flex; flex-direction: column; justify-content: space-between; gap: var(--s3); }
-  .readout .v { font-family: var(--font-fig); font-size: var(--t-xl); font-weight: 600; line-height: 1.1; }
+  .readout { display: flex; flex-direction: column; gap: var(--s4); }
+  .readout .v { font-family: var(--font-fig); font-weight: 600; line-height: 1.1; }
   .readout .v small { font-family: var(--font-ui); font-size: var(--t-sm); color: var(--muted); font-weight: 400; margin-left: 4px; }
   .readout .k { font-size: var(--t-sm); color: var(--muted); }
   .readout .lead .v { font-size: var(--t-3xl); }
   .readout .lead .k { color: var(--text-2); font-size: var(--t-md); }
-  .readout .minor { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
-  .readout .minor .v { font-size: var(--t-lg); }
-  #graph { display: block; width: 100%; height: clamp(220px, 31vh, 340px); }
+  .readout .second { padding-top: var(--s4); border-top: 1px solid var(--line); }
+  .readout .second .v { font-size: var(--t-xl); }
+  .readout .minor { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); margin-top: auto; }
+  .readout .minor .v { font-size: var(--t-md); color: var(--text-2); }
+  #graph { display: block; width: 100%; height: clamp(220px, 30vh, 340px); }
   .legend { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s6); font-size: var(--t-sm); color: var(--muted); padding-left: 224px; }
   .legend span { display: inline-flex; align-items: center; gap: var(--s2); }
   .legend .sw { width: 20px; display: inline-block; }
-  .legend .sw-link { height: 10px; background: var(--track); border-top: 2px solid var(--muted); }
-  .legend .sw-good { height: 3px; background: var(--accent); }
-  .legend .sw-tier { height: 3px; background: var(--ink); }
+  .legend .sw-link { height: 10px; background: var(--line); border-top: 2px solid var(--muted); }
+  .legend .sw-tier { height: 4px; background: var(--accent); }
+  .legend .sw-good { height: 2px; background: var(--ink); }
 
-  /* ---- right, row 3: what was sent; the meaning packet leads, the counters are secondary */
+  /* ---- right, row 3: what was sent; the meaning packet leads, then the live rate, then counters */
   .sent-row { grid-column: 2; grid-row: 3; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--s8); padding-top: var(--s5); }
   #textSec { min-width: 0; display: flex; flex-direction: column; gap: var(--s3); transition: opacity var(--d-mid) var(--ease); }
   #textSec.dim { opacity: .55; }
@@ -145,59 +175,60 @@
   .said.empty { color: var(--muted); border-left-color: var(--line-strong); font-size: var(--t-sm); }
   .busy-dot { display: inline-block; width: 8px; height: 8px; border-radius: var(--r-full); background: var(--warn); margin-right: var(--s2); vertical-align: middle; animation: pulse 1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .25; } }
-  .kpis-sec { display: flex; flex-direction: column; gap: var(--s3); }
-  .kpis-sec h2 { color: var(--text-2); }
-  .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3) var(--s5); }
-  .kpi .v { font-family: var(--font-fig); font-size: var(--t-lg); font-weight: 600; line-height: 1.1; }
-  .kpi .v small { font-family: var(--font-ui); font-size: var(--t-xs); color: var(--muted); font-weight: 400; margin-left: 2px; }
+  .kpis-sec { min-width: 0; display: flex; flex-direction: column; gap: var(--s3); }
+  .kpi .v { font-family: var(--font-fig); font-weight: 600; line-height: 1.1; }
+  .kpi .v small { font-family: var(--font-ui); font-size: var(--t-sm); color: var(--muted); font-weight: 400; margin-left: 4px; }
   .kpi .k { font-size: var(--t-sm); color: var(--muted); }
+  .kpi.lead .v { font-size: var(--t-3xl); line-height: 1; }
+  .kpi.lead .k { color: var(--text-2); }
+  .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3) var(--s4); padding-top: var(--s3); border-top: 1px solid var(--line); }
+  .kpis .kpi .v { font-size: var(--t-md); color: var(--text-2); }
 
   :root {
     --ic-phone: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z'/%3E%3C/svg%3E");
     --ic-phone-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91'/%3E%3Cline x1='22' x2='2' y1='2' y2='22'/%3E%3C/svg%3E");
   }
 
-  /* laptop and narrow windows: one column that scrolls */
   /* short screens with room for two columns (MacBook browser, about 1512x850): keep both columns,
      shrink the vertical sizes so the stair, the graph and what was sent fit without scrolling */
   @media (min-width: 1200px) and (max-height: 960px) {
     header { height: 52px; }
-    main { padding: var(--s4) var(--s6); column-gap: var(--s6); grid-template-columns: 420px minmax(0, 1fr); }
+    main { padding: var(--s4) var(--s6); column-gap: var(--s6); grid-template-columns: 400px minmax(0, 1fr); }
     .call { padding: var(--s5); gap: var(--s4); }
     .state b { font-size: var(--t-2xl); }
     .hint, .switch .lbl { font-size: var(--t-md); }
-    .switch-row, .ptt-wrap { padding-top: var(--s4); }
+    .switch-row { padding-top: var(--s4); }
     #dial { height: 52px; font-size: var(--t-md); }
-    #ptt { width: 150px; height: 150px; font-size: var(--t-md); }
-    .meter { width: 150px; }
-    .tiers-sec { padding-bottom: var(--s3); }
-    .tiers { height: 168px; }
-    .tier[data-tier="3"] { height: 63%; }
-    .tier { padding: var(--s2) var(--s4) 0; }
+    #ptt { min-height: 140px; }
+    #ptt .pl { font-size: var(--t-lg); }
+    .tiers-sec { padding-bottom: var(--s3); --lab: 92px; --drop: 32px; }
+    .tiers-head { margin-bottom: var(--s2); }
+    #auto { height: 36px; }
+    .tiers { height: calc(var(--lab) + 2 * var(--drop) + var(--s4)); }
+    .tier .lab { padding: 0 var(--s4) var(--s2); }
     .tier .t { font-size: var(--t-lg); }
     .tier.on .t { font-size: var(--t-xl); }
-    #auto { padding: var(--s2) var(--s3); }
-    #auto .t { font-size: var(--t-md); }
-    .tier-note { font-size: var(--t-sm); margin-top: var(--s2); }
+    .stair-axis { margin-top: var(--s1); }
     #graphSec { padding: var(--s3) 0; gap: var(--s2); }
-    .graph-body { grid-template-columns: 196px minmax(0, 1fr); }
+    .graph-body { grid-template-columns: 184px minmax(0, 1fr); gap: var(--s5); }
+    .readout { gap: var(--s3); }
     .readout .lead .v { font-size: var(--t-2xl); }
-    .readout .minor .v { font-size: var(--t-md); }
-    #graph { height: clamp(170px, calc(100vh - 580px), 300px); }
-    .legend { padding-left: 220px; }
+    .readout .second { padding-top: var(--s3); }
+    .readout .second .v { font-size: var(--t-lg); }
+    #graph { height: clamp(170px, calc(100vh - 620px), 300px); }
+    .legend { padding-left: 204px; }
     .sent-row { padding-top: var(--s3); gap: var(--s6); }
     #textSec, .kpis-sec { gap: var(--s2); }
-    .pkt .size { font-size: var(--t-2xl); }
+    .pkt .size, .kpi.lead .v { font-size: var(--t-2xl); }
     .said { -webkit-line-clamp: 2; font-size: var(--t-sm); padding: var(--s2) var(--s3); }
-    .kpis { gap: var(--s2) var(--s4); }
-    .kpi .v { font-size: var(--t-md); }
+    .kpis { padding-top: var(--s2); }
   }
   /* narrow windows: one column that scrolls */
   @media (max-width: 1199px) {
     body { height: auto; min-height: 100vh; overflow: auto; }
     main { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; row-gap: var(--s5); max-width: 960px; margin: 0 auto; width: 100%; }
     .call, .tiers-sec, #graphSec, .sent-row { grid-column: 1; grid-row: auto; min-width: 0; }
-    .ptt-wrap { flex: none; padding-bottom: var(--s2); }
+    #ptt { flex: none; height: 200px; }
   }
   /* phones: the stair becomes a list stepping to the right, nothing wider than the screen */
   @media (max-width: 720px) {
@@ -205,19 +236,22 @@
     main { padding: var(--s4); }
     .call { padding: var(--s4); }
     .state b { font-size: var(--t-2xl); }
-    .tiers { display: flex; flex-direction: column; align-items: stretch; height: auto; gap: var(--s2); }
-    #auto { margin-right: 0; }
-    .tier[data-tier], .tier[data-tier="2"], .tier[data-tier="3"] { height: auto; border-top: 0; border-left: 4px solid var(--line-strong); padding: var(--s2) var(--s4); }
-    .tier[data-tier] + .tier[data-tier] { border-left: 4px solid var(--line-strong); }
+    .tiers-head { flex-wrap: wrap; }
+    .tier-note { flex-basis: 100%; order: 2; }
+    .tiers { display: flex; flex-direction: column; height: auto; gap: var(--s2); }
+    .tier[data-tier], .tier[data-tier="2"], .tier[data-tier="3"] { margin-top: 0; flex-direction: row; border-left: var(--tread) solid var(--line-strong); }
     .tier[data-tier="2"] { margin-left: var(--s4); }
     .tier[data-tier="3"] { margin-left: var(--s8); }
-    .tier.on, .tier.on + .tier.on { border-left-color: var(--accent); }
+    .tier .lab { height: auto; flex: 1; min-width: 0; padding: var(--s2) var(--s4); border-radius: 0 var(--r-md) var(--r-md) 0; }
+    .tier .tread { display: none; }
     .tier .t, .tier.on .t { font-size: var(--t-md); }
+    .tier.on { border-left-color: var(--accent); }
+    .tier.on .lab { background: var(--on-soft); }
+    .stair-axis { display: none; }
     .graph-body { grid-template-columns: minmax(0, 1fr); }
-    .readout .minor { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .readout .minor { margin-top: 0; }
     .legend { padding-left: 0; }
     .sent-row { grid-template-columns: minmax(0, 1fr); }
-    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .graph-head { flex-wrap: wrap; }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -243,31 +277,31 @@
       <p class="switch-note" id="kademNote">Bugünkü telefon: yalnız normal ses, hat doluysa meşgul.</p>
     </div>
     <button id="dial">112'yi ara</button>
-    <div class="ptt-wrap">
-      <button id="ptt" disabled aria-pressed="false"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>Bas-konuş</button>
-      <div class="meter" aria-hidden="true"><div id="level"></div></div>
-      <div class="ptt-note">Basılı tutun ya da <kbd>boşluk</kbd> tuşunu basılı tutun</div>
-      <p class="err" id="micErr" role="alert" hidden></p>
-    </div>
+    <button id="ptt" disabled aria-pressed="false"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg><span class="pl">Bas-konuş</span><span class="ptt-note">Basılı tutun ya da <kbd>boşluk</kbd> tuşuna basın</span><span class="meter" aria-hidden="true"><span id="level"></span></span></button>
+    <p class="err" id="micErr" role="alert" hidden></p>
   </section>
 
-  <section class="tiers-sec" aria-label="Kademe">
-    <div class="tiers" id="tiers" role="group" aria-label="Kademe seçimi">
-      <button class="tier" id="auto" aria-pressed="false"><div class="n">Otomatik</div><div class="t">Hatta göre</div><div class="r">ölçer, seçer</div></button>
-      <button class="tier" data-tier="1" aria-pressed="false"><div class="n">Kademe 1</div><div class="t">Normal ses</div><div class="r num">6 kbps</div></button>
-      <button class="tier" data-tier="2" aria-pressed="false"><div class="n">Kademe 2</div><div class="t">Yapay zekâ codec'i</div><div class="r num">1,1 kbps</div></button>
-      <button class="tier" data-tier="3" aria-pressed="false"><div class="n">Kademe 3</div><div class="t">Anlam paketi</div><div class="r num">~0,1 kbps</div></button>
+  <section class="tiers-sec" aria-label="Kademe" role="group">
+    <div class="tiers-head">
+      <h2>Kademe</h2>
+      <p class="tier-note" id="tierNote" aria-live="polite"></p>
+      <button id="auto" aria-pressed="false"><span class="box" aria-hidden="true"></span><b>Otomatik</b> hatta göre seçer</button>
     </div>
-    <p class="tier-note" id="tierNote" aria-live="polite"></p>
+    <div class="tiers" id="tiers">
+      <button class="tier" data-tier="1" aria-pressed="false"><span class="lab"><span class="n">Kademe 1</span><span class="t">Normal ses</span><span class="r num">6 kbps</span></span><span class="tread"></span></button>
+      <button class="tier" data-tier="2" aria-pressed="false"><span class="lab"><span class="n">Kademe 2</span><span class="t">Yapay zekâ codec'i</span><span class="r num">1,1 kbps</span></span><span class="tread"></span></button>
+      <button class="tier" data-tier="3" aria-pressed="false"><span class="lab"><span class="n">Kademe 3</span><span class="t">Anlam paketi</span><span class="r num">~0,1 kbps</span></span><span class="tread"></span></button>
+    </div>
+    <div class="stair-axis" aria-hidden="true"><span>geniş hat</span><i></i><span>dar hat</span></div>
   </section>
 
   <section id="graphSec">
-    <div class="graph-head"><h2>Hat ve kademe, son 60 saniye</h2><span class="verdict" id="verdict" data-v=""><i></i><span id="verdictText">ölçüm yok</span></span></div>
+    <div class="graph-head"><h2>Hat ve kademe</h2><span class="verdict" id="verdict" data-v=""><i></i><span id="verdictText">ölçüm yok</span></span></div>
     <div class="graph-body">
       <div class="readout">
         <div class="lead"><div class="v num" id="mLink">–</div><div class="k">hat genişliği</div></div>
+        <div class="second"><div class="v num" id="mGood">–</div><div class="k">iletilen</div></div>
         <div class="minor">
-          <div><div class="v num" id="mGood">–</div><div class="k">iletilen</div></div>
           <div><div class="v num" id="mLoss">–</div><div class="k">kayıp</div></div>
           <div><div class="v num" id="mDelay">–</div><div class="k">ek gecikme</div></div>
         </div>
@@ -276,8 +310,8 @@
     </div>
     <div class="legend">
       <span><i class="sw sw-link"></i>hat genişliği, kbps (aktarıcı)</span>
+      <span><i class="sw sw-tier"></i>kademenin hızı</span>
       <span><i class="sw sw-good"></i>iletilen (ack'lerden)</span>
-      <span><i class="sw sw-tier"></i>kademe</span>
     </div>
   </section>
 
@@ -293,9 +327,9 @@
     </section>
     <section class="kpis-sec">
       <h2>Gönderilen</h2>
+      <div class="kpi lead"><div class="v num" id="rate">0,0<small>kbps</small></div><div class="k">anlık hız</div></div>
       <div class="kpis">
         <div class="kpi"><div class="v num" id="bytes">0<small>B</small></div><div class="k">yük baytı</div></div>
-        <div class="kpi"><div class="v num" id="rate">0,0<small>kbps</small></div><div class="k">anlık hız</div></div>
         <div class="kpi"><div class="v num" id="frames">0</div><div class="k">çerçeve</div></div>
         <div class="kpi"><div class="v num" id="acks">0 / 0</div><div class="k">iletilen / düşen</div></div>
       </div>
@@ -398,11 +432,15 @@
   const fmtBytes = (n) => n < 10000 ? `${n}<small>B</small>` : `${(n / 1000).toFixed(1).replace(".", ",")}<small>kB</small>`;
   function render() {
     app.dataset.state = st.state;
+    const warming = st.state === "idle" && st.warm === "warming";
+    app.dataset.warm = warming ? "warming" : "";
     $("conn").classList.toggle("on", !!st.relay);
     $("connText").textContent = st.relay ? "aktarıcıya bağlı" : "aktarıcı yok";
-    const [title, hint] = STATES[st.state] || [st.state, ""];
+    let [title, h] = STATES[st.state] || [st.state, ""];
+    // start-up warm-up (#63): the edge runs Whisper and Mimi once; a call can still start meanwhile
+    if (warming) [title, h] = ["Hazırlanıyor", "Ses tanıma ve kademe 2 codec'i yükleniyor; birkaç saniye sürer."];
+    else if (st.state === "idle" && st.warm === "failed") h = "Kademe 2 codec'i yüklenemedi; ilk kullanımda yeniden denenecek.";
     $("stateText").textContent = title;
-    let h = hint;
     if (st.state === "busy") h = BUSY[st.reason] || `Hat meşgul (${st.reason || "neden yok"}).`;
     if (st.state === "error") h = st.reason === "edge_closed" ? "Yerel uygulamaya yeniden bağlanılıyor…"
       : st.reason === "relay_closed" ? "Aktarıcı bağlantısı koptu." : (st.reason || "Aktarıcıya ulaşılamıyor.");
@@ -478,7 +516,7 @@
   }, 250);
 
   // --- live graph: relay link width (monitor), goodput from acks, tier ---------------------
-  const SPAN_MS = 60000, LO = 0.1, HI = 100;  // kbps, log scale
+  const SPAN_MS = 60000, LO = 0.05, HI = 100;  // kbps, log scale
   const VERDICT = { good: "hat iyi", ok: "hat orta", bad: "hat kötü", unknown: "ölçüm az" };
   const fmt = (x, d = 1) => x.toFixed(d).replace(".", ",");
   let series = [], linkKbps = null, mon = null, monUrl = null;
@@ -508,6 +546,8 @@
     drawGraph(now);
   }
 
+  // the call's tier, drawn as the rate it sends on the same scale as the line: the stair in the graph
+  const TIER_KBPS = { 1: 6, 2: 1.1, 3: 0.1 }, MIN_SPAN_MS = 15000;
   function drawGraph(now) {
     const cv = $("graph"), dpr = window.devicePixelRatio || 1;
     const w = cv.clientWidth, h = cv.clientHeight;
@@ -518,13 +558,25 @@
     const g = cv.getContext("2d");
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    g.font = '14px "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif';
-    const L = 44, R = 8, laneH = 24, tierTop = h - 3 * laneH - 4, top = 8, bot = tierTop - 16;
-    const x = (t) => L + ((t - (now - SPAN_MS)) / SPAN_MS) * (w - L - R);
-    const y = (k) => bot - ((Math.log10(Math.min(HI, Math.max(LO, k))) - Math.log10(LO)) / 3) * (bot - top);
-    const laneY = (tier) => tierTop + (tier - 0.5) * laneH;
+    const ui = '"Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif';
+    g.font = `14px ${ui}`;
+    // the window grows from the first sample to 60 s, so a fresh page is not mostly empty
+    const span = Math.min(SPAN_MS, Math.max(MIN_SPAN_MS, series.length ? now - series[0].t : 0));
+    const L = 44, R = 8, top = 8, bot = h - 24;
+    const x = (t) => L + ((t - (now - span)) / span) * (w - L - R);
+    const y = (k) => bot - ((Math.log10(Math.min(HI, Math.max(LO, k))) - Math.log10(LO)) / Math.log10(HI / LO)) * (bot - top);
 
-    // link width as a filled pipe under the grid, its edge on top
+    // grid and time
+    g.fillStyle = c("--muted"); g.strokeStyle = c("--line"); g.lineWidth = 1;
+    for (const [k, label] of [[0.1, "0,1"], [1, "1"], [10, "10"], [100, "100"]]) {
+      g.beginPath(); g.moveTo(L, Math.round(y(k)) + 0.5); g.lineTo(w - R, Math.round(y(k)) + 0.5); g.stroke();
+      g.fillText(label, 2, y(k) + 5);
+    }
+    g.fillText(`${Math.round(span / 1000)} sn önce`, L, h - 4);
+    const nowLabel = "şimdi";
+    g.fillText(nowLabel, w - R - g.measureText(nowLabel).width, h - 4);
+
+    // link width: a quiet pipe, its edge the only line
     const pts = series.filter((p) => p.link != null);
     const edge = () => {
       g.beginPath();
@@ -533,29 +585,13 @@
     if (pts.length > 1) {
       edge();
       g.lineTo(x(pts[pts.length - 1].t), bot); g.lineTo(x(pts[0].t), bot); g.closePath();
-      g.fillStyle = c("--track"); g.fill();
-    }
-    // grid and tier reference rates
-    g.fillStyle = c("--muted"); g.strokeStyle = c("--line"); g.lineWidth = 1;
-    for (const [k, label] of [[0.1, "0,1"], [1, "1"], [10, "10"], [100, "100"]]) {
-      g.beginPath(); g.moveTo(L, y(k) + 0.5); g.lineTo(w - R, y(k) + 0.5); g.stroke();
-      g.fillText(label, 2, y(k) + 4);
-    }
-    const refs = [[6, "K1 6"], [1.1, "K2 1,1"]];
-    g.setLineDash([2, 4]);
-    for (const [k] of refs) {
-      g.beginPath(); g.moveTo(L, y(k) + 0.5); g.lineTo(w - R, y(k) + 0.5); g.stroke();
-    }
-    g.setLineDash([]);
-    for (const tier of [1, 2, 3]) {
-      g.fillText(`K${tier}`, 2, laneY(tier) + 4);
-      g.beginPath(); g.moveTo(L, laneY(tier) + 0.5); g.lineTo(w - R, laneY(tier) + 0.5); g.stroke();
+      g.fillStyle = c("--line"); g.globalAlpha = 0.6; g.fill(); g.globalAlpha = 1;
+      edge(); g.strokeStyle = c("--muted"); g.lineWidth = 1.5; g.stroke();
     }
 
-    if (pts.length > 1) { edge(); g.strokeStyle = c("--muted"); g.lineWidth = 1.5; g.stroke(); }
     // goodput and tier: broken where there is no call (or nothing sent)
     const line = (key, map, color, width, step) => {
-      g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+      g.strokeStyle = color; g.lineWidth = width; g.lineJoin = "round"; g.beginPath();
       let prev = null;
       for (const p of series) {
         const v = p[key];
@@ -568,13 +604,20 @@
       }
       g.stroke();
     };
-    line("good", y, c("--accent"), 3, false);
-    line("tier", laneY, c("--ink"), 3.5, true);
-    // tier reference labels last, on a plate, so the goodput line never runs through them
-    for (const [k, label] of refs) {
-      const tw = g.measureText(label).width, lx = w - R - tw - 3, ly = y(k);
-      g.fillStyle = c("--panel"); g.fillRect(lx - 3, ly - 9, tw + 6, 18);
-      g.fillStyle = c("--muted"); g.fillText(label, lx, ly + 5);
+    line("tier", (t) => y(TIER_KBPS[t]), c("--accent"), 5, true);
+    line("good", y, c("--ink"), 1.5, false);
+
+    // a name on every landing of the stair, on a plate so the lines never run through it
+    g.font = `600 14px ${ui}`;
+    let last = null;
+    for (const p of series) {
+      if (p.tier == null) { last = null; continue; }
+      if (p.tier === last) continue;
+      last = p.tier;
+      const label = `K${p.tier}`, tw = g.measureText(label).width;
+      const lx = Math.min(Math.max(x(p.t) + 6, L + 4), w - R - tw - 6), ly = y(TIER_KBPS[p.tier]) - 10;
+      g.fillStyle = c("--bg"); g.fillRect(lx - 4, ly - 13, tw + 8, 18);
+      g.fillStyle = c("--accent"); g.fillText(label, lx, ly);
     }
   }
 

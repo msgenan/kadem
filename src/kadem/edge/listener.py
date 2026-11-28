@@ -141,7 +141,20 @@ class Listener:
             log.mimi = MimiDecoder(model=self._mimi_model)
         return log.mimi
 
+    def _warm_mimi(self) -> None:
+        """Load Mimi and decode one silent payload, so the first tier-2 frame is not late (#63)."""
+        from kadem.codecs.bitpack import FRAMES_PER_PAYLOAD, NUM_CODEBOOKS
+        from kadem.codecs.neural import MimiDecoder, load_mimi
+
+        if self._mimi_model is None:
+            self._mimi_model = load_mimi()
+        MimiDecoder(model=self._mimi_model).decode_codes([[0] * NUM_CODEBOOKS] * FRAMES_PER_PAYLOAD)
+
     async def warm_up(self) -> None:
+        try:
+            await asyncio.to_thread(self._warm_mimi)
+        except Exception as exc:
+            print(f"Mimi could not be loaded now, tier 2 will try again: {exc}", flush=True)
         if self.speak:
             try:
                 await asyncio.to_thread(self._load_speaker)

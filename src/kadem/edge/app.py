@@ -20,7 +20,8 @@ one tier lower, so a Kadem call is never "busy".
 
 The edge answers with `{"type":"status", ...}` JSON after every change and four times a second
 during a call (with the measurement, for the page's graph), and forwards any audio
-the callee sends back as binary PCM in the same format, for playback.
+the callee sends back as binary PCM in the same format, for playback. Its `warm` field is
+warming | ready | failed: whether Whisper and Mimi have run once since start-up.
 """
 
 from __future__ import annotations
@@ -71,6 +72,29 @@ class AudioEncoder(Protocol):
 @cache
 def _mimi_model() -> Any:
     return load_mimi()  # one model for the process; each call gets its own streaming encoder
+
+
+def _warm_mimi() -> None:
+    """Load Mimi and encode 320 ms of silence once, so the first real encode is not slow (#63)."""
+    MimiEncoder(model=_mimi_model()).encode_frames(bytes(PAYLOAD_BYTES_PCM))
+
+
+class Warmup:
+    """Start-up model warm-up shared by every page; `state` is warming | ready | failed.
+
+    Pages get it as `warm` in their status, and a fresh status once it is done, so the caller page
+    can say "Hazırlanıyor" until Whisper and Mimi have run once. Without warm-up it starts ready.
+    """
+
+    def __init__(self, enabled: bool) -> None:
+        self.state = "warming" if enabled else "ready"
+        self.done = asyncio.Event()
+        if not enabled:
+            self.done.set()
+
+    def finish(self, state: str) -> None:
+        self.state = state
+        self.done.set()
 
 
 def default_encoder(tier: int) -> AudioEncoder:
@@ -184,6 +208,7 @@ class EdgeSession:
         make_encoder: Callable[[int], AudioEncoder] = default_encoder,
         location: Location | None = None,
         select: SelectConfig | None = None,
+        warm: Warmup | None = None,
     ) -> None:
         self._send_json = send_json
         self._send_bytes = send_bytes
@@ -205,10 +230,12 @@ class EdgeSession:
         self._meter = LinkMeter()
         self._selector = TierSelector(cfg=select)
         self._ticker: asyncio.Task[None] | None = None
+        self._warm = warm or Warmup(enabled=False)
 
     async def push_status(self) -> None:
         monitor = f"{rc.peer_endpoint(self._relay_url).removesuffix('/ws/peer')}/ws/monitor"
-        await self._send_json({**self.call.to_message(), "link": self.link, "monitor": monitor})
+        extra = {"link": self.link, "monitor": monitor, "warm": self._warm.state}
+        await self._send_json({**self.call.to_message(), **extra})
 
     async def connect_relay(self) -> bool:
         if self._client is not None:
@@ -531,16 +558,21 @@ def create_app(
     text: TextChannel | None = None,
     warm_up: bool = False,
 ) -> FastAPI:
-    """`warm_up` loads Whisper and Mimi at start-up (the real app); tests leave it off."""
+    """`warm_up` runs Whisper and Mimi once at start-up (the real app); tests leave it off."""
     url = relay_url or rc.relay_url()
     channel = text or TextChannel()  # one Whisper for every page
+    warm = Warmup(enabled=warm_up)
 
     async def warm_models() -> None:
         await channel.warm_up()
         try:  # tier 2 is picked by hand on stage: do not make the first switch wait for Mimi
-            await asyncio.to_thread(_mimi_model)
+            await asyncio.to_thread(_warm_mimi)
         except Exception as exc:
             log.warning("Mimi not loaded at start-up (tier 2 will try again): %s", exc)
+            warm.finish("failed")
+            return
+        log.info("models warm")
+        warm.finish("ready")
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -572,8 +604,15 @@ def create_app(
             async with lock:
                 await ws.send_bytes(data)
 
-        session = EdgeSession(send_json, send_bytes, url, peer, link, text=channel)
+        session = EdgeSession(send_json, send_bytes, url, peer, link, text=channel, warm=warm)
         await session.connect_relay()
+
+        async def say_when_warm() -> None:
+            await warm.done.wait()
+            with contextlib.suppress(Exception):  # the page may be gone by then
+                await session.push_status()
+
+        warm_note = None if warm.done.is_set() else asyncio.create_task(say_when_warm())
         try:
             while True:
                 event = await ws.receive()
@@ -587,6 +626,8 @@ def create_app(
                     except (ValueError, AttributeError) as exc:
                         log.warning("bad browser message: %s", exc)
         finally:
+            if warm_note is not None:
+                warm_note.cancel()
             await session.close()
 
     return app
