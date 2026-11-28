@@ -78,16 +78,17 @@ def source(args: argparse.Namespace) -> tuple[np.ndarray, str]:
 
 
 def opus_offline(src: np.ndarray, bitrate: int) -> np.ndarray:
-    opus.BITRATE = bitrate
     pcm = pcm16(from_phone(src, SAMPLE_RATE))
     step = opus.PACKET_BYTES_PCM * opus.PACKETS_PER_FRAME
-    frames = opus.OpusEncoder().encode_frames(pcm + bytes(step + (-len(pcm)) % step))
+    frames = opus.OpusEncoder(bitrate).encode_frames(pcm + bytes(step + (-len(pcm)) % step))
     dec = opus.OpusDecoder()
     wide = np.frombuffer(b"".join(dec.decode_frame(f) for f in frames), dtype="<i2")
     return resample_stream(wide.astype(np.float32) / 32768, SAMPLE_RATE, PHONE_SAMPLE_RATE)
 
 
-def gateway(args: argparse.Namespace, src: np.ndarray, bitrate: int) -> tuple[np.ndarray, dict]:
+def gateway(
+    args: argparse.Namespace, src: np.ndarray, bitrate: int | None
+) -> tuple[np.ndarray, dict]:
     """The real chain, in process (`bench_tier1.talk`); phone B's audio after the lead silence."""
     args.bitrate = bitrate
     probe = bench.Probe()

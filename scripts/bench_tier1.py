@@ -20,8 +20,9 @@ the PBX and the mobile networks (they come from the real tour).
 
 Knobs (defaults = the code's values, relay latency = the stage's 20 ms): `--latency-ms` (relay
 link), `--reorder-ms` and `--prebuffer-ms` (receiver), `--onset-ms` (VAD) and `--pad-ms` (sender
-audio pre-roll before the onset), `--bitrate` and `--packets`
-(Opus per frame; both outside the contract today, for the `ortak` proposal only), `--jitter-ms`
+audio pre-roll before the onset), `--bitrate` (tier 1 at one fixed rate; the code runs 6 kbps with
+Kadem off, 16/6 kbps with it on, #170), `--opus-cutoff` (band limit, the code's is 4 kHz),
+`--packets` (Opus packets per frame, outside the contract), `--jitter-ms`
 (extra in-order delay per frame before gateway B, like a tunnel over the Internet).
 
 Usage: uv run python scripts/bench_tier1.py
@@ -42,7 +43,6 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
-import av
 import numpy as np
 import uvicorn
 
@@ -153,7 +153,14 @@ class Probe:
 
 def install(args: argparse.Namespace, probe: Probe) -> None:
     """Patch the knobs and the timing hooks in (bench only, nothing is written)."""
-    opus.BITRATE = args.bitrate
+    if args.bitrate is not None:  # one encoder at this rate, Kadem on or off (no wide step)
+        sender_mod.BITRATE = args.bitrate
+        leg_init = sender_mod.SenderLeg.__init__
+
+        def leg(self: Any, *a: Any, **kw: Any) -> None:
+            leg_init(self, *a, **(kw | {"opus_wide_bps": args.bitrate}))
+
+        sender_mod.SenderLeg.__init__ = leg  # type: ignore[method-assign]
     opus.PACKETS_PER_FRAME = args.packets
     sender_mod.TIER_FRAME_PCM[1] = opus.PACKET_BYTES_PCM * args.packets
     sender_mod.PREROLL_FRAMES = round((args.pad_ms + args.onset_ms) / 20)  # audio pre-roll only
@@ -166,21 +173,8 @@ def install(args: argparse.Namespace, probe: Probe) -> None:
     segmenter_mod.Segmenter.__init__ = segmenter  # type: ignore[method-assign]
     if args.no_vad:  # every frame counts as voiced: audio flows all the time, like a plain call
         segmenter_mod.VAD_ABS_DB = segmenter_mod.NOISE_MARGIN_DB = -1e9
-    if args.opus_cutoff:
-
-        def encoder(self: Any) -> None:  # `OpusEncoder.__init__` with a band limit (`cutoff`)
-            ctx = av.CodecContext.create("libopus", "w")
-            ctx.sample_rate, ctx.layout, ctx.format = opus.SAMPLE_RATE, "mono", "s16"
-            ctx.bit_rate = opus.BITRATE
-            ctx.options = {
-                "application": "voip",
-                "frame_duration": "20",
-                "cutoff": str(args.opus_cutoff),
-            }
-            ctx.open()
-            self._ctx, self._buf, self._pts, self._pending = ctx, bytearray(), 0, []
-
-        opus.OpusEncoder.__init__ = encoder  # type: ignore[method-assign]
+    if args.opus_cutoff is not None:
+        opus.CUTOFF_HZ = args.opus_cutoff  # read when an encoder opens; 0: no band limit
 
     send_frame = sender_mod.SenderLeg._send_frame
 
@@ -386,10 +380,10 @@ def knobs(p: argparse.ArgumentParser) -> None:
     p.add_argument("--prebuffer-ms", type=int, default=prebuffer_ms)
     p.add_argument("--onset-ms", type=int, default=round(segmenter_mod.ONSET_S * 1000))
     p.add_argument("--pad-ms", type=int, default=round(sender_mod.AUDIO_PAD_S * 1000))
-    p.add_argument("--bitrate", type=int, default=opus.BITRATE)
+    p.add_argument("--bitrate", type=int, help="tier 1 at this fixed rate (code: 6/16 kbps)")
     p.add_argument("--packets", type=int, default=opus.PACKETS_PER_FRAME)
     p.add_argument("--jitter-ms", type=int, default=0)
-    p.add_argument("--opus-cutoff", type=int, default=0, help="Opus band limit in Hz (0: none)")
+    p.add_argument("--opus-cutoff", type=int, help="Opus band limit in Hz (code: 4000; 0: none)")
     p.add_argument("--comfort-db", type=float, default=None, help="comfort noise dBFS")
     p.add_argument("--no-vad", action="store_true", help="send audio all the time")
     p.add_argument(
@@ -407,7 +401,7 @@ def main() -> None:
     col = {k: ms([r[k] for r in rows]) for k in ("vad", "relay", "rx", "onset", "steady")}
     setting = (
         f"latency {args.latency_ms}, reorder {args.reorder_ms}, prebuffer {args.prebuffer_ms}, "
-        f"onset {args.onset_ms}, pad {args.pad_ms}, {args.bitrate // 1000} kbps x{args.packets}, "
+        f"onset {args.onset_ms}, pad {args.pad_ms}, {args.bitrate or 'code'} bps x{args.packets}, "
         f"jitter {args.jitter_ms}"
     )
     print(
