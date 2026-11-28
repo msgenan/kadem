@@ -175,6 +175,8 @@ git fetch origin && REV=$(git rev-parse origin/main) && git archive "$REV" \
 - Sunucuda `.venv` dışındaki her şey silinip yeniden açılır; `main`'den kaldırılan dosya sunucuda kalmaz.
 - Koşan sürüm: `ssh root@<sunucu> cat ~/kadem/REVISION` (gönderilen `origin/main` commit kimliği).
 - Sunucudaki kopya yalnız `main`'dir; orada dosya düzenlenmez.
+- Relay'in kademe inişinde eski kademe seslerini attığı sürüm (#163) koşuyor mu: tünel açıkken
+  `curl -s http://127.0.0.1:8800/api/stats | grep -c dropped_stale` 1 ya da daha fazla yazmalı (eski sürümde 0).
 
 ## 7. Saat kontrolü (her prova öncesi)
 

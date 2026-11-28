@@ -377,3 +377,74 @@ def test_tier3_time_adds_up_over_several_tier3_spells() -> None:
     assert call.tier3_sample(9_500) == (0, 6_500)
     call.set_tier(3, 9_500)  # re-asking for tier 3 neither loses nor double-counts time
     assert call.tier3_sample(10_000) == (0, 7_000)
+
+
+def test_step_down_drops_the_old_tiers_queued_audio_but_not_text() -> None:
+    now = [1_000_000]
+    with TestClient(create_app(Relay(clock=lambda: now[0]))) as client:
+        client.put("/api/links/main", json={"latency_ms": 0})
+        with (
+            client.websocket_connect("/ws/peer") as center,
+            client.websocket_connect("/ws/peer") as mac,
+        ):
+            hello(center, "112")
+            hello(mac, "mac")
+            mac.send_json(call_request("mac-1"))
+            mac.receive_json()
+            center.receive_json()
+            client.put("/api/links/main", json={"link_kbps": 3})  # the link narrows: 45 B = 120 ms
+            for seq in (1, 2, 3):
+                mac.send_json(frame("mac-1", seq))
+            text = {**frame("mac-1", 4, b"t" * 15), "kind": "utterance"}  # 40 ms
+            mac.send_json(text)
+            sync(mac)
+            now[0] += 10  # frame 1 is on the wire, 2 and 3 wait, the text waits behind them
+            mac.send_json({"type": "tier_change", "call_id": "mac-1", "tier": 2})
+            assert mac.receive_json()["type"] == "tier_accepted"
+            assert center.receive_json()["type"] == "tier_changed"
+            for seq in (2, 3):
+                ack = mac.receive_json()
+                assert ack["seq"] == seq and ack["delivered"] is False
+                assert ack["t_deliver_ms"] == now[0]
+            mac.send_json({**frame("mac-1", 5), "tier": 2})
+            got = [center.receive_json() for _ in range(3)]
+            assert [(m["seq"], m["kind"]) for m in got] == [
+                (1, "audio"),
+                (4, "utterance"),
+                (5, "audio"),
+            ]
+            assert got[1]["t_recv_ms"] == 1_000_160  # was 1_000_400 behind frames 2 and 3
+            assert got[2]["t_recv_ms"] == 1_000_280
+            acks = [mac.receive_json() for _ in range(3)]
+            assert [(a["seq"], a["delivered"]) for a in acks] == [(1, True), (4, True), (5, True)]
+            stats = client.get("/api/stats").json()["links"]["main"]
+            call = stats["calls"]["mac-1"]
+            assert (call["delivered"], call["dropped"], call["dropped_stale"]) == (3, 0, 2)
+            assert stats["window"]["dropped_stale"] == 2 and stats["window"]["dropped"] == 0
+            assert stats["window"]["loss_pct"] == 0.0
+            assert stats["window"]["by_tier"]["1"]["dropped_stale"] == 2
+
+
+def test_step_up_keeps_the_queue() -> None:
+    now = [1_000_000]
+    with TestClient(create_app(Relay(clock=lambda: now[0]))) as client:
+        client.put("/api/links/main", json={"latency_ms": 0, "link_kbps": 10})
+        with (
+            client.websocket_connect("/ws/peer") as center,
+            client.websocket_connect("/ws/peer") as mac,
+        ):
+            hello(center, "112")
+            hello(mac, "mac")
+            mac.send_json(call_request("mac-1", tier=2))
+            mac.receive_json()
+            center.receive_json()
+            for seq in (1, 2):
+                mac.send_json({**frame("mac-1", seq), "tier": 2})
+            sync(mac)
+            mac.send_json({"type": "tier_change", "call_id": "mac-1", "tier": 1})
+            assert mac.receive_json()["type"] == "tier_accepted"
+            assert center.receive_json()["type"] == "tier_changed"
+            assert [center.receive_json()["seq"] for _ in range(2)] == [1, 2]
+            assert [mac.receive_json()["delivered"] for _ in range(2)] == [True, True]
+            call = client.get("/api/stats").json()["links"]["main"]["calls"]["mac-1"]
+            assert call["dropped_stale"] == 0 and call["delivered"] == 2

@@ -93,6 +93,14 @@ and receive `frame` messages as binary WebSocket messages. Every other message s
 - `reason` in `call_busy` / `tier_busy` / `call_busy_notice` is one of `no_capacity` (admission said no), `callee_offline`,
   `call_id_in_use`, `bad_tier`, `no_call`. Only `no_capacity` means "line busy"; the others are hard failures.
 - caller → relay `{"type":"tier_change","call_id":"mac-1","tier":2}` → relay answers `tier_accepted` or `tier_busy` (same shape as above); callee receives `tier_changed`.
+- **Step down drops the old tier's queued audio** (#163). When the relay accepts a `tier_change` to a higher tier
+  number (1 → 2, 2 → 3, 1 → 3), it takes out of the link queue every `audio` frame of that call with a lower `tier`
+  than the new one that has not started on the wire yet, so the new tier's first frames do not wait behind audio the
+  sender has already left. Text frames (`intro`, `utterance`) are never dropped, whatever their `tier`. Frames behind
+  the dropped ones (any call on the link) leave earlier; FIFO order is kept. Each dropped frame is acked at once with
+  `delivered:false` (`t_deliver_ms` = the drop time) and counted in `dropped_stale`, not `dropped` (4.4); the callee
+  sees a `seq` gap and fills it like a loss. Frames that reach the relay after the acceptance are queued as usual.
+  A step up (to a lower tier number) leaves the queue as it is.
 - either side → relay `{"type":"hangup","call_id":"mac-1"}` → the other side receives `hangup`.
 - Optional `call_request` fields used by the gateway (section 8.3): `pair`, `dir`, `dial`. The relay
   forwards them unchanged in `call_incoming` and never interprets them; peers that do not know them ignore them.
@@ -113,7 +121,7 @@ what the edge's measurement must detect.
   - Text frames (`intro`, `utterance`) never reserve capacity in any tier; they are queued best-effort.
 - relay → callee the same object plus `"t_recv_ms"`.
 - relay → caller `{"type":"ack","call_id":"mac-1","seq":17,"delivered":true,"t_deliver_ms":...}`
-  (`delivered:false` when dropped by loss or queue overflow; `t_deliver_ms` is then the drop time).
+  (`delivered:false` when dropped by loss, queue overflow or a step down (4.2); `t_deliver_ms` is then the drop time).
   The edge computes goodput, loss and delay from acks; this is the only measurement input.
   Acks are one-way: there is no simulated return path, so the delay is `t_deliver_ms - t_send_ms`
   (queue wait included), not a round trip. A frame with no ack after a timeout counts as lost.
@@ -146,22 +154,25 @@ WebSocket message, big-endian, 9 bytes of header then the raw payload (no base64
 ### 4.4 Link model and control
 Each named link is one shared bottleneck toward the callee: token bucket of `link_kbps`, FIFO queue,
 frames that would wait longer than `queue_ms_max` are dropped, then random loss `loss_pct`, then fixed `latency_ms`.
+The one exception to plain FIFO is the step-down drop of 4.2, which takes waiting frames out but never reorders.
 
 - `GET /api/links` → `{"main":{"link_kbps":64,"latency_ms":80,"loss_pct":0,"queue_ms_max":1500,"overhead_bytes":0}, ...}`
 - `PUT /api/links/{name}` with any subset of those fields → updated link. Unknown links are created with defaults.
 - `GET /api/stats` → `{"t_ms", "links": {name: {...link config, "reserved_kbps", "queued_bytes",
-  "calls": {call_id: {"tier", "caller", "callee", "bytes_sent", "delivered", "dropped"}}}}}`.
-  `bytes_sent` is payload + `overhead_bytes`; `delivered` and `dropped` are frame counts.
+  "calls": {call_id: {"tier", "caller", "callee", "bytes_sent", "delivered", "dropped", "dropped_stale"}}}}}`.
+  `bytes_sent` is payload + `overhead_bytes`; `delivered` and `dropped` are frame counts; `dropped_stale` (#163)
+  counts the old-tier audio frames dropped on a step down (4.2), kept apart because it is not link loss.
 - `WS /ws/monitor` → the same stats pushed 4 times per second (relay control page and edge graph use it).
 
 **v2 additions to `/api/stats` and `/ws/monitor`** (new keys only; every v1 key unchanged):
 - `links.<name>.window`: what the link actually carried over the last `window_ms` (default 2000, relay clock):
-  `{"window_ms", "tx_kbps", "frames", "delivered", "dropped", "loss_pct", "delay_ms_p50", "payload_bytes_avg",
+  `{"window_ms", "tx_kbps", "frames", "delivered", "dropped", "dropped_stale", "loss_pct", "delay_ms_p50", "payload_bytes_avg",
   "payload_bytes_last", "by_tier": {"1": {...same keys...}, "2": {...}, "3": {...}}}`.
   - `tx_kbps` = wire bytes (payload + `overhead_bytes`) of the frames delivered in the window × 8 / `window_ms`.
   - `frames` = frames that arrived at the relay in the window; `delivered` and `dropped` are their outcomes;
     `loss_pct` = dropped / (delivered + dropped) × 100 (0 when both are 0). Frames still queued at the end of the
-    window have no outcome yet, so `delivered + dropped` can be less than `frames`.
+    window have no outcome yet, so `delivered + dropped` can be less than `frames`. `dropped_stale` (#163) counts
+    the step-down drops of 4.2 in the window; they are outcomes too, but neither `dropped` nor part of `loss_pct`.
   - `delay_ms_p50` = median of (deliver time − arrival at the relay) over delivered frames: queue wait plus
     `latency_ms`; `null` when nothing was delivered.
   - `payload_bytes_avg` / `payload_bytes_last`: `len(payload)` of the frames in the window (no overhead).

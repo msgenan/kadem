@@ -22,6 +22,7 @@ def test_empty_window() -> None:
         "frames": 0,
         "delivered": 0,
         "dropped": 0,
+        "dropped_stale": 0,
         "loss_pct": 0.0,
         "delay_ms_p50": None,
         "payload_bytes_avg": None,

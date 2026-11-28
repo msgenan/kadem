@@ -108,3 +108,47 @@ def test_random_loss_rate() -> None:
 def test_zero_loss_never_drops() -> None:
     link = make_link(link_kbps=10_000, loss_pct=0)
     assert all(link.send(i * 10, 30).delivered for i in range(1000))
+
+
+def test_drop_waiting_takes_out_queued_frames_and_moves_the_rest_forward() -> None:
+    link = make_link(link_kbps=3, latency_ms=0)  # 45 bytes = 360 bits = 120 ms
+    first = link.send(0, 45, key=1)
+    assert first.t_ms == 120
+    assert [link.send(0, 45, key=k).t_ms for k in (2, 3)] == [240, 360]
+    text = link.send(0, 15, key=4)  # 40 ms
+    assert text.t_ms == 400
+    # At 10 ms frame 1 is on the wire; 2 and 3 have not started.
+    dropped, earlier = link.drop_waiting(10, {1, 2, 3})
+    assert dropped == [2, 3]
+    assert earlier == {4: 240.0}  # 4 now leaves at 160 ms
+    assert link.queued_bytes(10) == round((110 + 40) * 3 / 8)
+    # A new frame queues behind what is left: 1 (to 120 ms), then 4 (to 160 ms).
+    assert link.send(10, 45, key=5).t_ms == 280
+
+
+def test_drop_waiting_keeps_anonymous_and_unnamed_frames() -> None:
+    link = make_link(link_kbps=3, latency_ms=0)
+    link.send(0, 45)  # anonymous: never taken out
+    link.send(0, 45, key=2)
+    link.send(0, 45, key=3)  # not named below
+    dropped, earlier = link.drop_waiting(0, {2})
+    assert dropped == [2] and earlier == {3: 120.0}
+
+
+def test_drop_waiting_ignores_frames_already_sent() -> None:
+    link = make_link(link_kbps=3, latency_ms=0)
+    link.send(0, 45, key=1)
+    link.send(0, 45, key=2)
+    assert link.drop_waiting(300, {1, 2}) == ([], {})  # both fully on the wire by 240 ms
+    assert link.queued_bytes(300) == 0
+
+
+def test_drop_waiting_after_a_queue_drop_and_a_rate_change() -> None:
+    link = make_link(link_kbps=3, latency_ms=0, queue_ms_max=300)
+    for k in (1, 2, 3):
+        link.send(0, 45, key=k)
+    assert link.send(0, 45, key=4).reason == "queue"  # 360 ms wait > 300: never queued
+    link.update(60, link_kbps=6)  # 180 bits out by 60 ms; the rest drains at 6 kbps
+    dropped, earlier = link.drop_waiting(60, {3, 4})
+    assert dropped == [3] and earlier == {}
+    assert link.queued_bytes(60) == round((360 - 180 + 360) / 8)
