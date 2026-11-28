@@ -3,16 +3,17 @@
 Rule based, no model: the phone fills `people`, `injured`, `trapped` and `hazards` from its local
 transcript before the text itself. Location is not read from text; it comes from the phone's GPS.
 
-Counts are lower bounds of what the caller said ("en az beş kişi" is 5). `None` means the caller
-gave no number ("mahsur kalanlar var", "kaç kişi bilmiyorum"); 0 only comes from an explicit
+Counts are lower bounds of what the caller said ("en az beş kişi" is 5). A trapped or injury cue
+without a number is at least one ("mahsur kalanlar var" gives trapped 1, "yaralılar var" injured 1).
+`None` means nothing was said about it ("kaç kişi bilmiyorum"); 0 only comes from an explicit
 "yaralı yok". `people` is never smaller than `injured` or `trapped`.
 
 The text is cut into clauses at punctuation and "ama". In each clause a count is a number followed
 by a person noun ("üç kişi", "8 kişi", "iki çocuk"), or failing that the sum of family words and
 such nouns ("anne baba ve iki çocuk" is 4). A clause with a trapped cue ("enkaz altında", "mahsur",
-"sıkıştı", "kaldı") gives its count to `trapped`; an injury cue ("yaralı", "kanıyor", "kırık",
-"nefes alamıyor") to `injured`. A clause that is only a count ("..., üç kişi") inherits the cues of
-the clause before it.
+"sıkıştı", "içeride kaldı") gives its count to `trapped`; an injury cue ("yaralı", "kanıyor",
+"kırık", "nefes alamıyor") to `injured`. A clause that is only a count ("..., üç kişi") inherits
+the cues of the clause before it.
 """
 
 from __future__ import annotations
@@ -44,8 +45,22 @@ TENS = {
     "seksen": 80,
     "doksan": 90,
 }
+HUNDRED = "yüz"
 # "biri yaralı", "ikisi yaralı": a subset of people already counted.
-PARTITIVES = {"biri": 1, "birisi": 1, "ikisi": 2, "üçü": 3, "dördü": 4, "beşi": 5}
+PARTITIVES = {
+    "biri": 1,
+    "birisi": 1,
+    "ikisi": 2,
+    "üçü": 3,
+    "dördü": 4,
+    "beşi": 5,
+    "altısı": 6,
+    "yedisi": 7,
+    "sekizi": 8,
+    "dokuzu": 9,
+}
+# "3'ü yaralı" is tokenized as "3", "ü".
+DIGIT_PARTITIVE_SUFFIXES = {"i", "ı", "u", "ü", "si", "sı", "su", "sü"}
 
 PERSON_NOUNS = (
     "kişi",
@@ -79,7 +94,20 @@ FAMILY_WORDS = {
 # Words a count-only clause may carry besides the count ("en az üç kişi var").
 FILLER = {"en", "az", "fazla", "falan", "kadar", "var", "yaklaşık", "tahminen", "belki", "da", "de"}
 
-TRAPPED_WORDS = {"enkazda", "enkazdayız", "mahsur", "kaldı", "kaldılar", "çıkamıyor"}
+TRAPPED_WORDS = {"enkazda", "enkazdayız", "mahsur", "çıkamıyor"}
+# "kaldı" alone is not trapped ("dışarıda kaldı"); it is when the clause says where inside.
+STAYED_WORDS = {"kaldı", "kaldılar", "kalmış", "kalmışlar"}
+INSIDE_PREFIXES = (
+    "içeri",
+    "içer",
+    "yukarı",
+    "asansör",
+    "enkaz",
+    "bodrum",
+    "merdiven",
+    "banyo",
+    "odada",
+)
 TRAPPED_PREFIXES = ("sıkış", "kımıldayamıyor")
 INJURY_PREFIXES = ("yaralı", "kanıyor", "kanama", "kırık", "baygın", "bayıldı")
 INJURY_PHRASES = ("nefes alamıyor", "kan kaybı", "bilinci kapalı", "yanıt vermiyor")
@@ -103,11 +131,18 @@ def _is_family(tok: str) -> bool:
 def _number_at(toks: list[str], i: int) -> tuple[int, int] | None:
     """Parse a number starting at toks[i]; return (value, tokens used).
 
-    "on dört" is 14; two units in a row ("yedi sekiz kişi") are a range and give the larger.
+    "on dört" is 14, "iki yüz on" is 210; two units in a row ("yedi sekiz kişi") are a range and
+    give the larger.
     """
     tok = toks[i]
     if tok.isdigit():
         return int(tok), 1
+    if tok == HUNDRED or (tok in UNITS and i + 1 < len(toks) and toks[i + 1] == HUNDRED):
+        mult, used = (1, 1) if tok == HUNDRED else (UNITS[tok], 2)
+        rest = _number_at(toks, i + used) if i + used < len(toks) else None
+        if rest is not None and rest[0] < 100:
+            return mult * 100 + rest[0], used + rest[1]
+        return mult * 100, used
     if tok in TENS:
         value, used = TENS[tok], 1
         if i + 1 < len(toks) and toks[i + 1] in UNITS:
@@ -150,6 +185,10 @@ class _Clause:
                 continue
             if tok in PARTITIVES:
                 self.partitive = PARTITIVES[tok]
+            elif tok.isdigit() and i + 1 < len(toks) and toks[i + 1] in DIGIT_PARTITIVE_SUFFIXES:
+                self.partitive = int(tok)
+                i += 2
+                continue
             elif _is_family(tok):
                 self.nouns += 1
             if tok not in FILLER:
@@ -169,7 +208,11 @@ class _Clause:
             return True
         if "göçük altında" in self.text or "altında kaldı" in self.text:
             return True
-        return any(t in TRAPPED_WORDS or t.startswith(TRAPPED_PREFIXES) for t in self.toks)
+        if any(t in TRAPPED_WORDS or t.startswith(TRAPPED_PREFIXES) for t in self.toks):
+            return True
+        return any(t in STAYED_WORDS for t in self.toks) and any(
+            t.startswith(INSIDE_PREFIXES) or t.endswith(("katta", "katında")) for t in self.toks
+        )
 
     @property
     def injury_cue(self) -> bool:
@@ -212,13 +255,20 @@ def _max(a: int | None, b: int | None) -> int | None:
 def extract_hazards(text: str) -> Hazard:
     t = _lower(text)
     hazards = Hazard.NONE
-    if re.search(r"\b(yangın|alev|yanıyor)|\bateş\b", t):
+    # "yanıyor" alone is not fire ("ışıklar yanıyor"); a burning place is.
+    burning = r"\b(bina|ev|daire|kat|çatı|apartman|mutfak|oda|her yer)\w* yanıyor"
+    if re.search(r"\b(yangın|alev)|\bateş\b|" + burning, t):
         hazards |= Hazard.FIRE
     if re.search(r"\b(gaz|gazı|doğalgaz\w*)\b", t):
         hazards |= Hazard.GAS
     if re.search(r"\bsu bas|\bsu doluyor|\bsel\b|\bboru\w* patla", t):
         hazards |= Hazard.WATER
-    if re.search(r"kıvılcım|\belektrik (tel|kablo|çarp)|\bkablo|\btrafo", t):
+    if re.search(r"kıvılcım|\belektrik (tel|kablo|çarp)|\btrafo", t):
+        hazards |= Hazard.ELECTRICITY
+    # A loose cable is a hazard; "telefon kablosu" or a cable merely mentioned is not.
+    if re.search(
+        r"(?<!telefon )(?<!internet )\b(kablo|tel)\w* (kop|düş|yer|açık|sark|kıvılcım)", t
+    ):
         hazards |= Hazard.ELECTRICITY
     if re.search(r"\b(çökmek üzere|çökecek|çöküyor|yıkılmak üzere|yıkılacak|yıkılıyor)", t):
         hazards |= Hazard.COLLAPSE
@@ -231,6 +281,7 @@ def extract_counts(text: str) -> Counts:
     """People, injured, trapped and hazards from one utterance's text."""
     t = _lower(text)
     people = injured = trapped = None
+    any_trapped = any_injury = False
     prev: _Clause | None = None
     for part in _CLAUSE.split(t):
         clause = _Clause(part.strip())
@@ -241,11 +292,18 @@ def extract_counts(text: str) -> Counts:
         people = _max(people, count)
         if clause.trapped_cue or (cue_from is not clause and cue_from.trapped_cue):
             trapped = _max(trapped, count)
+            any_trapped = True
         if clause.injury_cue:
+            any_injury = True
             injured = _max(injured, clause.injured())
         elif cue_from is not clause and cue_from.injury_cue:
             injured = _max(injured, count)
         prev = clause
+    # A cue with no number is still at least one person.
+    if any_trapped and trapped is None:
+        trapped = 1
+    if any_injury and injured is None:
+        injured = 1
     people = _max(people, _max(injured, trapped))
     if people == 0:
         people = None  # "yaralı yok" says nothing about how many people there are
