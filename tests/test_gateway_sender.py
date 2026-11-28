@@ -855,3 +855,22 @@ async def test_failed_encode_after_far_hangup_still_frees_mimi(relay: MemoryRela
     await until(lambda: r.pool.in_use == 0)
     assert r.relay.frames("audio") == []
     await r.close()
+
+
+async def test_back_down_to_3_during_the_up_wait_cuts_nothing_more(relay: MemoryRelay) -> None:
+    # Up from 3 and down again before the first pause: the utterance stays read, and the
+    # pending up cut must not split it once more at its next word gap.
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await tier(r.leg, 2)
+    await tier(r.leg, 3)
+    await say(r.leg, speech(0.8))
+    await tier(r.leg, 2)  # waits up to UP_WAIT_S for a pause
+    await say(r.leg, speech(0.1))
+    await tier(r.leg, 3)  # back down before that pause
+    await say(r.leg, speech(0.6), silence(0.04), speech(1.0), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) >= 1)
+    await asyncio.sleep(0.2)
+    assert [f["tier"] for f in relay.frames("utterance")] == [3]
+    assert relay.frames("audio") == []
+    await r.close()

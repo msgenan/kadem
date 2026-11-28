@@ -338,9 +338,11 @@ class SenderLeg:
                 self._hold_audio = True
                 self._up_wait = round(UP_WAIT_S / PHONE_FRAME_S)
             elif old < 3 and tier == 3 and self._segmenter.speaking:
-                heard = self._segmenter.split(DOWN_LOOKBACK_S)
+                self._hold_audio, self._up_wait = False, 0  # no pending up cut in tier 3
+                # Cut only if the part so far was heard; else all of it is read as one.
+                heard = self._segmenter.split(DOWN_LOOKBACK_S) if self._covered else None
                 if heard is not None:
-                    self._transcribe(heard, self._audio_tier if self._covered else BOTTOM)
+                    self._transcribe(heard, self._audio_tier)
                 self._covered = False  # the rest leaves no audio
         self._selector.accepted(tier, rc.epoch_ms())
 
