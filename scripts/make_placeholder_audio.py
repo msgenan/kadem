@@ -53,7 +53,7 @@ def main() -> None:
     voice = PiperVoice.load(
         ascii_path(model),
         config_path=ascii_path(config),
-        espeak_data_dir=ascii_path(Path(piper.__file__).parent / "espeak-ng-data"),
+        espeak_data_dir=ascii_path(Path(str(piper.__file__)).parent / "espeak-ng-data"),
     )
     src_rate = voice.config.sample_rate
 
