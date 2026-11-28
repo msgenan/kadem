@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
-from kadem.relay.server import Relay, create_app
+from kadem.relay.server import Call, Relay, create_app
 
 
 @pytest.fixture
@@ -357,3 +357,14 @@ def test_fits_uses_the_measured_tier3_rate() -> None:
             center.receive_json()
             fits = client.get("/api/stats").json()["links"]["main"]["fits"]
             assert fits["tier3_kbps"] == 0.11  # no tier-3 calls left: default
+
+
+def test_tier3_time_adds_up_over_several_tier3_spells() -> None:
+    call = Call("c-1", "mac", "112", "main", 1, {})
+    call.set_tier(1, 0)
+    call.set_tier(3, 1_000)  # 3 s at tier 3
+    call.set_tier(1, 4_000)  # 2 s at tier 1, not counted
+    call.set_tier(3, 6_000)  # still at tier 3 since 6 s
+    assert call.tier3_sample(9_500) == (0, 6_500)
+    call.set_tier(3, 9_500)  # re-asking for tier 3 neither loses nor double-counts time
+    assert call.tier3_sample(10_000) == (0, 7_000)
