@@ -53,6 +53,9 @@ paralel başlar. Santral yetişmezse: iki sahte telefon + panel. Geçit yetişme
 5. **03:00-07:00 · nöbetli uyku**: yalnız risksiz iş (test, README, ölçüm tekrarı).
 6. **07:00-09:00 · N4 prova**: iki tam prova; yedek video (geçit demosu + uygulama demosu); sayılar sunuma.
    **09:00 özellik kapanır**, 12:30 kod donar, 13:45 sahne kontrolü, 14:00 sunum.
+7. **Sunumdan sonra · kapatma** (`docs/gateway.md` bölüm 6): Asterisk durur; `/etc/kadem/kadem.env` ve üretilen
+   `kadem_pjsip.conf` / `kadem_globals.conf` silinir; `iptables` kuralları geri alınır; görevliler dahilileri ve
+   dışarı arama iznini geri alır.
 
 ## Sahip kararları (28 Kas 19:40)
 - K1 telefon bacağı: **Asterisk sunucuda** (Ubuntu paketi, AudioSocket); santrale SIP ile iki dahili olarak kaydolur,
@@ -62,6 +65,8 @@ paralel başlar. Santral yetişmezse: iki sahte telefon + panel. Geçit yetişme
 - K2 iki telefon (28 Kas 22:10'da değişti): **sistem arar**. Sunucudaki Asterisk santraldeki 201 / 202
   dahilileri üzerinden önce sahibi (bacak A, 9092), sonra Salih'i (bacak B, 9093) dışarı arar; geçit eşleştirmesi
   aynı (A `call`, B `meet`). Akış: `docs/gateway.md` bölüm 7. Eski hâli: "ikisi de arar, dış arama yok".
+  Değerler (dahili, parola, numara) yalnız sunucuda `/etc/kadem/kadem.env` (root, `600`), sahip girer; Asterisk
+  parçaları ondan bir betikle üretilir (`docs/gateway.md` bölüm 1, "Değerler").
 - K3 kademe 1-2 sesi: **yalnız konuşurken** (VAD), karşıda hafif arka plan sesi.
 - K4 kartlar: **lider + yönetici yeniden açılır**, yazar ve testçiler Opus (akşam kararıyla güncellendi); Salih G13 ve G9.
 

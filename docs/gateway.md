@@ -17,12 +17,13 @@ telefon ─ santral ─SIP/RTP G.711─ Asterisk (ekip sunucusu) ─AudioSocket 
 | `<sunucu>` | ekip sunucusunun adresi | ekipte paylaşılır (`docs/server.md`) |
 | `<santral-host>`, `<santral-port>` | santralin SIP adresi ve kayıt portu | görevliler |
 | `<santral-ağı>` | santralin SIP ve RTP gönderdiği adres aralığı (CIDR, ör. `/24`) | görevliler ya da `getent hosts` |
-| `<kullanici-a>`, `<parola-a>` | geçit A dahilisinin SIP kullanıcı adı ve parolası | görevliler |
-| `<kullanici-b>`, `<parola-b>` | geçit B dahilisi için aynısı | görevliler |
-| `<telefon-a>`, `<telefon-b>` | dışarı aranacak iki telefon (sahip, Salih), santralin beklediği biçimde | sahip, Salih (7. bölüm) |
+| `PBX_EXT_A`, `PBX_PASS_A` | geçit A dahilisinin (201) SIP kullanıcı adı ve parolası | görevliler; sahip `kadem.env`'e girer |
+| `PBX_EXT_B`, `PBX_PASS_B` | geçit B dahilisi (202) için aynısı | görevliler; sahip `kadem.env`'e girer |
+| `KADEM_PHONE_A`, `KADEM_PHONE_B` | dışarı aranacak iki telefon (sahip, Salih), santralin beklediği biçimde | sahip girer, Salih'inki onun onayıyla |
 
-Gerçek değerler yalnız sunucudaki `/etc/asterisk/` dosyalarında ve sahibin yerel `.env`'inde durur; repoya,
-issue'ya, PR'a ya da sohbete yazılmaz.
+Dahili, parola ve numara yalnız sunucudaki `/etc/kadem/kadem.env` dosyasında (yalnız `root`, `600`) ve ondan
+üretilen iki Asterisk parçasında durur (1. bölüm, "Değerler"); adresler sunucudaki `/etc/asterisk/` dosyalarında.
+Hiçbiri repoya, issue'ya, PR'a ya da sohbete yazılmaz.
 
 Kural: **sunucudaki her kurulum ve port adımı uygulanmadan önce sahibe gösterilir** (issue #85). `docs/server.md`
 "port açılmaz" der; K1 bunun tek istisnasıdır: SIP ve küçük bir RTP aralığı, yalnız santralin adresine. `ufw`
@@ -37,7 +38,8 @@ başlar; santralden gelen hiçbir arama ona ulaşamaz (7. bölüm).
 3. Kayıt adresi, portu ve taşıma (UDP 5060 mı, TCP mi?).
 4. Santralin SIP ve ses (RTP) için kullandığı adres aralığı.
 5. 201 ve 202 dışarı, cep telefonuna arayabilir mi (`callpermission` 3: yerel + sabit + GSM), numara hangi
-   biçimde çevrilir (`05..`, `+90..`), arayan numara hangi DID olur, ortak bakiyeden harcamamıza izin var mı.
+   biçimde çevrilir (DID'ler `90` ile başlar, cep için büyük olasılıkla `905xxxxxxxxx`), arayan numara hangi DID
+   olur, ortak bakiyeden harcamamıza izin var mı.
 6. Dahililerde aynı anda ikinci arama (`callwaiting`) açık mı (yük denemesi için, şart değil).
 
 Gelen arama kullanılmaz: ortak DID başka bir ekibin sesli asistanına gider ve o kurala dokunulmaz (K2, 22:10).
@@ -96,6 +98,78 @@ rtpstart=10000
 rtpend=10099
 ```
 
+### Değerler: `/etc/kadem/kadem.env` ve üretilen iki parça
+
+Karar (sahip, #139 yorumu): dahili kullanıcı adları, parolalar ve iki telefon numarası sunucuda **tek dosyada**
+durur, `/etc/kadem/kadem.env`, yalnız `root` okur (`chmod 600`). Değerleri sahip kendisi girer (Salih'in numarası
+Salih'in onayıyla). Satırlar tırnaksız `ANAHTAR=değer`; anahtarlar `PBX_EXT_A`, `PBX_EXT_B` (201, 202 dahilileri),
+`PBX_PASS_A`, `PBX_PASS_B` (parolalar), `KADEM_PHONE_A`, `KADEM_PHONE_B` (sahip, Salih). Dosyanın içeriği repoda,
+issue'da, PR'da, sohbette yoktur; kontrol yalnız `ls -l` ile yapılır, `cat` edilmez.
+
+```sh
+install -d -m 700 -o root -g root /etc/kadem
+# sahip /etc/kadem/kadem.env'i kendisi yazar (içerik burada yok), sonra:
+chown root:root /etc/kadem/kadem.env && chmod 600 /etc/kadem/kadem.env
+ls -l /etc/kadem/kadem.env                # -rw------- root root
+```
+
+Asterisk `asterisk` kullanıcısıyla çalışır ve `600` dosyayı okuyamaz; ayrıca `pjsip.conf` ortam değişkeni
+açmaz. Bu yüzden `root` bir betikle iki parça üretir, Asterisk yalnız onları `#include` eder:
+`/etc/asterisk/kadem_pjsip.conf` (iki dahilinin kimliği) ve `/etc/asterisk/kadem_globals.conf` (iki numara,
+`[globals]`), ikisi de `root:asterisk 640`. Betik değer yazdırmaz.
+
+```sh
+cat > /usr/local/sbin/kadem-asterisk-conf <<'SH'
+#!/bin/sh
+# /etc/kadem/kadem.env -> /etc/asterisk/kadem_pjsip.conf, kadem_globals.conf (değer yazdırmaz)
+set -eu
+env=/etc/kadem/kadem.env
+get() {
+  v=$(sed -n "s/^$1=//p" "$env" | tail -n 1)
+  [ -n "$v" ] || { echo "kadem.env: $1 eksik" >&2; exit 1; }
+  printf '%s' "$v"
+}
+ext_a=$(get PBX_EXT_A); pass_a=$(get PBX_PASS_A)
+ext_b=$(get PBX_EXT_B); pass_b=$(get PBX_PASS_B)
+phone_a=$(get KADEM_PHONE_A); phone_b=$(get KADEM_PHONE_B)
+umask 027
+cd /etc/asterisk
+cat > kadem_pjsip.conf.new <<EOF
+[gw-a](+)
+outbound_auth/username=$ext_a
+outbound_auth/password=$pass_a
+endpoint/from_user=$ext_a
+
+[gw-b](+)
+outbound_auth/username=$ext_b
+outbound_auth/password=$pass_b
+endpoint/from_user=$ext_b
+EOF
+cat > kadem_globals.conf.new <<EOF
+[globals]
+KADEM_PHONE_A=$phone_a
+KADEM_PHONE_B=$phone_b
+EOF
+chown root:asterisk kadem_pjsip.conf.new kadem_globals.conf.new
+mv -f kadem_pjsip.conf.new kadem_pjsip.conf
+mv -f kadem_globals.conf.new kadem_globals.conf
+echo "kadem-asterisk-conf: iki parça üretildi"
+SH
+chmod 700 /usr/local/sbin/kadem-asterisk-conf
+kadem-asterisk-conf
+```
+
+- `pjsip.conf`'un **sonuna** `#include kadem_pjsip.conf`, `extensions.conf`'un sonuna `#include kadem_globals.conf`
+  eklenir. `[gw-a](+)` önceden tanımlı `gw-a` bölümüne satır ekler; bu yüzden include, sihirbazlardan sonra gelir.
+  Bu yapı Asterisk 20.6'da denenmedi; `(+)` sihirbazda tutmazsa betik `[gw-a]` ve `[gw-b]` bölümlerinin
+  tamamını üretir ve `pjsip.conf`'tan çıkarılır.
+- Asterisk yapılandırmasında `;` yorum başlatır: parolada `;` varsa üretilen satır kesilir. Görevlilerden `;`
+  içermeyen parola isteyin (ya da betik yerine elle `\;` yazın).
+- `kadem.env` her değiştiğinde: `kadem-asterisk-conf && asterisk -rx "module reload res_pjsip.so" &&
+  asterisk -rx "dialplan reload"`.
+- Numara biçimi santralin beklediği gibi: DID'ler `90` ile başlar, cep için büyük olasılıkla `905xxxxxxxxx`;
+  ilk denemede teyit edilir (5. bölüm, `404`/`484`).
+
 ### `/etc/asterisk/pjsip.conf`
 
 ```ini
@@ -125,11 +199,9 @@ sends_registrations=yes
 sends_auth=yes
 accepts_registrations=no
 accepts_auth=no
-outbound_auth/username=<kullanici-a>
-outbound_auth/password=<parola-a>
+; outbound_auth/username, outbound_auth/password, endpoint/from_user: kadem_pjsip.conf (üretilir, yukarıda)
 registration/contact_user=gw-a      ; santral bu dahiliyi INVITE ederken bu adı çağırır
 registration/retry_interval=20
-endpoint/from_user=<kullanici-a>
 endpoint/context=kadem-in
 endpoint/allow=!all,alaw,ulaw
 endpoint/direct_media=no
@@ -140,11 +212,10 @@ endpoint/dtmf_mode=rfc4733
 identify/match=<santral-ağı>
 aor/qualify_frequency=30
 
-[gw-b](gw-a)                        ; aynısı, yalnız kimlik farklı
-outbound_auth/username=<kullanici-b>
-outbound_auth/password=<parola-b>
+[gw-b](gw-a)                        ; aynısı, yalnız kimlik farklı (kimlik kadem_pjsip.conf'ta)
 registration/contact_user=gw-b
-endpoint/from_user=<kullanici-b>
+
+#include kadem_pjsip.conf           ; en sonda: gw-a ve gw-b'ye kimlik ekler
 ```
 
 Santral TCP isterse: `[transport-tcp]` (`protocol=tcp`, `bind=0.0.0.0:5070`) ekleyin, sihirbazlarda
@@ -193,7 +264,8 @@ exten => gw-b,1,Answer()
 ### İzinler ve log
 
 ```sh
-chown root:asterisk /etc/asterisk/pjsip.conf && chmod 640 /etc/asterisk/pjsip.conf   # parolalar burada
+chown root:asterisk /etc/asterisk/pjsip.conf && chmod 640 /etc/asterisk/pjsip.conf
+ls -l /etc/asterisk/kadem_*.conf      # -rw-r----- root asterisk (parolalar ve numaralar burada)
 ```
 
 KVKK: Asterisk logu arayan numarasını yazar. `/etc/asterisk/logger.conf` içinde `[logfiles]` altında yalnız
@@ -216,6 +288,7 @@ iptables -I INPUT -p udp --dport 10000:10099 -s <santral-ağı> -j ACCEPT
 ### Başlat ve doğrula
 
 ```sh
+kadem-asterisk-conf                       # kadem.env -> iki parça
 systemctl start asterisk
 asterisk -rx "pjsip show registrations"   # gw-a ve gw-b: Registered
 asterisk -rx "pjsip show endpoints"       # gw-a, gw-b; anonim uç yok
@@ -310,7 +383,7 @@ Port `KADEM_GATEWAY_AUDIO_PORT` (öntanımlı 9092) ya da `--port` ile verilir. 
 | Tünel yeniden açılmıyor: `remote port forwarding failed` | ağ kopunca sunucudaki eski `sshd` oturumu 9092/9093'ü hâlâ tutuyor (`ServerAlive*` yalnız istemci tarafını keser) | sunucuda `ss -ltnp \| grep -E '9092\|9093'` ile eski `sshd` sürecini bulup kapatın (sahip onayıyla) |
 | Ses bozuk ya da hızlı/yavaş | bayt sırası ya da kare temposu | `scripts/fake_phone.py serve` ile kare/sn'ye bakın |
 | Dışarı arama `403` / `Forbidden` (INVITE'a) | dahilinin `callpermission`'ı GSM'e izin vermiyor ya da bakiye yok | görevlilere sorun (0. bölüm, madde 5) |
-| Dışarı arama `404` / `484` | numara biçimi santralin beklediği gibi değil | `kadem_numbers.conf`'ta biçimi değiştirin (`05..` / `+90..`), `dialplan reload` |
+| Dışarı arama `404` / `484` | numara biçimi santralin beklediği gibi değil | sahip `kadem.env`'de biçimi düzeltir (`905xxxxxxxxx`), `kadem-asterisk-conf`, `dialplan reload` |
 | B açıyor, ses yok, birkaç saniyede kapanıyor | B, A açıldıktan 30 sn sonra açtı; geçit B bacağı reddetti (`WAIT_LEG_S`) | tetikleyiciyi yeniden çalıştırın; B hızlı açsın (7. bölüm, zamanlama) |
 
 ## 6. Kapatma (hackathon sonu)
@@ -321,7 +394,9 @@ iptables -D INPUT -p udp --dport 5070 -s <santral-ağı> -j ACCEPT
 iptables -D INPUT -p udp --dport 5070 -j DROP
 iptables -D INPUT -p udp --dport 10000:10099 -s <santral-ağı> -j ACCEPT
 iptables -D INPUT -p udp --dport 10000:10099 -j DROP
-rm /etc/asterisk/kadem_numbers.conf      # iki telefon numarası
+rm -f /etc/kadem/kadem.env /etc/asterisk/kadem_pjsip.conf /etc/asterisk/kadem_globals.conf   # değerler
+rmdir /etc/kadem && rm -f /usr/local/sbin/kadem-asterisk-conf
+ls /etc/kadem /etc/asterisk/kadem_* 2>&1     # ikisi de "No such file" demeli
 ```
 
 Görevlilere dahililerin bırakıldığını söyleyin; dahililerin dışarı arama iznini geri almalarını isteyin. Windows
@@ -369,19 +444,10 @@ root: channel originate
 
 ### Numaralar (yalnız sunucuda)
 
-Numaralar repoda, issue'da, PR'da, sohbette yoktur. Sunucuda ayrı bir dosyada, yalnız `root` ve `asterisk` okur:
-
-```sh
-cat > /etc/asterisk/kadem_numbers.conf <<'EOF'
-[globals]
-KADEM_TEL_A=<telefon-a>
-KADEM_TEL_B=<telefon-b>
-EOF
-chown root:asterisk /etc/asterisk/kadem_numbers.conf && chmod 640 /etc/asterisk/kadem_numbers.conf
-```
-
-`extensions.conf`'un sonuna `#include kadem_numbers.conf` ve aşağıdaki bağlam eklenir, sonra
-`asterisk -rx "dialplan reload"`. Numara biçimi (`05..` mı `+90..` mı) santrale göre (0. bölüm, madde 5).
+Numaralar repoda, issue'da, PR'da, sohbette yoktur. Sahip onları `/etc/kadem/kadem.env`'e (`KADEM_PHONE_A`,
+`KADEM_PHONE_B`) girer; `kadem-asterisk-conf` onları `kadem_globals.conf`'a `[globals]` olarak yazar (1. bölüm,
+"Değerler"). `extensions.conf`'un sonuna `#include kadem_globals.conf` ve aşağıdaki bağlam eklenir, sonra
+`asterisk -rx "dialplan reload"`.
 
 ### `extensions.conf`: `kadem-out`
 
@@ -389,9 +455,9 @@ chown root:asterisk /etc/asterisk/kadem_numbers.conf && chmod 640 /etc/asterisk/
 [kadem-out]
 ; Yalnız root'un "channel originate" komutuyla girilir. Santralden gelen aramalar kadem-in'e düşer
 ; ve oradan buraya yol (Goto, Dial) yoktur; numaralar sabittir, dışarıdan numara alınmaz.
-exten => a,1,Dial(PJSIP/${KADEM_TEL_A}@gw-a,40)       ; 201 üzerinden sahibi arar
+exten => a,1,Dial(PJSIP/${KADEM_PHONE_A}@gw-a,40)       ; 201 üzerinden sahibi arar
  same => n,Hangup()
-exten => b,1,Dial(PJSIP/${KADEM_TEL_B}@gw-b,25)       ; 202 üzerinden Salih'i arar
+exten => b,1,Dial(PJSIP/${KADEM_PHONE_B}@gw-b,25)       ; 202 üzerinden Salih'i arar
  same => n,Hangup()
 
 exten => a-up,1,Originate(Local/b@kadem-out,exten,kadem-out,b-up,1,30,a)   ; B'yi beklemeden başlat
@@ -407,7 +473,8 @@ exten => a-ses,1,AudioSocket(${UUID()},127.0.0.1:9092)   ; yalnız A, B'siz (3. 
 - `Local/a` açılınca (yani telefon A açınca) `originate` komutunun öbür ucu `a-up`'a bağlanır; ses telefon A ile
   AudioSocket arasında `Local` kanalı üzerinden akar.
 - `Dial(PJSIP/<numara>@gw-a)` aramayı 201'in kaydıyla santrale verir; santralin 401 sorusuna `gw-a`
-  sihirbazının `outbound_auth`'u (`sends_auth=yes`) cevap verir. `pjsip.conf` değişmez.
+  sihirbazının `outbound_auth`'u (`sends_auth=yes`, `kadem_pjsip.conf`) cevap verir. Bu bölüm için `pjsip.conf`
+  değişmez.
 - `Originate`'in `a` seçeneği Asterisk 20'de vardır diye biliyoruz; yoksa `a-up` B'yi başlatamaz (AudioSocket
   bitene kadar bekler). O durumda B'yi ikinci bir `channel originate` komutuyla elle, A açılır açılmaz başlatın.
 
@@ -439,12 +506,12 @@ exten => a-ses,1,AudioSocket(${UUID()},127.0.0.1:9092)   ; yalnız A, B'siz (3. 
 
 ### Sahibe açık sorular
 
-1. **Salih'in numarası sunucuya nasıl girer?** Asterisk aramayı sunucudan yaptığı için numara
-   `kadem_numbers.conf`'ta olmalı; Salih'in yalnız kısıtlı tünel anahtarı var, sunucuya yazamaz. Seçenek: Salih
-   numarayı sahibe özel kanaldan verir, sahip dosyaya yazar. Sohbete, issue'ya, ortak kanala yazılmaz.
+1. **Parola anahtarlarının adı**: karar `PBX_EXT_A/B`, parolalar ve `KADEM_PHONE_A/B` diyor; parola anahtarları
+   burada `PBX_PASS_A`, `PBX_PASS_B` varsayıldı. `kadem.env`'de başka adsa betikteki iki `get` değişir.
+   (Salih'in numarasını sahip, Salih'in onayıyla girer: karar verildi.)
 2. **Sıra ve zaman aşımı**: A (sahip) önce, B (Salih) A açınca; B 30 sn içinde açmalı (`Dial` 25 sn). Uygun mu,
    yoksa Salih önce mi (60 sn pay)? Sahnede A'yı kim açar, B açana kadar A ne duyar (geçit sessizlik/hafif
    konfor gürültüsü verir)?
 3. **Görevli izni ve bakiye**: 201/202'de `callpermission` 3 açılıyor mu, ortak bakiyeden kaç dakika
    harcayabiliriz, numara biçimi ve görünen arayan numara ne?
-4. **201 = `gw-a`, 202 = `gw-b` eşlemesi** doğru mu (`pjsip.conf`'taki `<kullanici-a>` / `<kullanici-b>`)?
+4. **201 = `gw-a`, 202 = `gw-b` eşlemesi** doğru mu (`kadem.env`'deki `PBX_EXT_A` / `PBX_EXT_B`)?
