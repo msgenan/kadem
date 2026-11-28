@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -23,6 +23,7 @@ log = logging.getLogger("kadem.center")
 
 PUSH_INTERVAL_S = 0.25
 LIVE_SEND_TIMEOUT_S = 0.5
+PAGE_PREFIXES = ("/panel", "/live", "/static/")
 WEB_DIR = Path(__file__).resolve().parents[3] / "web" / "center"
 DEFAULT_RELAY_URL = "ws://127.0.0.1:8800"
 
@@ -89,6 +90,14 @@ def create_app(
 
     app = FastAPI(title="Kadem 112 center", lifespan=lifespan)
     app.state.center = state
+
+    @app.middleware("http")
+    async def revalidate_pages(request: Request, call_next: Any) -> Response:
+        """Pages and static files change during rehearsals; make browsers revalidate them."""
+        response: Response = await call_next(request)
+        if request.url.path.startswith(PAGE_PREFIXES):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     @app.get("/")
     async def root() -> RedirectResponse:

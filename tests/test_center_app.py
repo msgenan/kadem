@@ -71,3 +71,9 @@ def test_live_page_and_vendored_leaflet_served(client: TestClient) -> None:
 def test_live_ws_accepts_listener(client: TestClient) -> None:
     with client.websocket_connect("/ws/live") as ws:
         ws.send_text("hi")
+
+
+def test_pages_and_static_files_are_revalidated(client: TestClient) -> None:
+    for path in ("/panel", "/live", "/static/panel.js"):
+        assert client.get(path).headers["cache-control"] == "no-cache"
+    assert "cache-control" not in client.get("/api/state").headers
