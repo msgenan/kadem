@@ -66,3 +66,16 @@ def test_rejects_bad_input() -> None:
         unpack_codes(b"")
     with pytest.raises(ValueError):
         unpack_codes(pack_codes(random_frames(2))[:-1])
+
+
+def test_rejects_zero_frame_header() -> None:
+    with pytest.raises(ValueError):
+        unpack_codes(b"\x00")
+
+
+def test_rejects_padded_or_truncated_payload() -> None:
+    payload = pack_codes(random_frames(FRAMES_PER_PAYLOAD))
+    with pytest.raises(ValueError):
+        unpack_codes(payload + b"\x00")
+    with pytest.raises(ValueError):
+        unpack_codes(bytes([FRAMES_PER_PAYLOAD + 1]) + payload[1:])

@@ -51,6 +51,8 @@ def unpack_codes(
     if not payload:
         raise ValueError("empty tier-2 payload")
     n_frames = payload[0]
+    if n_frames == 0:
+        raise ValueError("tier-2 payload has n_frames 0")
     expected = payload_size(n_frames, n_codebooks, bits)
     if len(payload) != expected:
         raise ValueError(f"tier-2 payload is {len(payload)} bytes, expected {expected}")
