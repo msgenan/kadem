@@ -100,12 +100,14 @@ exten => s,1,Playback(beep)
 
 [kadem-out-a]
 ; A açınca: geçit A'ya ver, ardından B'yi ara
-exten => s,1,System(/etc/kadem/call.sh b-pair &)
- same => n,AudioSocket(${UUID()},127.0.0.1:9092)
+; Asterisk 20.6'da UUID() yok: kimlik çekirdekten okunur
+exten => s,1,Set(ID=${FILTER(0-9a-f-,${SHELL(cat /proc/sys/kernel/random/uuid)})})
+ same => n,AudioSocket(${ID},127.0.0.1:9092)
  same => n,Hangup()
 
 [kadem-out-b]
-exten => s,1,AudioSocket(${UUID()},127.0.0.1:9093)
+exten => s,1,Set(ID=${FILTER(0-9a-f-,${SHELL(cat /proc/sys/kernel/random/uuid)})})
+ same => n,AudioSocket(${ID},127.0.0.1:9093)
  same => n,Hangup()
 EOF
 

@@ -117,6 +117,8 @@ Denenip öğrenilenler:
 - `aor/qualify_frequency=0`: santral `OPTIONS`'a cevap vermiyor; açık bırakılınca uçlar `Unavailable` görünüyor ve
   dışarı arama kurulmuyor.
 - `gw-b`, `gw-a`'dan türer (`[gw-b](gw-a)`); yalnız kimlik ve `contact_user` farklı.
+- Asterisk 20.6'da `UUID()` dialplan fonksiyonu yok. AudioSocket kimliği çekirdekten okunur:
+  `Set(ID=${FILTER(0-9a-f-,${SHELL(cat /proc/sys/kernel/random/uuid)})})`, sonra `AudioSocket(${ID},...)`.
 
 `kadem.env` her değiştiğinde: `/etc/kadem/render.sh && asterisk -rx "core reload"`.
 
@@ -141,7 +143,6 @@ asterisk -rx "pjsip show endpoints"       # gw-a, gw-b; anonim uç yok
 ss -lunpt | grep asterisk                 # yalnız :5070 (ve arama sırasında 10000-10099)
 ss -ltnp  | grep asterisk                 # boş olmalı
 /etc/kadem/fw.sh show                     # dört kural
-ps -o user= -C asterisk                   # Asterisk'in kullanıcısı: 7. bölüm, "Asterisk'in kullanıcısı"
 ```
 
 Asterisk 5070 dışında bir port dinliyorsa (ör. `:5060` chan_sip, `:4520` DUNDi, `:4569` IAX, `:5038` AMI,
@@ -233,7 +234,7 @@ Port `KADEM_GATEWAY_AUDIO_PORT` (öntanımlı 9092) ya da `--port` ile verilir. 
 | Ses bozuk ya da hızlı/yavaş | bayt sırası ya da kare temposu | `scripts/fake_phone.py serve` ile kare/sn'ye bakın |
 | Dışarı arama `403` / `Forbidden` (INVITE'a) | dahilinin `callpermission`'ı GSM'e izin vermiyor ya da bakiye yok | görevlilere sorun (0. bölüm, madde 5) |
 | Dışarı arama `404` / `484` | numara biçimi santralin beklediği gibi değil | sahip `kadem.env`'de biçimi düzeltir (`905xxxxxxxxx`); `call.sh` her çalışmada yeniden okur |
-| `pair`: A açıyor, B hiç çalmıyor | `kadem-out-a`'daki `System` `call.sh b-pair`'i çalıştıramadı | 7. bölüm, "Asterisk'in kullanıcısı"; o an elle `call.sh b-pair` |
+| `pair`: A açıyor, B hiç çalmıyor | `call.sh` A'nın `Up` olduğunu görmedi (45 sn) ya da B'nin aranması hata verdi | `call.sh`'nin çıktısına bakın; o an elle `call.sh b-pair` |
 | B açıyor, ses yok, birkaç saniyede kapanıyor | B, A açıldıktan 30 sn sonra açtı; geçit B bacağı reddetti (`WAIT_LEG_S`) | `pair`'i yeniden çalıştırın; B hızlı açsın (7. bölüm, zamanlama) |
 
 ## 6. Kapatma (hackathon sonu)
@@ -261,10 +262,9 @@ kurala dokunulmaz, bu yüzden telefonlar santrali aramaz; **sunucudaki Asterisk 
 
 ```
 root: /etc/kadem/call.sh pair
-  └─ originate PJSIP/<A>@gw-a ─► telefon A açar ─► kadem-out-a
-                                                    ├─ System(call.sh b-pair &)
-                                                    │    └─ originate PJSIP/<B>@gw-b ─► telefon B açar ─► kadem-out-b ─AudioSocket :9093─► geçit B (meet)
-                                                    └─ AudioSocket :9092 ─► geçit A (call)
+  ├─ originate PJSIP/<A>@gw-a ─► telefon A açar ─► kadem-out-a ─AudioSocket :9092─► geçit A (call)
+  ├─ A'nın kanalı Up olana kadar bekler (0,5 sn aralıkla, en çok 45 sn)
+  └─ originate PJSIP/<B>@gw-b ─► telefon B açar ─► kadem-out-b ─AudioSocket :9093─► geçit B (meet)
 ```
 
 ### Akış
@@ -272,39 +272,44 @@ root: /etc/kadem/call.sh pair
 1. Sunucuda `root` `/etc/kadem/call.sh pair` çalıştırır. Betik iki numaranın `kadem.env`'de olduğuna bakar ve
    `asterisk -rx "channel originate PJSIP/<A>@gw-a extension s@kadem-out-a"` ile telefon A'yı 201 üzerinden arar.
    Numara komut satırına yalnız betiğin içinde girer; kabuk geçmişine ve ekrana düşmez.
-2. A açınca kanal `kadem-out-a`'ya girer: önce `System(/etc/kadem/call.sh b-pair &)` telefon B'nin aramasını
-   **arka planda** başlatır (beklemeden devam eder), sonra `AudioSocket` A'nın sesini geçit A'ya verir.
+2. A açınca kanal `kadem-out-a`'ya girer ve `AudioSocket` A'nın sesini geçit A'ya verir. `call.sh` bu arada
+   `asterisk -rx "core show channels concise"` ile A'nın kanalını yoklar; kanal `Up` olunca telefon B'yi arar
+   (hâlâ `root` olarak, adım 4). A 45 sn içinde açmazsa B aranmaz, betik hata ile çıkar.
 3. Geçit A (`call`) telefon bacağı gelir gelmez `a-b` çağrısını `dial:<B dahilisi>` ile açar (sözleşme 8.3).
    Geçit B (`meet`) gelen bacağı bekletir.
-4. `b-pair`, telefon B'yi 202 üzerinden arar; B açınca `kadem-out-b` sesi geçit B'ye verir. Geçit B bekleyen
+4. `call.sh`, telefon B'yi 202 üzerinden arar; B açınca `kadem-out-b` sesi geçit B'ye verir. Geçit B bekleyen
    bacakla eşleştirir ve `b-a`'yı açar. Geçit kodu ve eşleştirme değişmez: A `call`, B `meet`, ikisi de
    AudioSocket'ten gelen bacağı "telefon geldi" sayar, aramanın yönünü bilmez.
 5. Kapanış aynı: bir telefon kapatınca geçitler çifti bitirir, karşı geçit kendi AudioSocket'ini kapatır,
    Asterisk o telefonu da kapatır (sözleşme 8.3, Hangup).
 
-`call.sh` alt komutları: `echo-a`, `echo-b` (yankı testi, 2. bölüm), `pair` (çift). `b-pair` yalnız dialplan'ın
-iç adımıdır, elle de çalıştırılabilir. Durdurmak: telefonu kapatın ya da `asterisk -rx "channel request hangup all"`
+`call.sh` alt komutları: `echo-a`, `echo-b` (yankı testi, 2. bölüm), `pair` (çift). `b-pair` yalnız B'yi arar;
+`pair`'in B adımı aksarsa elle yedek olarak kullanılır. Durdurmak: telefonu kapatın ya da `asterisk -rx "channel request hangup all"`
 (sunucuda başka arama yoktur).
 
-### Asterisk'in kullanıcısı (doğrulanacak)
+### Asterisk'in kullanıcısı (çözüldü)
 
-`System(...)` komutu Asterisk sürecinin kullanıcısıyla çalışır. `call.sh` `/etc/kadem/kadem.env`'i (`root`, `600`)
-okur ve `/etc/kadem` yalnız `root`'a açıktır (`700`): Asterisk `asterisk` kullanıcısıyla çalışıyorsa `b-pair` başarısız olur, A açılır
-ama B hiç çalmaz. `pair` uçtan uca denenmeden önce `ps -o user= -C asterisk` ile bakılır. `root` değilse sahne için
-yedek: A açılır açılmaz sunucuda elle `/etc/kadem/call.sh b-pair`. Kalıcı çözüm (sahip kararı, açık soru 4):
-Asterisk'i `root` olarak başlatmak ya da `b-pair`'e `kadem.env` okumadan yalnız B numarasını veren dar bir yol
-(ör. `asterisk` grubunun okuyabildiği ayrı bir dosya).
+İlk tasarımda B'yi dialplan'dan `System(/etc/kadem/call.sh b-pair &)` arıyordu. Asterisk `asterisk` kullanıcısıyla
+çalışır ve `kadem.env`'i (`root`, `600`; `/etc/kadem` `700`) okuyamaz: A açılıyor, B hiç çalmıyordu. `System`
+satırı kaldırıldı; B'yi artık `root` olarak çalışan `call.sh pair` kendisi arar (adım 2). Asterisk'in kullanıcısı
+ve `kadem.env`'in izinleri değişmedi, numara Asterisk'e yalnız `channel originate` komutuyla girer.
+
+### Doğrulandı: ilk gerçek tur (28 Kas 22:28)
+
+Santral iki telefonu dışarı aradı; iki yön kademe 1, `a-b` 295 / `b-a` 341 kare, 0 düşen, iki yönde `utterance`,
+yaklaşık 40 sn; bir telefonun kapatması iki tarafı da bitirdi.
 
 ### Zamanlama: B'nin bekleme süresi ve çalma süresi
 
 - Geçit B, telefonsuz gelen bacağı `WAIT_LEG_S` = **30 sn** bekletir (`src/kadem/gateway/pairing.py`), sonra
   reddeder; reddedilen çift A'yı da kapatır. Sayaç, A açılıp geçit A `a-b`'yi açtığında başlar (bir saniyeden az).
-- `b-pair` aynı anda başlar ve `channel originate`'in öntanımlı çalma süresi de **30 sn**'dir. B bu yüzden A
-  açıldıktan sonra **30 sn içinde** açmalı: şebekenin aramayı kurması (3-8 sn) + çalma + açma. Sınırda (28-30. sn)
+- `call.sh` B'yi A `Up` olduktan en çok 0,5 sn sonra arar ve `channel originate`'in öntanımlı çalma süresi de
+  **30 sn**'dir. B bu yüzden A açıldıktan sonra **30 sn içinde** açmalı: şebekenin aramayı kurması (3-8 sn) + çalma + açma. Sınırda (28-30. sn)
   açılan B, geçit B'nin reddine denk gelebilir: ses gelmez, çift kapanır, `pair` yeniden çalıştırılır.
 - Tersi daha bağışlayıcıdır: önce açan B olsaydı geçit B telefonu `WAIT_PHONE_S` = 60 sn bekletirdi. Sıra
   issue'daki gibi A önce; 30 sn dar gelirse sıra değiştirilir (Salih önce) ya da `WAIT_LEG_S` ayrı bir issue'yla
   büyütülür. Açık soru 1.
+- Bu sınır ilk turda sorun çıkarmadı ama açık kalıyor (açık soru 1).
 - A açmazsa (30 sn) `kadem-out-a`'ya hiç girilmez ve B aranmaz.
 
 ### Koşullar: izin ve bakiye
@@ -325,5 +330,4 @@ Asterisk'i `root` olarak başlatmak ya da `b-pair`'e `kadem.env` okumadan yalnı
 2. **Görevli izni ve bakiye**: 201/202'de `callpermission` 3 açık mı, ortak bakiyeden kaç dakika harcayabiliriz,
    numara biçimi ve görünen arayan numara ne?
 3. **201 = `gw-a`, 202 = `gw-b` eşlemesi** doğru mu (`kadem.env`'deki `PBX_EXT_A` / `PBX_EXT_B`)?
-4. **Asterisk'in kullanıcısı**: `asterisk` ise `pair`'in B adımı çalışmaz (yukarıda); Asterisk `root` mu
-   çalışsın, yoksa B numarası için dar bir okuma yolu mu açılsın?
+4. ~~Asterisk'in kullanıcısı~~: çözüldü, B'yi `root` olarak `call.sh` arar (yukarıda).
