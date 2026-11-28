@@ -27,6 +27,7 @@ ssh -i ~/.ssh/kadem_server -o IdentitiesOnly=yes root@<sunucu> true   # parola s
 Windows (PowerShell; OpenSSH istemcisi Windows 10/11'de yerleşik, `ssh-copy-id` yok):
 
 ```powershell
+New-Item -ItemType Directory -Force $env:USERPROFILE\.ssh | Out-Null   # klasör yoksa ssh-keygen kaydedemez
 ssh-keygen -t ed25519 -f $env:USERPROFILE\.ssh\kadem_server     # parola sorusunu boş geçin
 type $env:USERPROFILE\.ssh\kadem_server.pub | ssh root@<sunucu> "cat >> ~/.ssh/authorized_keys"
 ssh -i $env:USERPROFILE\.ssh\kadem_server -o IdentitiesOnly=yes root@<sunucu> true
