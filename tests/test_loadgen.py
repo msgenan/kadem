@@ -1,10 +1,15 @@
+import asyncio
+import json
 from pathlib import Path
 
 import numpy as np
 import pytest
+from websockets.asyncio.server import ServerConnection, serve
 
 from kadem.codecs import anlam
 from kadem.codecs.fields import extract_counts, extract_hazards
+from kadem.loadgen import caller
+from kadem.loadgen.__main__ import parse_args, run
 from kadem.loadgen.caller import (
     CallerSpec,
     CallResult,
@@ -123,3 +128,66 @@ def test_summary_counts() -> None:
     assert "toplam busy=8" in text
     assert "vazgeçen=1" in text
     assert "hata=1" in text
+
+
+async def _dial(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """Run the CLI against a fake relay; return the hellos and call_requests it sent."""
+    monkeypatch.setattr(caller, "ACK_TIMEOUT_S", 0.2)  # no audio files in CI: nothing to ack
+    hellos: list[dict[str, object]] = []
+    requests: list[dict[str, object]] = []
+
+    async def handler(ws: ServerConnection) -> None:
+        hello = json.loads(await ws.recv())
+        hellos.append(hello)
+        await ws.send(json.dumps({**hello, "type": "welcome"}))
+        async for raw in ws:
+            msg = json.loads(raw)
+            if msg["type"] == "call_request":
+                requests.append(msg)
+                await ws.send(
+                    json.dumps({"type": "call_accepted", "call_id": msg["call_id"], "tier": 1})
+                )
+            elif msg["type"] == "frame":
+                ack = {"type": "ack", "call_id": msg["call_id"], "seq": msg["seq"]}
+                await ws.send(json.dumps({**ack, "delivered": True, "t_deliver_ms": 0}))
+
+    async with serve(handler, "127.0.0.1", 0) as server:
+        port = next(iter(server.sockets)).getsockname()[1]
+        args = parse_args(
+            [
+                *argv,
+                "--relay",
+                f"ws://127.0.0.1:{port}",
+                "--count",
+                "3",
+                "--stagger-ms",
+                "0",
+                "--hold-s",
+                "0",
+            ]
+        )
+        await asyncio.wait_for(run(args), 30)
+    return hellos, requests
+
+
+async def test_to_gateway_sends_live_false_calls_on_the_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hellos, requests = await _dial(["--to", "gw-b", "--link", "a-b", "--kadem", "off"], monkeypatch)
+    assert len(requests) == 3
+    assert {h["link"] for h in hellos} == {"a-b"}
+    for r in requests:
+        assert r["to"] == "gw-b"
+        assert r["live"] is False
+        assert r["tier"] == 1 and r["kadem"] is False
+        assert "pair" not in r and "dial" not in r  # no pair: gateway B counts and sinks it
+
+
+async def test_default_target_is_still_112(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert parse_args(["--link", "kapali", "--kadem", "off"]).to == "112"
+    hellos, requests = await _dial(["--link", "kapali", "--kadem", "off"], monkeypatch)
+    assert {h["link"] for h in hellos} == {"kapali"}
+    assert [r["to"] for r in requests] == ["112"] * 3
+    assert all(r["live"] is False for r in requests)
