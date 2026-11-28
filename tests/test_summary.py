@@ -1,10 +1,13 @@
 import base64
 import json
+import sys
 from collections.abc import Callable
 from concurrent.futures import Executor, Future
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from kadem.center.state import CenterState
 from kadem.center.summary import (
@@ -14,6 +17,7 @@ from kadem.center.summary import (
     Summarizer,
     build_prompt,
     clean_answer,
+    client_from_env,
     template_summary,
 )
 from kadem.codecs import anlam
@@ -314,3 +318,19 @@ def test_state_snapshot_carries_summary_and_bumps_version_when_claude_lands() ->
         "Ilgaz Çıkmazı: 3 kişi enkaz altında.",
         "claude",
     )
+
+
+# --- client from the environment ----------------------------------------------------------------
+
+
+def test_client_from_env_without_key_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert client_from_env() is None
+
+
+def test_client_from_env_without_anthropic_installed_is_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")
+    monkeypatch.setitem(sys.modules, "anthropic", None)  # import anthropic -> ImportError
+    assert client_from_env() is None
