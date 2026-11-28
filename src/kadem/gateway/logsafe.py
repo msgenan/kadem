@@ -75,5 +75,10 @@ def install(logger: logging.Logger | None = None) -> None:
             handler.addFilter(NumberFilter())
 
 
+def mask_text(text: str) -> str:
+    """`text` with every phone-number-like digit run masked, as `NumberFilter` does for logs."""
+    return _mask_all(text)
+
+
 def _mask_all(text: str) -> str:
     return _NUMBER.sub(lambda m: m.group(1) or mask_number(m.group()), text)

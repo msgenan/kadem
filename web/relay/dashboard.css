@@ -1,0 +1,167 @@
+/* Kadem live dashboard (G9): two directions side by side on a 1920x1080 projector. Values come from tokens.css only. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: var(--font-ui); font-size: var(--t-sm); line-height: 1.4; color: var(--text); background: var(--bg);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.num { font-variant-numeric: tabular-nums; }
+.ic { flex: none; display: block; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+h2, h3, p, dl, dd { margin: 0; }
+
+/* header, as on the center pages */
+header.top {
+  height: 64px; flex: none; display: flex; align-items: center; gap: var(--s5); padding: 0 var(--s8);
+  border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; align-items: center; gap: var(--s3); font-size: var(--t-lg); font-weight: 500; }
+.brand .mark { color: var(--accent); }
+.brand .ctx { font-size: var(--t-md); font-weight: 400; color: var(--text-2); }
+.spacer { flex: 1; }
+.status { display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--t-md); color: var(--muted); }
+.status::before { content: ""; width: 12px; height: 12px; border-radius: var(--r-full); background: var(--muted); }
+.status.ok { color: var(--text-2); } .status.ok::before { background: var(--ok); }
+.status.bad { color: var(--danger); } .status.bad::before { background: var(--danger); }
+
+.banner {
+  flex: none; display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s8);
+  font-size: var(--t-md); color: var(--text); background: var(--danger-soft); border-bottom: 1px solid var(--danger);
+}
+.banner .ic { color: var(--danger); }
+.banner small { font-size: var(--t-sm); color: var(--text-2); }
+.footnote { flex: none; padding: var(--s2) var(--s8) var(--s3); font-size: var(--t-sm); color: var(--muted); border-top: 1px solid var(--line); }
+.footnote b { color: var(--text-2); font-weight: 600; }
+
+/* ---------------------------------------------------------------- two directions */
+main.dirs { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.dir { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--s4); padding: var(--s4) var(--s8) var(--s3); transition: opacity var(--d-mid) var(--ease); }
+.dir + .dir { border-left: 1px solid var(--line-strong); }
+/* stale: dim the pictures, not the text, so every text role keeps 4.5:1 */
+body.stale .plate, body.stale .chart, body.stale .slots { opacity: 0.5; }
+
+.dir-head { display: flex; align-items: baseline; gap: var(--s4); }
+.dir-name { font-family: var(--font-fig); font-size: var(--t-3xl); font-weight: 500; line-height: 1; letter-spacing: -0.01em; white-space: nowrap; }
+.dir-peers { font-size: var(--t-md); color: var(--muted); }
+.dir-verdict { margin-left: auto; font-size: var(--t-md); color: var(--text-2); }
+.dir-verdict.bad { color: var(--warn); }
+.dir-verdict.good { color: var(--ok); }
+
+/* signature: kademe merdiveni. One lit plate walks down (or up) the stair when the tier changes:
+   the step-down itself is the motion. Transform only, so it stays smooth on a weak laptop. */
+.stair { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); align-items: end; height: 184px; flex: none; }
+.plate {
+  position: absolute; left: 0; bottom: 0; width: calc(100% / 3); height: 100%; background: var(--accent);
+  transform-origin: 0 100%; opacity: 0; transform: translateX(0) scaleY(1);
+  transition: transform var(--d-step) var(--ease-step), opacity var(--d-mid) var(--ease);
+}
+.stair[data-tier="1"] .plate { opacity: 1; transform: translateX(0) scaleY(1); }
+.stair[data-tier="2"] .plate { opacity: 1; transform: translateX(100%) scaleY(0.82); }
+.stair[data-tier="3"] .plate { opacity: 1; transform: translateX(200%) scaleY(0.64); }
+.step {
+  position: relative; height: 100%; padding: var(--s3) var(--s4); border-top: 4px solid var(--muted); color: var(--muted);
+  display: flex; flex-direction: column; gap: 2px; font-size: var(--t-md);
+  transition: border-color var(--d-step) var(--ease-step), color var(--d-step) var(--ease-step);
+}
+.step:nth-of-type(2) { height: 82%; } .step:nth-of-type(3) { height: 64%; }
+.step + .step { border-left: 4px solid var(--muted); }
+.step .k { display: flex; justify-content: space-between; }
+.step .l { font-size: var(--t-xl); font-weight: 500; color: var(--text-2); line-height: 1.15; transition: color var(--d-step) var(--ease-step); }
+.step .r { font-size: var(--t-md); }
+/* the text turns dark only once the plate is mostly under it */
+.step.now { border-color: var(--accent); color: var(--ink-on-color); transition-delay: calc(var(--d-step) * 0.6); }
+.step.now .k::after { content: "şu an"; font-weight: 600; }
+.step.now .l { color: var(--ink-on-color); font-weight: 600; transition-delay: calc(var(--d-step) * 0.6); }
+
+/* chart */
+.chart-wrap { position: relative; flex: 1; min-height: 150px; display: flex; flex-direction: column; gap: var(--s2); }
+.chart-head { display: flex; align-items: baseline; gap: var(--s4); }
+h3 { font-size: var(--t-md); font-weight: 500; color: var(--text-2); }
+.legend { margin-left: auto; display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--t-md); color: var(--text-2); }
+.sw { display: inline-block; width: 24px; height: 4px; border-radius: 2px; margin-left: var(--s3); }
+.sw.link { background: var(--text-2); }
+.sw.tier { background: var(--accent); opacity: 0.6; height: 16px; width: 20px; }
+.chart { flex: 1; width: 100%; min-height: 0; display: block; }
+.chart .band { fill: var(--raised); }
+.chart .band.b2 { fill: var(--surface); }
+.chart .was { fill: var(--accent); fill-opacity: 0.6; }
+.chart .band-label { fill: var(--muted); font-family: var(--font-ui); font-size: var(--t-md); }
+.chart .band-label.now { fill: var(--text); font-weight: 500; }
+.chart .floor { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 4 6; }
+.chart .ln { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.chart .ln.link { stroke: var(--text); stroke-width: 3.5; }
+.chart-note {
+  position: absolute; left: 132px; right: 0; top: 36px; bottom: 0; display: flex; align-items: center; justify-content: center; gap: var(--s4);
+  font-size: var(--t-lg); color: var(--text-2); background: var(--scrim);
+}
+.chart-note b { display: block; font-weight: 500; color: var(--text); }
+.chart-note small { display: block; font-size: var(--t-sm); color: var(--muted); }
+.chart-note .ic { color: var(--muted); }
+.spin { animation: spin 1.2s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } .plate, .step, .step .l, .dir { transition: none; } }
+
+/* figures */
+.figs { flex: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s4); }
+.fig dt { font-size: var(--t-md); color: var(--text-2); }
+.fig dd { font-family: var(--font-fig); font-size: var(--t-3xl); font-weight: 500; line-height: 1.05; white-space: nowrap; }
+.fig dd .u { margin-left: 6px; font-family: var(--font-ui); font-size: var(--t-md); font-weight: 400; color: var(--muted); }
+.fig dd.accent { color: var(--accent); }
+.fig dd.unset { color: var(--muted); font-weight: 400; }
+.fig.minor dd { font-size: var(--t-2xl); color: var(--text-2); padding-top: var(--s3); }
+.fig.minor dd.unset { color: var(--muted); }
+.fig dd.warn { color: var(--warn); }
+.fig dd.bad { color: var(--danger); }
+
+/* calls that fit: one square per call, the same square everywhere, so 0 vs 1 vs 9 is counted, not read */
+.fits { flex: none; display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: var(--s3) var(--s5); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.fits h3 { grid-column: 1 / -1; font-size: var(--t-lg); color: var(--text); }
+.fit-row { display: contents; }
+.fit-name { font-size: var(--t-xl); font-weight: 500; line-height: 1.1; color: var(--text-2); }
+.fit-name small { display: block; font-size: var(--t-md); font-weight: 400; color: var(--muted); }
+.fit-val { display: flex; align-items: center; gap: var(--s5); min-width: 0; }
+.slots { display: flex; align-items: center; gap: var(--s2); min-height: 32px; }
+.slot { flex: none; width: 16px; height: 32px; border-radius: var(--r-sm); background: var(--muted); }
+.slot.empty { background: none; border: 2px dashed var(--muted); }
+.slots .more { margin-left: var(--s2); font-size: var(--t-lg); color: var(--text-2); }
+.fit-row b {
+  display: flex; align-items: center; height: 40px;
+  font-family: var(--font-fig); font-size: var(--t-2xl); font-weight: 500; line-height: 1; white-space: nowrap; color: var(--text-2);
+}
+.fit-row.unset b { color: var(--muted); font-weight: 400; }
+.fit-row.zero b { font-family: var(--font-ui); font-size: var(--t-lg); font-weight: 400; color: var(--off); }
+.fit-row.kadem .fit-name { color: var(--text); }
+.fit-row.kadem .slot { background: var(--accent); }
+.fit-row.kadem b { font-size: var(--t-3xl); font-weight: 600; color: var(--accent); }
+.fit-row.kadem.unset b { font-size: var(--t-2xl); font-weight: 400; color: var(--muted); }
+.fit-more { grid-column: 2; min-height: 24px; font-size: var(--t-md); color: var(--muted); }
+
+/* operator control: quiet, below everything */
+.ctl { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); color: var(--muted); font-size: var(--t-sm); }
+/* network presets: one segmented group, the pressed one carries the accent */
+.presets { flex: 1 0 100%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s2); }
+.preset {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: var(--s2) var(--s3);
+  font: inherit; text-align: left; color: var(--text); background: var(--raised); cursor: pointer;
+  border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  transition: background-color var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease), color var(--d-fast) var(--ease);
+}
+.preset:hover { border-color: var(--muted); }
+.preset:active { transform: scale(0.98); }
+.preset .pn { font-size: var(--t-md); font-weight: 500; line-height: 1.2; }
+.preset .ph { font-size: var(--t-sm); color: var(--muted); }
+.preset[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--ink-on-color); }
+.preset[aria-pressed="true"] .ph { color: var(--ink-on-color); }
+.ctl-range { flex: 1; accent-color: var(--accent); height: 24px; }
+.ctl-val { min-width: 8ch; text-align: right; color: var(--text-2); }
+
+/* short windows (laptop): scroll instead of squeezing */
+@media (max-height: 960px) {
+  body { height: auto; min-height: 100vh; overflow: auto; }
+  .chart-wrap { flex: none; height: 220px; }
+}
+
+/* with the banner up the stream is down: the slider cannot act, so it gives its room to the chart */
+body:has(#banner:not([hidden])) .ctl { display: none; }
