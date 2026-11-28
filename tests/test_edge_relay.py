@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -13,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from websockets.asyncio.server import ServerConnection, serve
 
-from kadem.codecs.opus import SAMPLE_RATE, OpusDecoder
+from kadem.codecs.opus import SAMPLE_RATE, OpusDecoder, OpusEncoder
 from kadem.edge import relay_client as rc
 from kadem.edge.app import FRAME_PCM_BYTES, CallState, EdgeSession, create_app
 
@@ -177,6 +178,47 @@ async def test_remote_hangup_and_relay_loss(relay: FakeRelay) -> None:
     await until(lambda: page.last["state"] == "error")
     assert page.last["relay"] is False and page.last["reason"] == "relay_closed"
     await edge.close()
+
+
+async def test_callee_audio_is_played_and_bad_frames_are_skipped(relay: FakeRelay) -> None:
+    page = Browser()
+    edge = EdgeSession(page.send_json, page.send_bytes, relay.url)
+    await edge.handle_text({"type": "call", "kadem": False})
+    await until(lambda: page.last["state"] == "connected")
+    call_id = page.last["call_id"]
+    conn = relay.conn
+    assert conn is not None
+
+    async def from_callee(payload_b64: str, call: str = call_id, tier: int = 1) -> None:
+        msg = {"type": "frame", "call_id": call, "seq": 1, "tier": tier, "kind": "audio"}
+        await conn.send(json.dumps({**msg, "t_send_ms": 0, "payload_b64": payload_b64}))
+
+    await from_callee("not base64!")  # bad base64
+    await from_callee(base64.b64encode(b"\x05ab").decode())  # truncated frame
+    await from_callee(base64.b64encode(b"\x03\xff\xff\xff\x01\x00").decode())  # not Opus
+    encoder = OpusEncoder()
+    (good,) = encoder.encode_frames(tone(0.06))
+    good_b64 = base64.b64encode(good).decode()
+    await from_callee(good_b64, call="other-call")  # another call: ignored
+    await from_callee(good_b64, tier=2)  # not tier 1: ignored
+    await from_callee(good_b64)
+    await until(lambda: bool(page.audio))
+    assert len(page.audio) == 1 and abs(len(page.audio[0]) - FRAME_PCM_BYTES) <= 64
+    assert page.last["state"] == "connected"
+    await edge.close()
+
+
+def test_browser_garbage_keeps_the_socket_open() -> None:
+    client = TestClient(create_app(relay_url="ws://127.0.0.1:9"))
+    with client.websocket_connect("/ws/caller") as ws:
+        assert ws.receive_json()["state"] == "error"  # relay unreachable at connect
+        ws.send_text("not json")
+        ws.send_text("[1, 2]")
+        ws.send_json({"type": "nope"})
+        ws.send_bytes(b"\x00" * 960)  # PCM outside a call is dropped
+        ws.send_json({"type": "call", "kadem": False})
+        status = ws.receive_json()
+        assert status["state"] == "error" and status["relay"] is False
 
 
 async def test_unreachable_relay_is_an_error() -> None:
