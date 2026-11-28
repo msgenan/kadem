@@ -28,7 +28,7 @@ from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
 from kadem.gateway.mimi_pool import MimiPool
 from kadem.gateway.receiver import Receiver
 from kadem.gateway.seal import TAG_BYTES, LegSeal
-from kadem.gateway.segmenter import EchoGate
+from kadem.gateway.segmenter import ONSET_S, EchoGate
 from kadem.gateway.sender import SenderLeg, is_line_noise, phone_packet
 
 TEXT = "Merhaba, beni duyuyor musun"
@@ -210,6 +210,19 @@ async def test_dial_carries_the_pair_fields(relay: MemoryRelay) -> None:
     assert req["call_id"] == "a-153402-a-b" and req["to"] == "gw-b" and req["tier"] == 1
     assert (req["pair"], req["dir"], req["dial"], req["kadem"]) == ("a-153402", "a-b", "202", True)
     assert req["caller"] == {"id": "**42", "label": "Telefon A"}
+    await r.close()
+
+
+async def test_a_talk_spurt_starts_with_a_short_pre_roll(relay: MemoryRelay) -> None:
+    """The far side plays a whole spurt as late as its pre-roll is long (#144): 60 ms + onset."""
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, silence(1.0), speech(0.3))  # still speaking: no hangover, no flush yet
+    audio = relay.frames("audio")
+    # 120 ms of pre-roll (60 ms before the onset, the 60 ms onset) + the 240 ms after it, in
+    # 60 ms Opus frames; the old 210 ms pre-roll made 7 frames
+    assert round(sender_mod.AUDIO_PAD_S + ONSET_S, 3) == 0.12
+    assert len(audio) == 6
     await r.close()
 
 
