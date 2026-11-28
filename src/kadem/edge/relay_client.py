@@ -1,0 +1,123 @@
+"""WebSocket client for the relay peer protocol (contract section 4.1-4.3).
+
+Message builders are plain functions so they can be tested without a network. `RelayClient`
+wraps one peer connection: it sends `hello`, waits for `welcome`, then exchanges JSON messages.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import time
+from collections.abc import AsyncIterator
+from typing import Any
+
+from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosed
+
+DEFAULT_RELAY_URL = "ws://127.0.0.1:8800"
+WELCOME_TIMEOUT_S = 5.0
+
+
+class RelayError(RuntimeError):
+    """The relay refused the session or the connection failed."""
+
+
+def epoch_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def relay_url() -> str:
+    return os.environ.get("KADEM_RELAY_URL", DEFAULT_RELAY_URL)
+
+
+def peer_endpoint(base_url: str) -> str:
+    """`ws://host:8800` -> `ws://host:8800/ws/peer` (an explicit `/ws/peer` is kept)."""
+    base = base_url.rstrip("/")
+    return base if base.endswith("/ws/peer") else f"{base}/ws/peer"
+
+
+def hello(peer: str, link: str) -> dict[str, Any]:
+    return {"type": "hello", "peer": peer, "link": link}
+
+
+def call_request(
+    call_id: str, tier: int, kadem: bool, live: bool, caller_id: str, label: str, to: str = "112"
+) -> dict[str, Any]:
+    return {
+        "type": "call_request",
+        "call_id": call_id,
+        "to": to,
+        "tier": tier,
+        "kadem": kadem,
+        "live": live,
+        "caller": {"id": caller_id, "label": label},
+    }
+
+
+def frame(
+    call_id: str, seq: int, tier: int, kind: str, payload: bytes, t_send_ms: int | None = None
+) -> dict[str, Any]:
+    return {
+        "type": "frame",
+        "call_id": call_id,
+        "seq": seq,
+        "tier": tier,
+        "kind": kind,
+        "t_send_ms": epoch_ms() if t_send_ms is None else t_send_ms,
+        "payload_b64": base64.b64encode(payload).decode("ascii"),
+    }
+
+
+def frame_payload(msg: dict[str, Any]) -> bytes:
+    return base64.b64decode(msg.get("payload_b64", ""))
+
+
+def hangup(call_id: str) -> dict[str, Any]:
+    return {"type": "hangup", "call_id": call_id}
+
+
+class RelayClient:
+    """One peer session on the relay."""
+
+    def __init__(self, ws: ClientConnection, peer: str, link: str) -> None:
+        self._ws = ws
+        self.peer = peer
+        self.link = link
+
+    @classmethod
+    async def connect(cls, base_url: str, peer: str, link: str = "main") -> RelayClient:
+        url = peer_endpoint(base_url)
+        try:
+            ws = await connect(url, open_timeout=WELCOME_TIMEOUT_S, max_size=2**20)
+        except (OSError, TimeoutError) as exc:
+            raise RelayError(f"cannot reach relay at {url}: {exc}") from exc
+        try:
+            await ws.send(json.dumps(hello(peer, link)))
+            reply = json.loads(await asyncio.wait_for(ws.recv(), WELCOME_TIMEOUT_S))
+        except ConnectionClosed as exc:
+            reason = exc.rcvd.reason if exc.rcvd else "closed"
+            raise RelayError(f"relay refused peer {peer!r}: {reason}") from exc
+        except TimeoutError as exc:
+            await ws.close()
+            raise RelayError("relay did not answer hello") from exc
+        if reply.get("type") != "welcome":
+            await ws.close()
+            raise RelayError(f"expected welcome, got {reply.get('type')!r}")
+        return cls(ws, peer, link)
+
+    async def send(self, msg: dict[str, Any]) -> None:
+        await self._ws.send(json.dumps(msg))
+
+    async def messages(self) -> AsyncIterator[dict[str, Any]]:
+        """Yield relay messages until the connection closes."""
+        try:
+            async for raw in self._ws:
+                yield json.loads(raw)
+        except ConnectionClosed:
+            return
+
+    async def close(self) -> None:
+        await self._ws.close()
