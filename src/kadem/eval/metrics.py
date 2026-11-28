@@ -117,6 +117,7 @@ class Clip:
     hypothesis: str  # what Whisper heard (tiers 0-2) or the decoded packet text (tier 3)
     payload_bytes: int  # sum of `len(payload)` of every frame the tier sent
     seconds: float  # duration of the speech that was encoded
+    wire_bytes: int = 0  # the same frames as relay `frame` JSON messages; 0 = not sent to the relay
 
 
 @dataclass(frozen=True)
@@ -127,12 +128,14 @@ class TierRow:
     kbps: float
     wer: float
     wer_by_voice: dict[str, float]
+    wire_bytes_10s: float = 0.0  # 0 = the tier does not go through the relay
 
 
 def tier_row(tier: int, name: str, clips: list[Clip]) -> TierRow:
     total_bytes = sum(c.payload_bytes for c in clips)
     seconds = sum(c.seconds for c in clips)
     b10 = bytes_per_10s(total_bytes, seconds)
+    wire_10s = bytes_per_10s(sum(c.wire_bytes for c in clips), seconds)
     voices = sorted({c.voice for c in clips})
     return TierRow(
         tier=tier,
@@ -144,6 +147,7 @@ def tier_row(tier: int, name: str, clips: list[Clip]) -> TierRow:
             v: corpus_wer([(c.reference, c.hypothesis) for c in clips if c.voice == v])
             for v in voices
         },
+        wire_bytes_10s=wire_10s,
     )
 
 
@@ -155,10 +159,19 @@ def _num(x: float, digits: int = 0) -> str:
     return f"{x:,.{digits}f}".replace(",", " ").replace(".", ",")
 
 
-def render_markdown(rows: list[TierRow], clips: dict[int, list[Clip]], note: str) -> str:
-    """The table for `out/eval.md`: one row per tier, the deck numbers, then every sentence."""
+def render_markdown(
+    rows: list[TierRow], clips: dict[int, list[Clip]], note: str, telephone: bool = False
+) -> str:
+    """The table for `out/eval.md`: one row per tier, the deck numbers, then every sentence.
+
+    With wire bytes measured, a column shows the relay `frame` messages as sent (JSON, base64).
+    `telephone`: the source is 8 kHz G.711 phone audio instead of the clean 24 kHz recording.
+    """
     voices = sorted({v for r in rows for v in r.wer_by_voice})
+    wire = any(r.wire_bytes_10s for r in rows)
     head = ["Kademe", "Ne gider", "Bayt / 10 sn", "kbps", "WER", *[f"WER {v}" for v in voices]]
+    if wire:
+        head[3:3] = ["Hat üstü bayt / 10 sn"]
     lines = [
         "# Kademe başına bayt ve kelime hata oranı",
         "",
@@ -170,6 +183,8 @@ def render_markdown(rows: list[TierRow], clips: dict[int, list[Clip]], note: str
     for r in rows:
         tier = "kaynak" if r.tier == 0 else str(r.tier)
         cells = [tier, r.name, _num(r.bytes_10s), _num(r.kbps, 2), _pct(r.wer)]
+        if wire:
+            cells[3:3] = [_num(r.wire_bytes_10s) if r.wire_bytes_10s else "-"]
         cells += [_pct(r.wer_by_voice[v]) for v in voices]
         lines.append("| " + " | ".join(cells) + " |")
 
@@ -180,12 +195,12 @@ def render_markdown(rows: list[TierRow], clips: dict[int, list[Clip]], note: str
         def added(t: TierRow) -> str:  # what the codec adds on top of Whisper's own errors
             return f"{(t.wer - t0.wer) * 100:+.1f}".replace(".", ",")
 
+        source = "Telefon sesinde (G.711, 8 kHz)" if telephone else "Sıkıştırmasız seste"
         lines += [
             "",
             "## Sunuma girecek sayılar",
             "",
-            f"- Sıkıştırmasız seste WER {_pct(t0.wer)}: Whisper'ın kendi hatası, "
-            "kademeler buna göre.",
+            f"- {source} WER {_pct(t0.wer)}: Whisper'ın kendi hatası, kademeler buna göre.",
             f"- Kademe 1 (Opus): 10 saniyede {_num(t1.bytes_10s)} bayt, WER {_pct(t1.wer)} "
             f"(kaynağa göre {added(t1)} puan).",
             f"- Kademe 2 (Mimi): 10 saniyede {_num(t2.bytes_10s)} bayt "
@@ -193,8 +208,15 @@ def render_markdown(rows: list[TierRow], clips: dict[int, list[Clip]], note: str
             f"(kaynağa göre {added(t2)} puan).",
             f"- Kademe 3 (anlam paketi): 10 saniyede {_num(t3.bytes_10s)} bayt "
             f"(Opus'tan {_num(t1.bytes_10s / t3.bytes_10s)} kat az), metin WER {_pct(t3.wer)} "
-            "(temiz sesten yazılan metin, kaynakla aynı).",
+            f"({'telefon sesinden' if telephone else 'temiz sesten'} yazılan metin, "
+            "kaynakla aynı).",
         ]
+        if wire:
+            lines.append(
+                "- Hat üstü (röleye giden JSON mesajı, base64 dahil): 10 saniyede kademe 1 "
+                f"{_num(t1.wire_bytes_10s)}, kademe 2 {_num(t2.wire_bytes_10s)}, kademe 3 "
+                f"{_num(t3.wire_bytes_10s)} bayt; düşük kademede başlık yükten pahalı."
+            )
 
     lines += ["", "## Cümle cümle", ""]
     for tier, tier_clips in sorted(clips.items()):

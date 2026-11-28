@@ -6,9 +6,18 @@ SURFACES=$REPO/.ai/cards/surfaces.env   # local only, gitignored
 open_card() {
   local dir=$1 target=$2 cwd=$3 name=$4 model=$5 effort=$6 prompt=$7 eff="" out surface
   [ "$effort" != "-" ] && eff="--effort $effort"
-  out=$(cmux new-split "$dir" --surface "$target" --focus false \
-    --command "cd $cwd && claude --model $model $eff --permission-mode auto -n kadem-$name \"$prompt\"")
-  surface=$(grep -o 'surface:[0-9]*' <<<"$out" | head -1)
+  local cmd="cd $cwd && claude --model $model $eff --permission-mode auto -n kadem-$name \"$prompt\"" pane
+  out=$(cmux new-split "$dir" --surface "$target" --focus false --command "$cmd" 2>&1) || true
+  if grep -q 'no_space' <<<"$out"; then
+    # Column is full: open the card as a new tab in the target's pane instead of splitting it.
+    pane=$(cmux list-panes --json | python3 -c 'import json,sys; t=sys.argv[1]
+print(next((p["ref"] for p in json.load(sys.stdin)["panes"] if t in p.get("surface_refs", [])), ""))' "$target")
+    [ -n "$pane" ] || { echo "open_card: no pane holds $target" >&2; return 1; }
+    out=$(cmux new-surface --pane "$pane" --focus false --command "$cmd" 2>&1) || true
+  fi
+  surface=$(grep -o '^OK surface:[0-9]*' <<<"$out" | head -1 | cut -d' ' -f2)
+  # Never rename-tab with an empty surface: cmux would rename some other tab.
+  [ -n "$surface" ] || { echo "open_card: cmux gave no surface: $out" >&2; return 1; }
   cmux rename-tab --surface "$surface" "$name" >/dev/null
   echo "$surface"
 }

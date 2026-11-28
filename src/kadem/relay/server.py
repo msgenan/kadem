@@ -18,7 +18,9 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from kadem.relay.capacity import calls_that_fit, tier3_rate_kbps
 from kadem.relay.link import TIER_KBPS, Link, LinkConfig, Outcome
+from kadem.relay.metrics import LinkWindow
 
 log = logging.getLogger("kadem.relay")
 
@@ -63,9 +65,27 @@ class Call:
     bytes_sent: int = 0
     delivered: int = 0
     dropped: int = 0
+    # Tier-3 payload and time, for the measured tier-3 rate behind `fits` (contract 4.4).
+    tier3_bytes: int = 0
+    tier3_ms: int = 0
+    tier3_since_ms: int | None = None
 
     def other(self, peer: str) -> str:
         return self.callee if peer == self.caller else self.caller
+
+    def set_tier(self, tier: int, now_ms: int) -> None:
+        if self.tier3_since_ms is not None:
+            self.tier3_ms += max(0, now_ms - self.tier3_since_ms)
+            self.tier3_since_ms = None
+        self.tier = tier
+        if tier == 3:
+            self.tier3_since_ms = now_ms
+
+    def tier3_sample(self, now_ms: int) -> tuple[int, int]:
+        ms = self.tier3_ms
+        if self.tier3_since_ms is not None:
+            ms += max(0, now_ms - self.tier3_since_ms)
+        return self.tier3_bytes, ms
 
 
 class Relay:
@@ -79,18 +99,23 @@ class Relay:
         self.links: dict[str, Link] = {}
         self.peers: dict[str, Peer] = {}
         self.calls: dict[str, Call] = {}
+        self.windows: dict[str, LinkWindow] = {}
+        self.peer_metrics: dict[str, dict[str, Any]] = {}
 
     # --- links -----------------------------------------------------------------------------
 
     def link(self, name: str) -> Link:
         if name not in self.links:
             self.links[name] = Link(LinkConfig(), self.rng)
+            self.windows[name] = LinkWindow()
         return self.links[name]
 
     def stats(self) -> dict[str, Any]:
         now = self.clock()
         links: dict[str, Any] = {}
         for name, link in self.links.items():
+            calls = [c for c in self.calls.values() if c.link == name]
+            tier3 = tier3_rate_kbps(c.tier3_sample(now) for c in calls if c.tier == 3)
             links[name] = {
                 **link.config.as_dict(),
                 "reserved_kbps": round(link.reserved_kbps, 3),
@@ -104,11 +129,12 @@ class Relay:
                         "delivered": c.delivered,
                         "dropped": c.dropped,
                     }
-                    for c in self.calls.values()
-                    if c.link == name
+                    for c in calls
                 },
+                "window": self.windows[name].snapshot(now),
+                "fits": calls_that_fit(link.config.link_kbps, tier3),
             }
-        return {"t_ms": now, "links": links}
+        return {"t_ms": now, "links": links, "peers": dict(self.peer_metrics)}
 
     # --- peers -----------------------------------------------------------------------------
 
@@ -125,6 +151,7 @@ class Relay:
         if self.peers.get(peer.name) is not peer:
             return
         del self.peers[peer.name]
+        self.peer_metrics.pop(peer.name, None)
         for call in [c for c in self.calls.values() if peer.name in (c.caller, c.callee)]:
             self._end_call(call, notify=call.other(peer.name))
 
@@ -152,6 +179,8 @@ class Relay:
                 self._end_call(call, notify=call.other(peer.name))
         elif kind == "frame":
             self._frame(peer, msg)
+        elif kind == "metrics":
+            self._metrics(peer, msg)
         else:
             log.warning("peer %s sent unknown message type %r", peer.name, kind)
 
@@ -174,7 +203,9 @@ class Relay:
             return busy("callee_offline")
         if not self.link(peer.link).try_reserve(call_id, tier):
             return busy("no_capacity")
-        self.calls[call_id] = Call(call_id, peer.name, callee, peer.link, tier, msg)
+        call = Call(call_id, peer.name, callee, peer.link, tier, msg)
+        call.set_tier(tier, self.clock())
+        self.calls[call_id] = call
         peer.send({"type": "call_accepted", "call_id": call_id, "tier": tier})
         self._send_to(
             callee, {**msg, "type": "call_incoming", "link": peer.link, "t_ms": self.clock()}
@@ -193,7 +224,7 @@ class Relay:
                 {"type": "tier_busy", "call_id": call_id, "tier": tier, "reason": "no_capacity"}
             )
             return
-        call.tier = tier
+        call.set_tier(tier, self.clock())
         peer.send({"type": "tier_accepted", "call_id": call_id, "tier": tier})
         self._send_to(call.callee, {"type": "tier_changed", "call_id": call_id, "tier": tier})
 
@@ -210,10 +241,24 @@ class Relay:
         link = self.link(call.link)
         now = self.clock()
         outcome = link.send(now, payload_len)
-        call.bytes_sent += link.wire_bytes(payload_len)
+        wire = link.wire_bytes(payload_len)
+        call.bytes_sent += wire
+        tier = msg.get("tier")
+        if isinstance(tier, bool) or not isinstance(tier, int) or tier not in TIER_KBPS:
+            tier = call.tier
+        self.windows[call.link].record(now, tier, payload_len, wire, outcome)
+        if tier == 3 and call.tier == 3:
+            call.tier3_bytes += payload_len
         delay_s = max(0, outcome.t_ms - now) / 1000
         loop = asyncio.get_running_loop()
         loop.call_later(delay_s, self._settle, peer, call, msg, outcome)
+
+    def _metrics(self, peer: Peer, msg: dict[str, Any]) -> None:
+        """Keep the peer's last view of its calls for the monitor (4.5); not forwarded."""
+        if not isinstance(msg.get("legs"), list):
+            log.warning("peer %s sent metrics without a legs list", peer.name)
+            return
+        self.peer_metrics[peer.name] = msg
 
     def _settle(self, sender: Peer, call: Call, msg: dict[str, Any], outcome: Outcome) -> None:
         """At delivery (or drop) time: forward the frame and ack the sender."""

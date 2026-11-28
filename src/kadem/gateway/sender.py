@@ -1,0 +1,455 @@
+"""Gateway sender leg: one phone leg's 8 kHz audio toward the far gateway (contract 8.3-8.4).
+
+A sender leg is the outbound relay call of a pair (`call_id` = `<pair>-<dir>`). It does what the
+edge does for a browser caller, with the phone leg as the microphone and no push-to-talk:
+
+- **Audio only while speaking** (owner decision K3): every 20 ms phone frame goes through the
+  streaming `Segmenter` (8 kHz) and a `StreamResampler` (8 -> 24 kHz). While the segmenter is
+  inside an utterance the 24 kHz audio feeds the tier's encoder (Opus in tier 1, Mimi in tier 2),
+  starting with a short pre-roll so the first syllable is kept; when the utterance ends the last
+  partial frame is padded with silence. In silence nothing is sent. Tier 3 sends no audio.
+- **Text in every tier** (Kadem on): each utterance the segmenter cuts (at most `MAX_UTTERANCE_S`)
+  is transcribed by the shared `TextChannel` (8 kHz) and sent as an `utterance` AnlamPacket with
+  prosody and text only: no location, no counts and no intro between two phones.
+- **Echo gate**: while the receiver leg plays the far side into the same phone (`EchoGate`), the
+  frames count as silence and go to the encoder as zeros, so the far side is not sent back.
+- **Tiers**: acks feed a `LinkMeter`, a `TierSelector` steps the call down at once on a bad link
+  and back up slowly; a dial that finds the line full asks again one tier lower with the same
+  `call_id`. Kadem off stays in tier 1 and a full line ends the leg as `busy`.
+- **Mimi**: the tier-2 encoder takes its own model from the gateway's `MimiPool` and gives it back
+  as soon as the leg leaves tier 2 or ends. No free model counts as a refused tier (tier 3 next).
+
+The leg does not own the relay connection: the gateway process reads the relay and hands this
+leg the messages with its `call_id` (`handle`); `send` writes one message to the relay.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import dataclasses
+import logging
+import time
+from collections import deque
+from collections.abc import AsyncIterable, Awaitable, Callable
+from typing import Any, Protocol
+
+import numpy as np
+
+from kadem.codecs import anlam
+from kadem.codecs.anlam import Location
+from kadem.codecs.audio import SAMPLE_RATE, frame_db, to_int16
+from kadem.codecs.neural import PAYLOAD_BYTES_PCM
+from kadem.codecs.opus import PACKET_BYTES_PCM, PACKETS_PER_FRAME, OpusEncoder
+from kadem.codecs.telephony import PHONE_FRAME_S, PHONE_SAMPLE_RATE, StreamResampler
+from kadem.edge import relay_client as rc
+from kadem.edge.meaning import TextChannel
+from kadem.edge.measure import LinkMeter
+from kadem.edge.tier_select import BOTTOM, SelectConfig, TierSelector, verdict
+from kadem.gateway.mimi_pool import MimiPool
+from kadem.gateway.segmenter import ONSET_S, PAD_S, EchoGate, Segmenter
+from kadem.gateway.segmenter import Utterance as Speech
+
+log = logging.getLogger("kadem.gateway.sender")
+
+TIER_FRAME_PCM = {1: PACKET_BYTES_PCM * PACKETS_PER_FRAME, 2: PAYLOAD_BYTES_PCM}  # 24 kHz bytes
+MAX_UTTERANCE_S = 8.0  # one text packet at least this often while someone talks on
+PREROLL_FRAMES = round((PAD_S + ONSET_S) / PHONE_FRAME_S)  # what the segmenter holds before onset
+STATIONARY_DB = 6.0  # an utterance whose frame levels spread less than this is line noise
+TICK_S = 0.25  # measurement and tier decision
+SHOW_WINDOW_MS = 2000  # the metrics' rates cover the last 2 s of acks
+TEXT_DRAIN_S = 5.0  # on hangup, wait this long for utterances still being transcribed
+ACK_DRAIN_S = 3.0  # then this long for acks: queue_ms_max (1.5 s) + latency, with margin
+NO_PLACE = Location(lat_e5=0, lon_e5=0)  # TextChannel needs one; stripped before sending
+
+SendJson = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+class AudioEncoder(Protocol):
+    def encode_frames(self, pcm: bytes) -> list[bytes]: ...
+
+
+def _mimi_encoder(model: Any) -> AudioEncoder:
+    from kadem.codecs.neural import MimiEncoder
+
+    return MimiEncoder(model=model)
+
+
+def phone_packet(payload: bytes) -> bytes:
+    """An utterance AnlamPacket between two phones: prosody and text only (contract 8.4)."""
+    fields = anlam.decode(payload)
+    return anlam.encode(dataclasses.replace(fields, location=None, counts=None))
+
+
+def is_line_noise(audio: np.ndarray, sample_rate: int) -> bool:
+    """True for an utterance that is steady noise, not speech: its 20 ms levels barely move.
+
+    At call start on a noisy line the segmenter's noise floor needs a few seconds to rise to the
+    line level and cuts the noise as speech; Whisper would make words up from it.
+    """
+    db = frame_db(audio, sample_rate)
+    if db.size < 2:
+        return True
+    lo, hi = np.percentile(db, [10, 90])
+    return float(hi - lo) < STATIONARY_DB
+
+
+class SenderLeg:
+    """The outbound leg of one pair: phone audio in (`push`), relay messages out (`send`).
+
+    `caller_id` and `label` go to the relay as they are, so they must already be masked
+    (contract 8.3: never a phone number).
+    """
+
+    def __init__(
+        self,
+        send: SendJson,
+        *,
+        pair: str,
+        direction: str,
+        to: str,
+        caller_id: str,
+        label: str,
+        kadem: bool = True,
+        live: bool = True,
+        dial: str | None = None,
+        text: TextChannel | None = None,
+        mimi: MimiPool | None = None,
+        mimi_encoder: Callable[[Any], AudioEncoder] = _mimi_encoder,
+        gate: EchoGate | None = None,
+        select: SelectConfig | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._send = send
+        self.pair, self.direction, self.to = pair, direction, to
+        self.call_id = f"{pair}-{direction}"
+        self.caller_id, self.label = caller_id, label
+        self.kadem, self.live, self.dial = kadem, live, dial
+        self._text = text if text is not None else TextChannel(sample_rate=PHONE_SAMPLE_RATE)
+        if self._text.sample_rate != PHONE_SAMPLE_RATE:
+            raise ValueError("the sender's text channel must run at the phone rate (8 kHz)")
+        self._mimi = mimi
+        self._mimi_encoder = mimi_encoder
+        self._gate = gate
+        self._select = select
+        self._monotonic = monotonic
+
+        self.state = "idle"  # idle -> calling -> connected -> ended | busy | error
+        self.reason: str | None = None
+        self.tier = 1
+        self.done = asyncio.Event()  # set when the leg is over, whoever ended it
+        self.codec_ready = {"2": mimi is not None}
+
+        self._segmenter = Segmenter(PHONE_SAMPLE_RATE, max_s=MAX_UTTERANCE_S)
+        self._resampler = StreamResampler(PHONE_SAMPLE_RATE, SAMPLE_RATE)
+        self._preroll: deque[bytes] = deque(maxlen=PREROLL_FRAMES)
+        self._encoders: dict[int, AudioEncoder] = {}
+        self._models: dict[int, Any] = {}  # tier -> Mimi model taken from the pool
+        self._pending_pcm = 0  # 24 kHz bytes fed to the encoder that have not left as a frame
+        self._audio_lock = asyncio.Lock()  # encode + send vs. flush + tier switch
+        self._meter = LinkMeter()
+        self._selector = TierSelector(cfg=select)
+        self._sample = self._meter.sample(0)
+        self._verdict = "unknown"
+        self._seq = 0
+        self._tx_frames = self._tx_bytes = self._payload_last = 0
+        self._settled = 0
+        self.utterances = 0
+        self._text_tasks: set[asyncio.Task[None]] = set()
+        self._ticker: asyncio.Task[None] | None = None
+
+    # --- call setup ------------------------------------------------------------------------
+
+    async def start(self) -> None:
+        """Dial the far gateway in tier 1 and start measuring."""
+        if self.state != "idle":
+            return
+        await self._ensure_encoder(1)
+        self.state, self.tier = "calling", 1
+        self._meter = LinkMeter()
+        self._selector = TierSelector(1, rc.epoch_ms(), self._select)
+        self._ticker = asyncio.create_task(self._tick_loop())
+        await self._request(1)
+
+    async def _request(self, tier: int) -> None:
+        msg = rc.call_request(
+            self.call_id,
+            tier,
+            self.kadem,
+            self.live,
+            self.caller_id,
+            self.label,
+            to=self.to,
+            pair=self.pair,
+            direction=self.direction,
+            dial=self.dial,
+        )
+        await self._send(msg)
+
+    async def handle(self, msg: dict[str, Any]) -> None:
+        """A relay message for this leg's `call_id`."""
+        if msg.get("call_id") != self.call_id:
+            return
+        kind, now = msg.get("type"), rc.epoch_ms()
+        if kind == "ack":
+            delivered, t_deliver = bool(msg.get("delivered")), int(msg.get("t_deliver_ms", 0))
+            self._meter.acked(int(msg.get("seq", -1)), delivered, t_deliver, now)
+            self._settled += 1
+        elif kind == "call_accepted" and self.state == "calling":
+            self.state, self.tier = "connected", int(msg.get("tier", self.tier))
+            self._selector = TierSelector(self.tier, now, self._select)
+        elif kind == "call_busy" and self.state == "calling":
+            await self._busy(msg)
+        elif kind == "tier_accepted" and self.state == "connected":
+            await self._switch(int(msg.get("tier", self.tier)))
+        elif kind == "tier_busy" and self.state == "connected":
+            tier = int(msg.get("tier", 0))
+            if tier != self.tier:
+                self._drop_encoder(tier)  # e.g. a Mimi model taken for a refused tier 2
+            if self.kadem:
+                await self._ask_tier(self._selector.busy(tier, now))
+        elif kind == "hangup":
+            await self._end("ended", "far_hangup")
+
+    async def _busy(self, msg: dict[str, Any]) -> None:
+        """A full line: Kadem asks again one tier lower; Kadem off (or a hard failure) ends."""
+        tier, reason = int(msg.get("tier", self.tier)), msg.get("reason")
+        if not (self.kadem and reason == "no_capacity" and tier < BOTTOM):
+            await self._end("busy", str(reason))
+            return
+        lower = tier + 1
+        while not await self._ensure_encoder(lower):
+            lower += 1  # tier 3 needs no encoder, so this stops there
+        self._drop_encoder(tier)
+        self.tier = lower
+        self._selector = TierSelector(lower, rc.epoch_ms(), self._select)
+        await self._request(lower)
+
+    # --- tiers -----------------------------------------------------------------------------
+
+    async def _ensure_encoder(self, tier: int) -> bool:
+        """Build the tier's encoder off the event loop; False if it cannot be had right now."""
+        if tier == 3 or tier in self._encoders:
+            return True
+        try:
+            if tier == 1:
+                self._encoders[1] = OpusEncoder()
+                return True
+            if self._mimi is None:
+                return False
+            model = await asyncio.to_thread(self._mimi.acquire)
+            if model is None:
+                log.info("%s: no free Mimi model, tier 2 skipped", self.call_id)
+                self.codec_ready["2"] = False
+                return False
+            try:
+                self._encoders[2] = self._mimi_encoder(model)
+            except BaseException:
+                self._mimi.release(model)
+                raise
+            self._models[2] = model
+            self.codec_ready["2"] = True
+            return True
+        except Exception as exc:  # missing extras or model files: the call goes on without it
+            log.warning("%s: cannot load the tier-%d codec: %s", self.call_id, tier, exc)
+            self.codec_ready[str(tier)] = False
+            return False
+
+    def _drop_encoder(self, tier: int) -> None:
+        """Forget the tier's encoder and give its Mimi model back to the pool."""
+        self._encoders.pop(tier, None)
+        model = self._models.pop(tier, None)
+        if model is not None and self._mimi is not None:
+            self._mimi.release(model)
+
+    async def _change_tier(self, tier: int) -> bool:
+        if not await self._ensure_encoder(tier):
+            return False
+        await self._send(rc.tier_change(self.call_id, tier))
+        return True
+
+    async def _ask_tier(self, tier: int | None) -> None:
+        """Ask for the selector's tier; a codec that cannot be had counts as refused."""
+        while tier is not None and not await self._change_tier(tier):
+            tier = self._selector.busy(tier, rc.epoch_ms())
+
+    async def _switch(self, tier: int) -> None:
+        """The relay granted `tier`: the old tier's last partial frame leaves on the old tier."""
+        async with self._audio_lock:
+            await self._flush()
+            old, self.tier = self.tier, tier
+            self._pending_pcm = 0
+            if old != tier:
+                self._drop_encoder(old)
+        self._selector.accepted(tier, rc.epoch_ms())
+
+    async def _tick_loop(self) -> None:
+        while not self.done.is_set():
+            await asyncio.sleep(TICK_S)
+            if self.state != "connected":
+                continue
+            try:
+                await self.tick()
+            except Exception as exc:  # e.g. the relay closing mid-send: keep measuring
+                log.warning("%s: tier tick failed: %s", self.call_id, exc)
+
+    async def tick(self) -> None:
+        """Measure, and with Kadem on let the selector move the tier."""
+        sel, now = self._selector, rc.epoch_ms()
+        self._sample = self._meter.sample(now, window_ms=SHOW_WINDOW_MS)
+        sample = self._meter.sample(now, sel.changed_ms, sel.window_ms)
+        if self.kadem:
+            await self._ask_tier(sel.decide(sample, now))
+        self._verdict = verdict(sample, sel.cfg)
+
+    # --- audio and text --------------------------------------------------------------------
+
+    async def run(self, frames: AsyncIterable[bytes]) -> None:
+        """Feed a phone leg's frames until it ends, then hang this leg up."""
+        try:
+            async for pcm in frames:
+                if self.done.is_set():
+                    break
+                await self.push(pcm)
+        finally:
+            await self.close()
+
+    async def push(self, pcm: bytes) -> None:
+        """One chunk of 8 kHz s16le phone audio (normally a 20 ms frame)."""
+        if self.done.is_set():
+            return
+        muted = self._gate is not None and not self._gate.is_open(self._monotonic())
+        wide = to_int16(self._resampler.process(pcm)).tobytes()
+        if muted:
+            wide = bytes(len(wide))  # the far side's echo: keep the timing, not the sound
+        was = self._segmenter.speaking
+        ended = self._segmenter.push(pcm, muted=muted)
+        self._preroll.append(wide)
+        if self._segmenter.speaking or was:
+            chunks = list(self._preroll)  # just started: the pre-roll; else only this chunk
+            self._preroll.clear()
+            await self._encode(chunks, end=not self._segmenter.speaking)
+        for speech in ended:
+            self._transcribe(speech)
+
+    async def _encode(self, chunks: list[bytes], *, end: bool) -> None:
+        if self.state != "connected":
+            return
+        async with self._audio_lock:
+            encoder = self._encoders.get(self.tier)
+            if encoder is not None:
+                for chunk in chunks:
+                    self._pending_pcm += len(chunk)
+                    await self._send_audio(encoder.encode_frames(chunk))
+                if end:
+                    await self._flush()
+
+    async def _send_audio(self, payloads: list[bytes]) -> None:
+        for payload in payloads:
+            self._pending_pcm -= TIER_FRAME_PCM[self.tier]
+            await self._send_frame("audio", payload)
+
+    async def _flush(self) -> None:
+        """Pad the last partial frame with silence so the end of an utterance is not lost."""
+        encoder = self._encoders.get(self.tier)
+        if encoder is None or self._pending_pcm <= 0 or self.state != "connected":
+            return
+        pad = TIER_FRAME_PCM[self.tier] - self._pending_pcm % TIER_FRAME_PCM[self.tier]
+        self._pending_pcm += pad
+        await self._send_audio(encoder.encode_frames(bytes(pad)))
+
+    async def _send_frame(self, kind: str, payload: bytes) -> None:
+        self._seq += 1
+        now = rc.epoch_ms()
+        self._meter.sent(self._seq, now, len(payload))
+        self._tx_frames += 1
+        self._tx_bytes += len(payload)
+        self._payload_last = len(payload)
+        await self._send(rc.frame(self.call_id, self._seq, self.tier, kind, payload, now))
+
+    def _transcribe(self, speech: Speech) -> None:
+        if not self.kadem or self.state != "connected":
+            return
+        if is_line_noise(speech.audio, PHONE_SAMPLE_RATE):
+            log.info(
+                "%s: %.1f s of steady line noise, not transcribed", self.call_id, speech.voiced_s
+            )
+            return
+        pcm = to_int16(speech.audio).tobytes()
+        task = asyncio.create_task(self._send_utterance(pcm))
+        self._text_tasks.add(task)
+        task.add_done_callback(self._text_tasks.discard)
+
+    async def _send_utterance(self, pcm: bytes) -> None:
+        utt = await self._text.utterance(pcm, NO_PLACE)
+        if utt is None or self.state != "connected":
+            return  # no speech, a hallucination, or the call ended while Whisper was busy
+        log.info("%s: utterance %.1f s", self.call_id, utt.speech_s)  # no content in logs
+        await self._send_frame("utterance", phone_packet(utt.payload))
+        self.utterances += 1
+
+    # --- end -------------------------------------------------------------------------------
+
+    async def close(self) -> None:
+        """The phone hung up: send what is left, then hang this leg up. Safe to call twice."""
+        if self.done.is_set():
+            return
+        if self.state == "connected":
+            try:
+                last = self._segmenter.flush()
+                async with self._audio_lock:
+                    await self._flush()
+                if last is not None:
+                    self._transcribe(last)
+                if self._text_tasks:  # let the last utterance packets leave before the call does
+                    await asyncio.wait(set(self._text_tasks), timeout=TEXT_DRAIN_S)
+                await self._await_acks()
+            except Exception as exc:  # e.g. the relay already gone: the leg must still end
+                log.warning("%s: could not send the rest at hangup: %s", self.call_id, exc)
+        if self.state in ("calling", "connected"):
+            with contextlib.suppress(Exception):
+                await self._send(rc.hangup(self.call_id))
+        await self._end("ended", self.reason)
+
+    async def _await_acks(self) -> None:
+        """The relay ends a call at once on hangup and drops frames still in its queue."""
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(ACK_DRAIN_S):
+                while self._settled < self._seq and self.state == "connected":
+                    await asyncio.sleep(0.02)
+
+    async def _end(self, state: str, reason: str | None) -> None:
+        if self.done.is_set():
+            return
+        self.state, self.reason = state, reason
+        self.done.set()
+        for task in list(self._text_tasks):
+            task.cancel()
+        if self._ticker is not None and self._ticker is not asyncio.current_task():
+            self._ticker.cancel()
+        for tier in list(self._encoders):
+            self._drop_encoder(tier)
+
+    # --- metrics (contract 4.5, role "tx") -------------------------------------------------
+
+    def metrics(self) -> dict[str, Any]:
+        s = self._sample
+        return {
+            "call_id": self.call_id,
+            "pair": self.pair,
+            "dir": self.direction,
+            "role": "tx",
+            "state": self.state,
+            "tier": self.tier,
+            "auto": self.kadem,
+            "kadem": self.kadem,
+            "verdict": self._verdict,
+            "codec_ready": dict(self.codec_ready),
+            "tx_kbps": round(s.goodput_kbps, 2),
+            "tx_frames": self._tx_frames,
+            "tx_bytes": self._tx_bytes,
+            "payload_bytes_last": self._payload_last,
+            "delay_ms": None if s.delay_ms is None else round(s.delay_ms, 1),
+            "loss_pct": round(s.loss * 100, 1),
+            "stt_queue": len(self._text_tasks),
+        }

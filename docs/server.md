@@ -1,8 +1,9 @@
 # Relay'i ekip sunucusunda koşturmak
 
 Relay (`kadem.relay`) ekip sunucusunda (Ubuntu 24.04) systemd servisi olarak koşar ve yalnız `127.0.0.1:8800`'ü
-dinler. Mac (edge) ve Windows (merkez, yük üretici) ona SSH tüneliyle bağlanır; sunucuda port açılmaz, yalnız 22
-gerekir. Böylece etkinlik wifi'ı istemcileri birbirinden ayırsa bile iki dizüstünün birbirini görmesi gerekmez.
+dinler. Mac (edge) ve Windows (merkez, yük üretici) ona SSH tüneliyle bağlanır; relay için sunucuda port açılmaz,
+yalnız 22 gerekir (tek istisna aşağıdaki K1 telefon geçidi). Böylece etkinlik wifi'ı istemcileri birbirinden ayırsa
+bile iki dizüstünün birbirini görmesi gerekmez.
 Gerekçe ve ölçümler: `.ai/research-resources.md` bölüm 1, karar: issue #3.
 
 Bu belgede erişim bilgisi yoktur; `<sunucu>` sunucunun adresidir (ekipte ayrıca paylaşılır, repoya yazılmaz).
@@ -10,6 +11,11 @@ Girişler `root` kullanıcısıyla ve SSH anahtarıyla yapılır, parola kullan�
 
 Kural: sunucuda `ufw`, güvenlik duvarı ya da port ayarına dokunulmaz; relay `0.0.0.0`'ı dinlemez (relay'in
 `PUT /api/links/{name}` ucu korumasızdır, internete açılmamalı).
+
+İstisna (K1, telefon geçidi): Asterisk SIP (UDP 5070) ve küçük bir RTP aralığı (UDP 10000-10099) yalnız santralin
+adresine açılır. `ufw` yine açılmaz; süzme Asterisk'in erişim listesi ve santral dışını düşüren `iptables`
+kurallarıyla yapılır, hackathon sonunda geri alınır. AudioSocket ve tüneller yalnız `127.0.0.1`'dedir. Ayrıntı ve
+komutlar: `docs/gateway.md`. Bu kuralları sunucuya sahip uygular.
 
 ## 1. SSH anahtarı (her makinede bir kez)
 
@@ -49,8 +55,18 @@ komutuyla değil, sunucuda `~/.ssh/authorized_keys` dosyasına başına kısıt 
 restrict,port-forwarding,permitopen="127.0.0.1:8800",command="/bin/false" ssh-ed25519 AAAA... kadem-windows
 ```
 
-Bu anahtarla yalnız `-L 8800:127.0.0.1:8800` tüneli açılır; `restrict` diğer yönlendirmeleri ve terminali kapatır,
-`command="/bin/false"` kabuk ve komutu keser (`-N` komut çalıştırmadığı için tünel etkilenmez).
+`restrict` her şeyi kapatır, `port-forwarding` yönlendirmeyi iki yönde de geri açar: `permitopen` yalnız `-L`'yi
+`127.0.0.1:8800`'e sınırlar, `-R` ise sınırsız kalır (bu anahtarla sunucunun herhangi bir loopback portunda `-R`
+dinlenebilir; `man sshd`, `permitlisten`). Terminal ve ajan yönlendirmesi kapalıdır, `command="/bin/false"` kabuk
+ve komutu keser (`-N` komut çalıştırmadığı için tünel etkilenmez).
+
+Telefon geçidi B (Windows) sunucuda `-R 127.0.0.1:9093` ister (`docs/gateway.md`). `-R`'yi yalnız bu porta daraltmak
+için satıra `permitlisten` eklenir (sahip onayıyla, sunucuda sahip yapar; hackathon sonunda geri alınır):
+
+```
+restrict,port-forwarding,permitopen="127.0.0.1:8800",permitlisten="127.0.0.1:9093",command="/bin/false" ssh-ed25519 AAAA... kadem-windows
+```
+
 Doğrulama (1. bölümdeki `... true` komutu bu anahtarla çalışmaz, beklenen budur): 3. bölümdeki tünel komutu açık
 kalmalı. Bu anahtarla 2., 5. ve 6. bölümler yapılamaz; onları kabuk erişimi olan Mac yapar.
 
