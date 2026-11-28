@@ -4,7 +4,7 @@
 (() => {
   const K = Kadem;
   const SIDE_TEXT = {
-    off: { title: "Kadem <b>KAPALI</b>", sub: "Bugünkü hat: yalnız normal ses, hat dolunca meşgul" },
+    off: { title: "Kadem <b>KAPALI</b>", sub: "Simüle hat, bugünkü gibi: yalnız normal ses, hat dolunca meşgul" },
     on: { title: "Kadem <b>AÇIK</b>", sub: "Ses → yapay zekâ codec'i → anlam paketi" },
   };
   const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -60,7 +60,16 @@
       if (!side.userMoved) { side.fitted = 0; renderMap(side, side.incidents || []); }
     }).observe(side.node.querySelector(".map"));
     if (!navigator.onLine) goOffline(side, tiles);
-    map.on("dragstart zoomstart", (ev) => { if (ev.originalEvent || ev.type === "dragstart") side.userMoved = true; });
+    // Any drag or zoom by the operator (wheel, +/- buttons, double click, keys, pinch) stops the
+    // auto-fit. Leaflet's zoomstart cannot tell these from our animated fitBounds (it fires a frame
+    // later), so watch the inputs themselves.
+    const moved = () => { side.userMoved = true; };
+    const box = side.node.querySelector(".map");
+    for (const type of ["wheel", "dblclick", "keydown", "touchstart"]) {
+      box.addEventListener(type, moved, { passive: true });
+    }
+    box.addEventListener("click", (ev) => { if (ev.target.closest(".leaflet-control-zoom")) moved(); });
+    map.on("dragstart", moved);
   }
 
   // Tiles failed: drop them, show the hand-exported image if it is there, else a plain grid.
@@ -91,7 +100,9 @@
     if (!side.map) return;
     const located = incidents.filter((i) => i.lat != null && i.lon != null);
     const seen = new Set();
-    located.forEach((inc, idx) => {
+    // `idx` is the list rank (all incidents), so the map's #N matches the list.
+    incidents.forEach((inc, idx) => {
+      if (inc.lat == null || inc.lon == null) return;
       seen.add(inc.id);
       const color = K.BAND_COLOR[K.band(inc.priority)];
       const style = { radius: radius(inc.reports), color: inc.live ? "#f43f5e" : "#0d1117", weight: inc.live ? 4 : 2, fillColor: color, fillOpacity: 0.85 };

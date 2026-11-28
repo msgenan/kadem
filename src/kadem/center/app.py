@@ -63,10 +63,15 @@ def create_app(
                 await asyncio.wait_for(coro, LIVE_SEND_TIMEOUT_S)
             except (WebSocketDisconnect, RuntimeError, TimeoutError):
                 listeners.discard(ws)  # a stuck or closed listener must not hold up the others
+            except Exception:
+                log.exception("dropping a /ws/live listener")
+                listeners.discard(ws)
 
         while True:
             item = await hub.queue.get()
-            await asyncio.gather(*(send(ws, item) for ws in list(listeners)))
+            await asyncio.gather(
+                *(send(ws, item) for ws in list(listeners)), return_exceptions=True
+            )
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
