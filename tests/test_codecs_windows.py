@@ -91,3 +91,16 @@ def test_compile_guard_disables_moshi_compile_without_triton(
     with neural.compile_guard("cuda"):
         assert compile_mod._compile_disabled
     assert not compile_mod._compile_disabled
+
+
+def test_compile_guard_stays_disabled_while_any_thread_is_inside(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compile_mod = pytest.importorskip("moshi.utils.compile")
+    monkeypatch.setattr(neural, "find_spec", lambda _name: None)
+    first, second = neural.compile_guard("cuda"), neural.compile_guard("cuda")
+    with first:
+        with second:
+            assert compile_mod._compile_disabled
+        assert compile_mod._compile_disabled  # inner exit must not re-enable compiling
+    assert not compile_mod._compile_disabled

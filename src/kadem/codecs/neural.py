@@ -12,7 +12,9 @@ model is built.
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager, nullcontext
+import threading
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from importlib.util import find_spec
 from typing import Any
 
@@ -26,6 +28,10 @@ FRAME_BYTES_PCM = FRAME_SAMPLES * 2
 PAYLOAD_BYTES_PCM = FRAME_BYTES_PCM * FRAMES_PER_PAYLOAD  # 320 ms of PCM per tier-2 frame
 MIMI_REPO = "kyutai/moshiko-pytorch-bf16"
 MIMI_WEIGHTS = "tokenizer-e351c8d8-checkpoint125.safetensors"
+
+_eager_lock = threading.Lock()
+_eager_users = 0
+_eager_cm: AbstractContextManager[Any] | None = None
 
 
 def default_device() -> str:
@@ -46,11 +52,32 @@ def compile_guard(device: Any) -> AbstractContextManager[Any]:
     Unlike the `NO_TORCH_COMPILE` env var (read when moshi is imported) this works even if moshi
     was already loaded by someone else.
     """
-    if not needs_eager(device):
-        return nullcontext()
+    return _eager() if needs_eager(device) else nullcontext()
+
+
+@contextmanager
+def _eager() -> Iterator[None]:
+    """moshi's `no_compile()` flag is process-wide, so threads share it through a refcount.
+
+    A plain per-thread `with no_compile()` would let one thread's exit re-enable compiling while
+    another thread (say the decoder next to the encoder) is still inside its call.
+    """
+    global _eager_users, _eager_cm
     from moshi.utils.compile import no_compile
 
-    return no_compile()
+    with _eager_lock:
+        if _eager_users == 0:
+            _eager_cm = no_compile()
+            _eager_cm.__enter__()
+        _eager_users += 1
+    try:
+        yield
+    finally:
+        with _eager_lock:
+            _eager_users -= 1
+            if _eager_users == 0 and _eager_cm is not None:
+                _eager_cm.__exit__(None, None, None)
+                _eager_cm = None
 
 
 def load_mimi(device: str | None = None) -> Any:
@@ -92,7 +119,8 @@ class MimiEncoder:
         del self._buf[: n * FRAME_BYTES_PCM]
         audio = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768.0
         x = torch.from_numpy(audio).to(self._device)[None, None]
-        with compile_guard(self._device):
+        # no_grad per call: set_grad_enabled in load_mimi only covers the loading thread (#55).
+        with torch.no_grad(), compile_guard(self._device):
             codes = self._model.encode(x)  # [1, K, n]
         return codes[0].T.cpu().tolist()
 
@@ -117,7 +145,7 @@ class MimiDecoder:
         import torch
 
         codes = torch.tensor(frames, dtype=torch.long, device=self._device).T[None]  # [1, K, n]
-        with compile_guard(self._device):
+        with torch.no_grad(), compile_guard(self._device):
             audio = self._model.decode(codes)[0, 0].float().cpu().numpy()
         return (np.clip(audio, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
 

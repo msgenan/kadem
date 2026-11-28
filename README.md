@@ -48,6 +48,28 @@ uvx pre-commit install                 # commit öncesi kontroller (gitleaks kur
 Çalıştırma komutları her bileşen yazıldıkça burada güncellenir. Bileşenler ve aralarındaki sözleşme:
 [docs/contract.md](docs/contract.md).
 
+```sh
+uv run python -m kadem.relay             # aktarıcı, :8800 (denetim sayfası tarayıcıda)
+uv run python -m kadem.edge              # arayan uygulaması, http://127.0.0.1:8700
+uv run python -m kadem.edge.listener     # geçici 112 dinleyicisi (merkezin /live'ı gelene kadar)
+```
+
+Başka makinedeki aktarıcı için `KADEM_RELAY_URL=ws://<ip>:8800` verin.
+
+**Arayan sayfası.** Kadem açıkken kademe elle seçilir (1 Opus, 2 Mimi, 3 anlam modu; otomatik seçim
+ayrı işte gelir). Arama kabul edilince `intro` paketi (konum + sayılar), her bas-konuştan sonra telefonda
+yazıya çevrilmiş `utterance` paketi gider; kademe 3'te ses hiç gönderilmez. Son paketin boyutu ve yazısı
+sayfada görünür. İlk açılışta Whisper ve Mimi arka planda yüklenir (birkaç saniye).
+
+**Arayanın konumu.** Dizüstünün tarayıcı konumu salonu gösterir; bu yüzden edge sabit bir nokta gönderir:
+`KADEM_CALLER_LAT` / `KADEM_CALLER_LON` (derece). Varsayılan Avcılar'da senaryo olaylarına birkaç yüz metre
+uzak bir nokta (40.98100, 28.72150); canlı aramayı bir senaryo olayıyla birleştirmek için o olayın
+koordinatını verin.
+
+**Dinleyici.** Gelen her paketin yazısını, alanlarını ve boyutunu yazar; kademe 3'te yazıyı Piper ile
+arayanın hızında okur ve çalar (Windows'ta `winsound`, macOS'ta `afplay`). Aramanın tamamı
+`recordings/<call_id>.wav` dosyasına yazılır. `--no-speak` yalnız yazı, `--no-play` yalnız dosya.
+
 ## Geliştirme
 `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest` — CI aynısını koşar.
 Ajanlarla çalışma kuralları: [AGENTS.md](AGENTS.md).
