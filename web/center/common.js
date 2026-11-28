@@ -3,7 +3,7 @@
 
 const Kadem = (() => {
   const HAZARDS = [[1, "yangın"], [2, "gaz"], [4, "su"], [8, "elektrik"], [16, "süren çökme"]];
-  const TIERS = { 1: "Kademe 1 · Normal ses", 2: "Kademe 2 · Yapay zekâ codec'i", 3: "Kademe 3 · Anlam modu" };
+  const TIERS = { 1: "Kademe 1 · Normal ses", 2: "Kademe 2 · Yapay zekâ codec'i", 3: "Kademe 3 · Anlam paketi" };
   const nf1 = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
   const nf0 = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
 

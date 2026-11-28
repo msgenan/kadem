@@ -245,7 +245,7 @@
   function stripSvg(side, c) {
     const box = side.f("strip");
     const W = Math.max(box.clientWidth, 400);
-    const H = 72, AX = 52, R = 4, STEP = 9.5;
+    const H = 88, AX = 66, R = 6, STEP = 13;
     const G0 = W - 300, X0 = 4, X1 = G0 - 40;
     const lo = Math.log10(0.05), hi = Math.log10(30);
     const x = (ms) => X0 + ((Math.log10(Math.max(ms, 50) / 1000) - lo) / (hi - lo)) * (X1 - X0);
@@ -295,6 +295,7 @@
       notes = "<div>Henüz arama yok</div>";
     }
     f("notes").innerHTML = notes;
+    side.node.classList.toggle("nodata", !known || !c.callers);
     if (known && c.callers) stripSvg(side, c); else f("strip").innerHTML = "";
   }
 
