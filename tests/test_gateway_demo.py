@@ -234,6 +234,73 @@ async def test_fake_ops_dials_both_local_gateways_and_hangs_up() -> None:
         s.close()
 
 
+async def test_simultaneous_presses_start_exactly_one_call() -> None:
+    ops = StubOps()
+    ctl = DemoController(ops, relay_ok)
+    results = await asyncio.gather(*(ctl.call() for _ in range(5)))
+    assert sorted(code for code, _ in results) == [202, 409, 409, 409, 409]
+    await asyncio.sleep(0)
+    assert ops.pairs == 1
+    await ctl.hangup()
+
+
+class FailingOps(StubOps):
+    def __init__(self, outcome: Exception | tuple[int, str]) -> None:
+        super().__init__()
+        self.outcome = outcome
+
+    async def pair(self) -> tuple[int, str]:
+        self.pairs += 1
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+@pytest.mark.parametrize(
+    ("outcome", "detail"),
+    [
+        (
+            (1, "telefon A 45 sn içinde açılmadı"),
+            "call.sh hata (1): telefon A 45 sn içinde açılmadı",
+        ),
+        (OSError("ssh"), "call.sh çalıştırılamadı"),
+    ],
+)
+async def test_failed_call_sh_reports_and_frees_the_button(
+    outcome: Exception | tuple[int, str], detail: str
+) -> None:
+    ops = FailingOps(outcome)
+    ctl = DemoController(ops, relay_ok)
+    assert (await ctl.call())[0] == 202
+    assert ctl._dialer is not None
+    await ctl._dialer
+    st = await ctl.status()
+    assert st["call"] == {"state": "idle", "detail": detail} and st["ready"]
+    assert (await ctl.call())[0] == 202
+    assert ctl._dialer is not None
+    await ctl._dialer
+    assert ops.pairs == 2
+
+
+async def test_ssh_failure_reads_no_stderr_and_names_no_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = "198.51.100.7"
+    script = f"import sys; sys.stderr.write('ssh: connect to host {host}: refused'); sys.exit(255)"
+    target = demo.SshTarget(host)
+    monkeypatch.setattr(
+        demo.SshTarget, "command", lambda self, remote: [demo.sys.executable, "-c", script]
+    )
+    ops = demo.SshOps(target)
+    probe = await ops.probe()
+    assert not probe.reachable and host not in probe.detail
+    code, line = await ops.pair()
+    assert code == 255 and host not in line
+    assert host not in await ops.hangup()
+    st = build_status(RELAY_OK, probe, dialing_here=False, last="arama yok")
+    assert host not in str(st) and admit(st)[0] == 503
+
+
 # --- HTTP ------------------------------------------------------------------------------------
 
 
