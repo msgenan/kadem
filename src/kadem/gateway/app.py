@@ -9,6 +9,10 @@ One `Gateway` is one relay peer `gw-<name>` whose `hello` link is its outbound d
 - **Pairing** (`pairing.py`) turns phones and relay calls into actions; `_apply` carries them out:
   `Dial` / `Answer` start a `SenderLeg`, `Answer` / `Listen` start a `Receiver`, `End` stops both
   and hangs up the phone and the inbound leg.
+- **Binary frames** (contract 4.3): `hello` says `"binary":true`; when `welcome` agrees, each
+  sender leg writes its frames as binary messages once its call has a `leg`, and an incoming
+  binary frame goes to the inbound leg whose `call_incoming` gave that `leg`. Without it in
+  `welcome` everything stays JSON.
 - **Relay messages** go to the leg with that `call_id`. A `hangup` (or busy, or an error) that ends
   an outbound leg is reported as `out_ended`: the far gateway hangs up our outbound leg when its
   phone hangs up, and `Pairing.in_hangup` only knows inbound legs.
@@ -37,6 +41,7 @@ from kadem.edge import relay_client as rc
 from kadem.edge.meaning import TextChannel
 from kadem.edge.tier_select import SelectConfig
 from kadem.gateway import audiosocket
+from kadem.gateway import frames as binframes
 from kadem.gateway.leg import FRAME_BYTES, FRAME_MS, PhoneLeg
 from kadem.gateway.mimi_pool import MimiPool
 from kadem.gateway.pairing import (
@@ -64,6 +69,7 @@ TONE_HZ = 450.0  # Turkish ringback and busy tones
 TONE_DBFS = -20.0  # soft
 RINGBACK = (1.0, 4.0)  # seconds on, off
 BUSY = (0.5, 0.5)
+SHUTDOWN_S = 2.0  # on exit, how long ending pairs get to send their last packets and hang up
 BUSY_S = 3.0  # how long a busy phone hears the busy tone before it is hung up
 
 
@@ -152,9 +158,11 @@ class Gateway:
         self.senders: dict[str, SenderLeg] = {}  # outbound call_id -> leg
         self.inbound: dict[str, Inbound] = {}  # inbound call_id -> leg played into a phone
         self.sunk: dict[str, int] = {}  # inbound call_id -> frames dropped (load generator)
+        self.legs: dict[int, str] = {}  # binary-frame short id -> inbound call_id (4.2)
         self.connected = asyncio.Event()
         self._client: rc.RelayClient | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._ending: set[asyncio.Task[Any]] = set()  # the `_end` tasks among `_tasks`
 
     # --- process -------------------------------------------------------------------------------
 
@@ -173,9 +181,9 @@ class Gateway:
         finally:
             if server is not None:
                 server.close()
-            relay.cancel()
             ticker.cancel()
-            await self.shutdown()
+            await self.shutdown()  # the relay stays up while the ending pairs send their rest
+            relay.cancel()
 
     async def warm_up(self) -> None:
         """Load Whisper, the Mimi models and Piper now, not during the first call."""
@@ -194,7 +202,10 @@ class Gateway:
         log.info("%s: models warm in %.1f s", self.peer, time.monotonic() - started)
 
     async def shutdown(self) -> None:
+        """End every pair; give their `_end`s up to `SHUTDOWN_S` to send the rest, then cancel."""
         await self._apply(self.pairing.reset())
+        if self._ending:
+            await asyncio.wait(set(self._ending), timeout=SHUTDOWN_S)
         for phone in list(self.phones.values()):
             phone.stop_tone()
             with contextlib.suppress(Exception):
@@ -232,24 +243,41 @@ class Gateway:
         except ConnectionClosed:
             log.debug("%s: relay closed, %s dropped", self.peer, msg.get("type"))
 
+    async def send_bytes(self, data: bytes) -> None:
+        """One binary frame to the relay; dropped while it is down, like `send`."""
+        client = self._client
+        if client is None:
+            return
+        try:
+            await client.send_bytes(data)
+        except ConnectionClosed:
+            log.debug("%s: relay closed, binary frame dropped", self.peer)
+
     async def _relay_loop(self) -> None:
         link = self.pairing.out_dir
         while True:
             try:
-                client = await rc.RelayClient.connect(self.cfg.relay_url, self.peer, link)
+                client = await rc.RelayClient.connect(
+                    self.cfg.relay_url, self.peer, link, binary=True
+                )
             except rc.RelayError as exc:
                 log.warning("%s: %s; retrying in %.0f s", self.peer, exc, RECONNECT_S)
                 await asyncio.sleep(RECONNECT_S)
                 continue
-            log.info("%s: on the relay, link %s", self.peer, link)
+            frames_as = "binary" if client.binary else "JSON"
+            log.info("%s: on the relay, link %s, %s frames", self.peer, link, frames_as)
             self._client = client
             self.connected.set()
             try:
-                async for msg in client.messages():
+                async for msg in client.incoming():
                     try:
-                        await self.on_relay(msg)
+                        if isinstance(msg, bytes):
+                            await self.on_binary(msg)
+                        else:
+                            await self.on_relay(msg)
                     except Exception:  # one bad message must not drop the relay session
-                        log.exception("%s: relay message %s failed", self.peer, msg.get("type"))
+                        what = "binary frame" if isinstance(msg, bytes) else msg.get("type")
+                        log.exception("%s: relay message %s failed", self.peer, what)
             finally:
                 self._client = None
                 self.connected.clear()
@@ -257,13 +285,19 @@ class Gateway:
                     await client.close()
                 await self._apply(self.pairing.reset())
                 self.sunk.clear()
+                self.legs.clear()
             log.warning("%s: relay connection lost; every pair ended", self.peer)
             await asyncio.sleep(RECONNECT_S)
 
     async def on_relay(self, msg: dict[str, Any]) -> None:
         kind, call_id = msg.get("type"), str(msg.get("call_id", ""))
+        if kind == "hangup":
+            self._forget_leg(call_id)
         if kind == "call_incoming":
             log.info("%s: incoming %s (tier %s)", self.peer, call_id, msg.get("tier"))
+            leg = msg.get("leg")
+            if isinstance(leg, int) and not isinstance(leg, bool):
+                self.legs[leg] = call_id  # a freed id may come back for a new call
             await self._apply(self.pairing.incoming(msg, self.clock()))
         elif (sender := self.senders.get(call_id)) is not None:
             await sender.handle(msg)
@@ -288,6 +322,26 @@ class Gateway:
         elif kind == "hangup":  # an inbound leg still waiting for a phone
             await self._apply(self.pairing.in_hangup(call_id))
         # Anything else (frames of a leg with no phone yet, busy notices) is dropped.
+
+    async def on_binary(self, data: bytes) -> None:
+        """A binary frame (4.3): to the inbound leg its `leg` byte names, like a JSON `frame`."""
+        try:
+            frame = binframes.decode(data)
+        except ValueError as exc:
+            log.debug("%s: bad binary frame: %s", self.peer, exc)
+            return
+        call_id = self.legs.get(frame.leg, "")
+        if (rx := self.inbound.get(call_id)) is not None:
+            rx.tier = frame.tier
+            await rx.receiver.handle_binary(data)
+        elif call_id in self.sunk:
+            self.sunk[call_id] += 1
+        # A leg with no phone yet, or one already over: dropped, as for JSON frames.
+
+    def _forget_leg(self, call_id: str) -> None:
+        for leg, cid in list(self.legs.items()):
+            if cid == call_id:
+                del self.legs[leg]
 
     # --- phones --------------------------------------------------------------------------------
 
@@ -328,6 +382,7 @@ class Gateway:
                 self._start_receiver(action.pair, action.phone, action.in_call)
             elif isinstance(action, Reject):
                 log.info("%s: rejected %s", self.peer, action.call_id)
+                self._forget_leg(action.call_id)
                 await self.send(rc.hangup(action.call_id))
             elif isinstance(action, Sink):
                 self.sunk.setdefault(action.call_id, 0)
@@ -336,7 +391,9 @@ class Gateway:
                     phone.stop_tone()
                     await phone.leg.hangup()
             else:
-                self._spawn(self._end(action), f"end {action.pair}")
+                ending = self._spawn(self._end(action), f"end {action.pair}")
+                self._ending.add(ending)
+                ending.add_done_callback(self._ending.discard)
 
     async def _start_sender(self, action: Dial | Answer, dial: str | None) -> None:
         phone = self.phones.get(action.phone)
@@ -357,6 +414,7 @@ class Gateway:
             gate=phone.gate,
             select=self.select,
             monotonic=self.clock,
+            send_bytes=self.send_bytes if self._client and self._client.binary else None,
         )
         phone.sender = sender
         self.senders[sender.call_id] = sender
@@ -402,6 +460,7 @@ class Gateway:
             await sender.close()
             self.senders.pop(sender.call_id, None)
         if end.hangup_in is not None:
+            self._forget_leg(end.hangup_in)
             await self.send(rc.hangup(end.hangup_in))
 
     # --- metrics (contract 4.5) ----------------------------------------------------------------

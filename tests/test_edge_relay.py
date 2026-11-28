@@ -583,3 +583,49 @@ async def test_refused_tier_goes_one_lower_and_full_line_redials_lower(relay: Fa
     await until(lambda: len(relay.of_type("tier_change")) >= 2)
     assert [c["tier"] for c in relay.of_type("tier_change")][:2] == [2, 3]
     await edge.close()
+
+
+def test_hello_without_binary_is_unchanged() -> None:
+    # The edge and load generator keep sending the v1 hello byte for byte (contract 4.1).
+    assert json.dumps(rc.hello("mac", "main")) == '{"type": "hello", "peer": "mac", "link": "main"}'
+    assert rc.hello("gw-a", "a-b", binary=True) == {
+        "type": "hello",
+        "peer": "gw-a",
+        "link": "a-b",
+        "binary": True,
+    }
+
+
+async def test_client_binary_only_when_welcome_agrees() -> None:
+    hellos: list[dict[str, Any]] = []
+
+    async def handler(ws: ServerConnection) -> None:
+        hello = json.loads(await ws.recv())
+        hellos.append(hello)
+        welcome = {"type": "welcome", "peer": hello["peer"], "link": hello["link"]}
+        if hello.get("binary") and hello["peer"] != "gw-old":
+            welcome["binary"] = True
+        await ws.send(json.dumps(welcome))
+        await ws.send(b"\x01\x07rest")  # a binary frame
+        await ws.send(json.dumps({"type": "ack", "seq": 1}))
+        await ws.wait_closed()
+
+    async with serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        url = f"ws://127.0.0.1:{port}"
+        plain = await rc.RelayClient.connect(url, "mac")
+        old = await rc.RelayClient.connect(url, "gw-old", "a-b", binary=True)
+        new = await rc.RelayClient.connect(url, "gw-a", "a-b", binary=True)
+        assert (plain.binary, old.binary, new.binary) == (False, False, True)
+        assert "binary" not in hellos[0]
+        got = []
+        async for msg in new.incoming():
+            got.append(msg)
+            if len(got) == 2:
+                break
+        assert got == [b"\x01\x07rest", {"type": "ack", "seq": 1}]
+        async for msg in plain.messages():  # JSON only: the binary message is skipped
+            assert msg == {"type": "ack", "seq": 1}
+            break
+        for client in (plain, old, new):
+            await client.close()

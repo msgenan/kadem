@@ -363,9 +363,9 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
 ### 8.3 Pairs: a bidirectional call is two legs
 - A **pair** is one phone conversation. It is two one-way relay calls (**legs**), each placed by the gateway that
   encodes it: `gw-a` places the `a-b` leg, `gw-b` places the `b-a` leg.
-- `call_request` optional fields (4.2): `pair` (str, the pair id, e.g. `a-153402`), `dir` (`"a-b"` | `"b-a"`,
+- `call_request` optional fields (4.2): `pair` (str, the pair id, e.g. `a-153402-7f3c9a1e`: gateway name, local time, random suffix), `dir` (`"a-b"` | `"b-a"`,
   equal to the sender's link), `dial` (str, the target extension at the far
-  gateway; first leg only). Leg `call_id` = `<pair>-<dir>` (e.g. `a-153402-a-b`). A step-down re-request after
+  gateway; first leg only). Leg `call_id` = `<pair>-<dir>` (e.g. `a-153402-7f3c9a1e-a-b`). A step-down re-request after
   `call_busy` keeps the `call_id`, like the edge.
 - **Meet-me** (both phones dial, the gateways pair them). Each gateway has a route per local extension:
   - `call` (gateway A, extension A): when phone 1 reaches it, A sends `call_request`

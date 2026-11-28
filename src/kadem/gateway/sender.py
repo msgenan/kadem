@@ -69,7 +69,7 @@ PREROLL_FRAMES = round((PAD_S + ONSET_S) / PHONE_FRAME_S)  # what the segmenter 
 STATIONARY_DB = 6.0  # an utterance whose frame levels spread less than this is line noise
 TICK_S = 0.25  # measurement and tier decision
 SHOW_WINDOW_MS = 2000  # the metrics' rates cover the last 2 s of acks
-TEXT_DRAIN_S = 5.0  # on hangup, wait this long for utterances still being transcribed
+TEXT_DRAIN_S = 5.0  # on hangup, wait at most this long for utterances still being transcribed
 ACK_DRAIN_S = 3.0  # then this long for acks: queue_ms_max (1.5 s) + latency, with margin
 NO_PLACE = Location(lat_e5=0, lon_e5=0)  # TextChannel needs one; stripped before sending
 
@@ -457,8 +457,7 @@ class SenderLeg:
                     await self._flush()
                 if last is not None:
                     self._transcribe(last)
-                if self._text_tasks:  # let the last utterance packets leave before the call does
-                    await asyncio.wait(set(self._text_tasks), timeout=TEXT_DRAIN_S)
+                await self._drain_text()
                 await self._await_acks()
             except Exception as exc:  # e.g. the relay already gone: the leg must still end
                 log.warning("%s: could not send the rest at hangup: %s", self.call_id, exc)
@@ -466,6 +465,20 @@ class SenderLeg:
             with contextlib.suppress(Exception):
                 await self._send(rc.hangup(self.call_id))
         await self._end("ended", self.reason)
+
+    async def _drain_text(self) -> None:
+        """Let the last utterance packets leave before the call does: returns as soon as the text
+        channel is empty, at most `TEXT_DRAIN_S` later. What is still transcribing then is lost."""
+        if not self._text_tasks:
+            return
+        _, pending = await asyncio.wait(set(self._text_tasks), timeout=TEXT_DRAIN_S)
+        if pending:  # no content in logs
+            log.warning(
+                "%s: %d utterance(s) still transcribing after %.1f s, not sent",
+                self.call_id,
+                len(pending),
+                TEXT_DRAIN_S,
+            )
 
     async def _await_acks(self) -> None:
         """The relay ends a call at once on hangup and drops frames still in its queue."""
