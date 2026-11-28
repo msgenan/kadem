@@ -251,3 +251,21 @@ def test_busy_notice_carries_the_caller_link(client: TestClient) -> None:
         assert synth.receive_json()["type"] == "call_accepted"
         incoming = center.receive_json()
         assert incoming["type"] == "call_incoming" and incoming["link"] == "kapali"
+
+
+def test_busy_notice_only_reaches_a_connected_callee(client: TestClient) -> None:
+    with (
+        client.websocket_connect("/ws/peer") as center,
+        client.websocket_connect("/ws/peer") as mac,
+    ):
+        hello(center, "112")
+        hello(mac, "mac")
+        mac.send_json({**call_request("mac-1"), "to": "999"})  # offline callee: no notice
+        assert mac.receive_json()["reason"] == "callee_offline"
+        mac.send_json({**call_request("mac-2"), "to": "mac"})  # calling yourself: no notice
+        assert mac.receive_json()["reason"] == "callee_offline"
+        mac.send_json(call_request("mac-3", tier=9))  # hard failures still notify, same reason
+        assert mac.receive_json()["reason"] == "bad_tier"
+        notice = center.receive_json()  # the first message the center sees is this one
+        assert notice["type"] == "call_busy_notice" and notice["call_id"] == "mac-3"
+        assert notice["reason"] == "bad_tier"
