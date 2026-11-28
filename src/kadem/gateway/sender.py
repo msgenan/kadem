@@ -65,14 +65,17 @@ from kadem.edge.tier_select import BOTTOM, SelectConfig, TierSelector, verdict
 from kadem.gateway import frames
 from kadem.gateway.mimi_pool import MimiPool
 from kadem.gateway.seal import LegSeal
-from kadem.gateway.segmenter import ONSET_S, PAD_S, EchoGate, Segmenter
+from kadem.gateway.segmenter import ONSET_S, EchoGate, Segmenter
 from kadem.gateway.segmenter import Utterance as Speech
 
 log = logging.getLogger("kadem.gateway.sender")
 
 TIER_FRAME_PCM = {1: PACKET_BYTES_PCM * PACKETS_PER_FRAME, 2: PAYLOAD_BYTES_PCM}  # 24 kHz bytes
 MAX_UTTERANCE_S = 8.0  # one text packet at least this often while someone talks on
-PREROLL_FRAMES = round((PAD_S + ONSET_S) / PHONE_FRAME_S)  # what the segmenter holds before onset
+# Audio before the onset that is sent with a talk spurt. The far side plays the whole spurt this
+# much later, so it is kept short (#144); the segmenter's own `PAD_S` (Whisper's cut) is longer.
+AUDIO_PAD_S = 0.06
+PREROLL_FRAMES = round((AUDIO_PAD_S + ONSET_S) / PHONE_FRAME_S)
 STATIONARY_DB = 6.0  # an utterance whose frame levels spread less than this is line noise
 TICK_S = 0.25  # measurement and tier decision
 SHOW_WINDOW_MS = 2000  # the metrics' rates cover the last 2 s of acks

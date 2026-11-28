@@ -97,7 +97,7 @@ async def test_lost_tier1_frame_becomes_silence_of_its_length() -> None:
         await rx.handle(rc.frame("p-a-b", seq, 1, "audio", frames[seq], t_send_ms=seq * 60))
     await rx.drain()
     queued = rx.playout.queued_s
-    await rx.tick(0.08)  # seq 3 has waited long enough for 2
+    await rx.tick(0.05)  # seq 3 has waited long enough for 2 (40 ms); still prebuffering (60 ms)
     await rx.drain()
     assert rx.reorder.lost == 1
     assert rx.concealed_s == pytest.approx(0.06)
