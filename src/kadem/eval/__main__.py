@@ -14,7 +14,9 @@ by Whisper at 8 kHz, tiers 1-2 encode that phone audio upsampled to 24 kHz, and 
 from the 8 kHz transcript, as the sending gateway does.
 
 Every tier that crosses the relay also gets its wire bytes: each frame as the `frame` JSON message
-the peer sends (base64 payload included; WebSocket, TCP and IP headers not counted).
+the peer sends (base64 payload included; WebSocket, TCP and IP headers not counted). With
+`--telephone` the same frames are also counted as the binary frames the gateways send (contract
+4.3: 9 bytes of header and the raw payload), in a column next to the JSON one.
 
 Recordings: `recordings/eval/<voice>/<id>.wav` (one folder per speaker), or
 `recordings/eval/<id>.wav` for a single speaker; any sample rate, mono or stereo. Without any,
@@ -37,6 +39,7 @@ import numpy as np
 from kadem.codecs.telephony import PHONE_SAMPLE_RATE, StreamResampler, ulaw_decode, ulaw_encode
 from kadem.edge.relay_client import frame
 from kadem.eval.metrics import Clip, TierRow, render_markdown, tier_row
+from kadem.gateway.frames import HEADER_BYTES
 
 SENTENCES = Path("data/eval/sentences.json")
 RECORDINGS = Path("recordings/eval")
@@ -141,6 +144,11 @@ def wire_bytes(payloads: list[bytes], tier: int, kind: str) -> int:
     )
 
 
+def wire_bin_bytes(payloads: list[bytes]) -> int:
+    """Bytes of the binary frames (4.3) that carry these payloads, one per payload."""
+    return sum(HEADER_BYTES + len(p) for p in payloads)
+
+
 class Tiers:
     """Whisper, Opus and Mimi, loaded once for all clips."""
 
@@ -207,17 +215,19 @@ def measure(
                 source_bytes = len(pcm)
 
             clean_text, words = tiers.hear(source, source_sr)
-            heard = {0: (clean_text, source_bytes, 0)}
+            heard = {0: (clean_text, source_bytes, 0, 0)}
             for tier, codec in ((1, tiers.opus), (2, tiers.mimi)):
                 decoded, frames = codec(pcm)
                 n_bytes, n_wire = sum(len(f) for f in frames), wire_bytes(frames, tier, "audio")
-                heard[tier] = (tiers.hear(to_float(decoded))[0], n_bytes, n_wire)
+                n_bin = wire_bin_bytes(frames) if telephone else 0
+                heard[tier] = (tiers.hear(to_float(decoded))[0], n_bytes, n_wire, n_bin)
             transcript = Transcript(text=clean_text, words=tuple(words), audio=source)
             packet = anlam.encode(utterance_fields(transcript, caller_location(), source_sr))
             n_wire = wire_bytes([packet], 3, "utterance")
-            heard[3] = (anlam.decode(packet).text or "", len(packet), n_wire)
-            for tier, (hyp, n_bytes, n_wire) in heard.items():
-                clips[tier].append(Clip(voice, sid, ref, hyp, n_bytes, seconds, n_wire))
+            n_bin = wire_bin_bytes([packet]) if telephone else 0
+            heard[3] = (anlam.decode(packet).text or "", len(packet), n_wire, n_bin)
+            for tier, (hyp, n_bytes, n_wire, n_bin) in heard.items():
+                clips[tier].append(Clip(voice, sid, ref, hyp, n_bytes, seconds, n_wire, n_bin))
             log.info("%s %s: %s", voice, sid, clean_text)
     return clips
 
@@ -263,7 +273,14 @@ def main() -> None:
             else ""
         )
         + " Bayt yalnız yük baytıdır (sözleşme 3); hat üstü bayt röleye giden JSON frame"
-        " mesajıdır (base64 dahil, WebSocket/TCP/IP başlıkları hariç). WER Whisper"
+        " mesajıdır (base64 dahil, WebSocket/TCP/IP başlıkları hariç)."
+        + (
+            " Hat üstü ikili: geçitlerin gönderdiği ikili çerçeve (sözleşme 4.3, 9 bayt başlık"
+            " + yük)."
+            if args.telephone
+            else ""
+        )
+        + " WER Whisper"
         " large-v3-turbo ile, sayılar ve noktalama normalize edilerek."
         " Kademe 3'te ölçülen, paketteki metnin kendisidir."
     )

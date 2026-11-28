@@ -12,6 +12,7 @@ from kadem.eval.__main__ import (
     load_sentences,
     resample_stream,
     to_phone,
+    wire_bin_bytes,
     wire_bytes,
 )
 from kadem.eval.metrics import (
@@ -256,3 +257,34 @@ def test_phone_path_odd_length_and_empty() -> None:
     phone, law = to_phone(np.zeros(0, dtype=np.float32), 24_000)
     assert phone.size == 0 and law == b""
     assert from_phone(phone, 24_000).size == 0
+
+
+def test_wire_bin_bytes_is_the_binary_frame() -> None:
+    from kadem.gateway import frames
+
+    payloads = [bytes(15), bytes(45)]
+    expected = sum(len(frames.encode(1, i, 2, "audio", 0, p)) for i, p in enumerate(payloads, 1))
+    assert wire_bin_bytes(payloads) == expected == 2 * 9 + 60
+    assert wire_bin_bytes([]) == 0
+
+
+def test_markdown_json_and_binary_wire_columns_side_by_side() -> None:
+    def wclip(hyp: str, n: int, wire: int, wire_bin: int) -> Clip:
+        return Clip("a", "s01", "bir iki üç dört", hyp, n, 5.0, wire, wire_bin)
+
+    clips = {
+        0: [wclip("bir iki üç", 40000, 0, 0)],
+        1: [wclip("bir iki üç", 3750, 9000, 2625)],
+        2: [wclip("bir iki", 700, 2600, 925)],
+        3: [wclip("bir iki üç", 40, 200, 49)],
+    }
+    rows = [tier_row(t, f"kademe {t}", c) for t, c in clips.items()]
+    assert rows[1].wire_bin_bytes_10s == 5250
+    md = render_markdown(rows, clips, "not", telephone=True)
+    head = "| Bayt / 10 sn | Hat üstü JSON bayt / 10 sn | Hat üstü ikili bayt / 10 sn | kbps |"
+    assert head in md
+    assert "| kaynak | kademe 0 | 80 000 | - | - | 64,00 |" in md
+    assert "| 1 | kademe 1 | 7 500 | 18 000 | 5 250 | 6,00 |" in md
+    assert (
+        "kademe 1 5 250, kademe 2 1 850, kademe 3 98 bayt (kademe 1'de JSON'dan 3,4 kat az)" in md
+    )

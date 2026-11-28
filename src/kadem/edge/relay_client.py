@@ -1,7 +1,8 @@
 """WebSocket client for the relay peer protocol (contract section 4.1-4.3).
 
 Message builders are plain functions so they can be tested without a network. `RelayClient`
-wraps one peer connection: it sends `hello`, waits for `welcome`, then exchanges JSON messages.
+wraps one peer connection: it sends `hello`, waits for `welcome`, then exchanges JSON messages
+(and, when asked for with `binary=True` and the relay agrees, binary frames of section 4.3).
 """
 
 from __future__ import annotations
@@ -39,8 +40,11 @@ def peer_endpoint(base_url: str) -> str:
     return base if base.endswith("/ws/peer") else f"{base}/ws/peer"
 
 
-def hello(peer: str, link: str) -> dict[str, Any]:
-    return {"type": "hello", "peer": peer, "link": link}
+def hello(peer: str, link: str, binary: bool = False) -> dict[str, Any]:
+    msg: dict[str, Any] = {"type": "hello", "peer": peer, "link": link}
+    if binary:
+        msg["binary"] = True
+    return msg
 
 
 def call_request(
@@ -101,20 +105,23 @@ def hangup(call_id: str) -> dict[str, Any]:
 class RelayClient:
     """One peer session on the relay."""
 
-    def __init__(self, ws: ClientConnection, peer: str, link: str) -> None:
+    def __init__(self, ws: ClientConnection, peer: str, link: str, binary: bool = False) -> None:
         self._ws = ws
         self.peer = peer
         self.link = link
+        self.binary = binary  # the relay's `welcome` said `"binary":true` (4.1)
 
     @classmethod
-    async def connect(cls, base_url: str, peer: str, link: str = "main") -> RelayClient:
+    async def connect(
+        cls, base_url: str, peer: str, link: str = "main", *, binary: bool = False
+    ) -> RelayClient:
         url = peer_endpoint(base_url)
         try:
             ws = await connect(url, open_timeout=WELCOME_TIMEOUT_S, max_size=2**20)
         except (OSError, TimeoutError) as exc:
             raise RelayError(f"cannot reach relay at {url}: {exc}") from exc
         try:
-            await ws.send(json.dumps(hello(peer, link)))
+            await ws.send(json.dumps(hello(peer, link, binary)))
             reply = json.loads(await asyncio.wait_for(ws.recv(), WELCOME_TIMEOUT_S))
         except ConnectionClosed as exc:
             reason = exc.rcvd.reason if exc.rcvd else "closed"
@@ -125,18 +132,28 @@ class RelayClient:
         if reply.get("type") != "welcome":
             await ws.close()
             raise RelayError(f"expected welcome, got {reply.get('type')!r}")
-        return cls(ws, peer, link)
+        return cls(ws, peer, link, binary and reply.get("binary") is True)
 
     async def send(self, msg: dict[str, Any]) -> None:
         await self._ws.send(json.dumps(msg))
 
-    async def messages(self) -> AsyncIterator[dict[str, Any]]:
-        """Yield relay messages until the connection closes."""
+    async def send_bytes(self, data: bytes) -> None:
+        """One binary WebSocket message (a binary frame, 4.3)."""
+        await self._ws.send(data)
+
+    async def incoming(self) -> AsyncIterator[dict[str, Any] | bytes]:
+        """Yield relay messages until the connection closes: JSON as dicts, binary as bytes."""
         try:
             async for raw in self._ws:
-                yield json.loads(raw)
+                yield raw if isinstance(raw, bytes) else json.loads(raw)
         except ConnectionClosed:
             return
+
+    async def messages(self) -> AsyncIterator[dict[str, Any]]:
+        """Yield the JSON relay messages until the connection closes."""
+        async for msg in self.incoming():
+            if isinstance(msg, dict):
+                yield msg
 
     async def close(self) -> None:
         await self._ws.close()
