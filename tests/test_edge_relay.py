@@ -29,6 +29,9 @@ from kadem.edge.meaning import TextChannel, intro_packet, utterance_fields
 class FakeRelay:
     busy: str | None = None
     tier_busy: str | None = None
+    ack_delay: float = 0.0  # like the real relay, which acks after latency + queue wait
+    acked: int = 0
+    acked_at_hangup: int | None = None
     received: list[dict[str, Any]] = field(default_factory=list)
     url: str = ""
     conn: ServerConnection | None = None
@@ -56,7 +59,19 @@ class FakeRelay:
                 await ws.send(json.dumps({**reply, "call_id": msg["call_id"], "tier": msg["tier"]}))
             elif msg["type"] == "frame":
                 ack = {"type": "ack", "call_id": msg["call_id"], "seq": msg["seq"]}
-                await ws.send(json.dumps({**ack, "delivered": True, "t_deliver_ms": 0}))
+                ack |= {"delivered": True, "t_deliver_ms": 0}
+                if self.ack_delay:
+                    asyncio.get_running_loop().call_later(
+                        self.ack_delay, lambda a=ack: asyncio.ensure_future(self._ack(ws, a))
+                    )
+                else:
+                    await self._ack(ws, ack)
+            elif msg["type"] == "hangup":
+                self.acked_at_hangup = self.acked
+
+    async def _ack(self, ws: ServerConnection, ack: dict[str, Any]) -> None:
+        self.acked += 1
+        await ws.send(json.dumps(ack))
 
     def of_type(self, kind: str) -> list[dict[str, Any]]:
         return [m for m in self.received if m["type"] == kind]
@@ -453,4 +468,20 @@ async def test_hangup_waits_for_the_last_utterance(relay: FakeRelay) -> None:
     await until(lambda: bool(relay.of_type("hangup")))
     kinds = [m.get("kind", m["type"]) for m in relay.received if m["type"] in ("frame", "hangup")]
     assert kinds == ["intro", "utterance", "hangup"]
+    await edge.close()
+
+
+async def test_hangup_waits_until_the_relay_settled_every_frame(relay: FakeRelay) -> None:
+    # The relay ends a call at once on hangup and drops frames still in flight, so a hangup
+    # sent right behind the last utterance would lose it (seen with the real relay).
+    relay.ack_delay = 0.2
+    page, edge = session(relay)
+    await edge.handle_text({"type": "tier", "tier": 3})
+    await edge.handle_text({"type": "call", "kadem": True})
+    await until(lambda: page.last["state"] == "connected")
+    await speak(edge)
+    await edge.handle_text({"type": "hangup"})
+    await until(lambda: relay.acked_at_hangup is not None)
+    assert len(frames(relay, "utterance")) == 1
+    assert relay.acked_at_hangup == len(relay.of_type("frame")) == 2
     await edge.close()

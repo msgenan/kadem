@@ -47,6 +47,7 @@ TIER_FRAME_PCM = {1: FRAME_PCM_BYTES, 2: PAYLOAD_BYTES_PCM}  # PCM bytes behind 
 TIERS = (1, 2, 3)
 LIVE_LABEL = "Canlı arayan"
 TEXT_DRAIN_S = 15.0  # on hangup, wait this long for utterances still being transcribed
+ACK_DRAIN_S = 3.0  # then this long for acks: queue_ms_max (1.5 s) + latency, with margin
 
 SendJson = Callable[[dict[str, Any]], Awaitable[None]]
 SendBytes = Callable[[bytes], Awaitable[None]]
@@ -385,12 +386,26 @@ class EdgeSession:
             self._finish_utterance()
         if self._text_tasks:  # let the last utterance packets leave before the call does
             await asyncio.wait(set(self._text_tasks), timeout=TEXT_DRAIN_S)
+        await self._await_acks()
         if self.call.state not in ("calling", "connected"):
             return  # the callee hung up meanwhile
         if self._client is not None:
             await self._client.send(rc.hangup(self.call.call_id))
         self.call.state, self.call.ptt, self.call.reason = "ended", False, None
         await self.push_status()
+
+    async def _await_acks(self) -> None:
+        """Wait until the relay settled every frame: it ends a call at once on hangup and drops
+        frames still in its queue or latency, so the last utterance would never arrive."""
+        call = self.call
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(ACK_DRAIN_S):
+                while (
+                    call.delivered + call.dropped < call.frames_sent
+                    and self._client is not None
+                    and call.state in ("calling", "connected")
+                ):
+                    await asyncio.sleep(0.02)
 
     async def close(self) -> None:
         with contextlib.suppress(Exception):
