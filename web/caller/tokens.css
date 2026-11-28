@@ -34,7 +34,7 @@
   /* names the link graph canvas reads (index.html drawGraph); keep them */
   --ink: var(--text);
   --panel: var(--surface);
-  --track: rgba(243, 243, 241, 0.07);
+  --track: rgba(243, 243, 241, 0.20);
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   --font-fig: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;

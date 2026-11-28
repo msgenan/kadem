@@ -10,7 +10,7 @@
      first, the tier stair, the link graph and what was sent. One column below 1200 px. */
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
-  body { background: var(--bg); color: var(--text); font: var(--t-sm)/1.4 var(--font-ui); display: flex; flex-direction: column; overflow: hidden; }
+  body { background: var(--bg); color: var(--text); font: var(--t-sm)/1.4 var(--font-ui); display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; }
   .num { font-variant-numeric: tabular-nums; }
   button { font: inherit; color: inherit; cursor: pointer; }
   button:focus-visible, [role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -36,7 +36,7 @@
   .state b { font-family: var(--font-fig); font-size: var(--t-3xl); font-weight: 600; line-height: 1; }
   .state .cid { margin-left: auto; color: var(--muted); font-size: var(--t-sm); }
   .hint { color: var(--text-2); font-size: var(--t-md); margin: 0; min-height: 1.4em; }
-  [data-state="connected"] .state b { color: var(--ok); }
+  [data-state="connected"] .state b { color: var(--text); }
   [data-state="busy"] .state b, [data-state="error"] .state b { color: var(--danger); }
   [data-state="calling"] .state b { color: var(--warn); }
 
@@ -60,6 +60,7 @@
   #dial.hang { background: var(--danger-strong); border-color: var(--danger-strong); color: var(--on-danger); }
   #dial.hang::before { -webkit-mask-image: var(--ic-phone-off); mask-image: var(--ic-phone-off); }
   #dial:active { transform: scale(.98); }
+  #dial.hang:focus-visible { outline-color: var(--text); }
 
   .ptt-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s4); padding-top: var(--s5); border-top: 1px solid var(--line); }
   #ptt { width: 200px; height: 200px; border-radius: var(--r-full); border: 2px solid var(--accent); background: var(--raised); color: var(--text);
@@ -79,23 +80,26 @@
 
   /* ---- right, row 1: kademe merdiveni; the lit step is the tier in use, the outlined one the choice */
   .tiers-sec { grid-column: 2; grid-row: 1; padding-bottom: var(--s4); border-bottom: 1px solid var(--line); }
-  .tiers { display: grid; grid-template-columns: minmax(0, .9fr) repeat(3, minmax(0, 1.2fr)); align-items: end; height: 176px; }
+  .tiers { display: grid; grid-template-columns: minmax(0, .9fr) repeat(3, minmax(0, 1.2fr)); align-items: end; height: 212px; }
   .tier { height: 100%; border: 0; border-top: 4px solid var(--line-strong); background: none; color: var(--muted); text-align: left;
     padding: var(--s3) var(--s5) 0; position: relative; transition: background-color var(--d-mid) var(--ease), border-color var(--d-mid) var(--ease); }
   .tier[data-tier="2"] { height: 80%; }
   .tier[data-tier="3"] { height: 60%; }
   .tier[data-tier] + .tier[data-tier] { border-left: 4px solid var(--line-strong); }
   .tier .n { font-size: var(--t-sm); }
-  .tier .t { font-size: var(--t-lg); font-weight: 600; color: var(--text-2); line-height: 1.2; }
+  .tier .t { font-size: var(--t-xl); font-weight: 600; color: var(--text-2); line-height: 1.2; }
   .tier .r { font-size: var(--t-sm); }
   #auto { height: auto; align-self: start; margin-right: var(--s6); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: var(--s3) var(--s4); }
   .tier:not(:disabled):hover { background: var(--raised); }
   .tier[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
-  #auto[aria-pressed="true"] { border-color: var(--accent); background: var(--on-soft); box-shadow: none; }
-  #auto[aria-pressed="true"] .t { color: var(--text); }
-  .tier.on { border-top-color: var(--accent); background: var(--on-soft); color: var(--text); }
-  .tier.on .t { color: var(--text); }
-  .tier.on .n::after { content: " · şu an"; color: var(--accent); font-weight: 600; }
+  #auto { align-self: start; }
+  #auto .t { font-size: var(--t-lg); }
+  #auto[aria-pressed="true"] { border-color: var(--accent); background: none; box-shadow: none; }
+  #auto[aria-pressed="true"] .t { color: var(--text-2); }
+  .tier.on { border-top-color: var(--accent); background: var(--accent); color: var(--ink-on-color); }
+  .tier.on .t { color: var(--ink-on-color); font-size: var(--t-2xl); }
+  .tier.on .n::after { content: " · şu an"; font-weight: 600; }
+  .tier.on:not(:disabled):hover { background: var(--accent); }
   .tier.off { opacity: .4; }
   .tier:disabled { cursor: default; }
   .tier-note { color: var(--text-2); font-size: var(--t-md); margin: var(--s3) 0 0; min-height: 1.4em; }
@@ -118,7 +122,7 @@
   .readout .lead .k { color: var(--text-2); font-size: var(--t-md); }
   .readout .minor { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
   .readout .minor .v { font-size: var(--t-lg); }
-  #graph { display: block; width: 100%; height: 340px; }
+  #graph { display: block; width: 100%; height: clamp(220px, 31vh, 340px); }
   .legend { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s6); font-size: var(--t-sm); color: var(--muted); padding-left: 224px; }
   .legend span { display: inline-flex; align-items: center; gap: var(--s2); }
   .legend .sw { width: 20px; display: inline-block; }
@@ -206,7 +210,7 @@
       <button class="tier" id="auto" aria-pressed="false"><div class="n">Otomatik</div><div class="t">Hatta göre</div><div class="r">ölçer, seçer</div></button>
       <button class="tier" data-tier="1" aria-pressed="false"><div class="n">Kademe 1</div><div class="t">Normal ses</div><div class="r num">6 kbps</div></button>
       <button class="tier" data-tier="2" aria-pressed="false"><div class="n">Kademe 2</div><div class="t">Yapay zekâ codec'i</div><div class="r num">1,1 kbps</div></button>
-      <button class="tier" data-tier="3" aria-pressed="false"><div class="n">Kademe 3</div><div class="t">Anlam modu</div><div class="r num">~0,1 kbps</div></button>
+      <button class="tier" data-tier="3" aria-pressed="false"><div class="n">Kademe 3</div><div class="t">Anlam paketi</div><div class="r num">~0,1 kbps</div></button>
     </div>
     <p class="tier-note" id="tierNote" aria-live="polite"></p>
   </section>
