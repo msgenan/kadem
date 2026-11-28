@@ -271,7 +271,7 @@ async def test_bad_link_steps_down_1_2_3_and_frees_mimi(relay: MemoryRelay) -> N
     await until(lambda: r.leg.tier == 3)
     assert [c["tier"] for c in relay.of_type("tier_change")] == [2, 3]
     assert {f["tier"] for f in relay.frames("audio")} == {1, 2}
-    assert r.pool.in_use == 0  # tier 3 gave the model back
+    assert r.pool.in_use == 1  # tier 3 keeps the Mimi stream for the way back up (#145)
 
     sent = len(relay.frames("audio"))
     await say(r.leg, speech(1.0), silence(1.0))
@@ -403,6 +403,83 @@ async def test_hangup_gives_up_on_a_slow_whisper_and_says_so(
     assert len(lost) == 1 and TEXT not in lost[0].getMessage()
     assert r.leg.state == "ended"
     r.pump.cancel()
+
+
+async def tier(leg: SenderLeg, n: int) -> None:
+    """Move the leg to tier `n` as an accepted `tier_change` would (MemoryRelay accepts it)."""
+    await leg._change_tier(n)  # pyright: ignore[reportPrivateUsage]
+    await until(lambda: leg.tier == n)
+
+
+async def test_heard_speech_is_not_read_again_after_a_step_down_to_3(relay: MemoryRelay) -> None:
+    # #145: Whisper finishes after the step down; the utterance's audio already went as tier 2,
+    # so its text goes as tier 2 too and the far side does not read it aloud over what it heard.
+    whisper = BlockedWhisper()
+    text = TextChannel(Transcriber(backend=whisper, sample_rate=SAMPLE_RATE), SAMPLE_RATE)
+    r = await rig(relay, text=text)
+    await until(lambda: r.leg.state == "connected")
+    await tier(r.leg, 2)
+    await say(r.leg, speech(1.0), silence(1.0))  # cut and sent as audio, text still in Whisper
+    await tier(r.leg, 3)
+    whisper.release.set()
+    await until(lambda: len(relay.frames("utterance")) == 1)
+    assert relay.frames("utterance")[0]["tier"] == 2
+    assert {f["tier"] for f in relay.frames("audio")} == {2}
+
+    await say(r.leg, speech(1.0), silence(1.0))  # spoken in tier 3: no audio, read aloud
+    await until(lambda: len(relay.frames("utterance")) == 2)
+    assert relay.frames("utterance")[1]["tier"] == 3
+    await r.close()
+
+
+async def test_speech_cut_by_a_step_down_to_3_is_read_whole(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await tier(r.leg, 2)
+    await say(r.leg, speech(0.8))
+    await tier(r.leg, 3)  # mid-utterance: the rest of it leaves no audio
+    await say(r.leg, speech(0.8), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) == 1)
+    assert relay.frames("utterance")[0]["tier"] == 3  # only part was heard: read all of it
+    await r.close()
+
+
+async def test_up_from_3_mid_utterance_starts_audio_with_the_next_one(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await tier(r.leg, 2)
+    await tier(r.leg, 3)
+    await say(r.leg, speech(0.6))
+    await tier(r.leg, 2)  # back up while the caller is still talking
+    await say(r.leg, speech(0.6), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) == 1)
+    assert relay.frames("audio") == []  # not the second half of a sentence out of nowhere
+    assert relay.frames("utterance")[0]["tier"] == 3  # the far side reads it instead
+    await say(r.leg, speech(1.0), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) == 2)
+    assert relay.frames("audio") and {f["tier"] for f in relay.frames("audio")} == {2}
+    assert relay.frames("utterance")[1]["tier"] == 2
+    assert r.pool.in_use == 1  # the same Mimi stream all along (pool of one)
+    await r.close()
+    assert r.pool.in_use == 0
+
+
+async def test_up_from_3_in_a_long_utterance_starts_audio_at_its_next_cut(
+    relay: MemoryRelay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sender_mod, "MAX_UTTERANCE_S", 1.0)
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await tier(r.leg, 2)
+    await tier(r.leg, 3)
+    await say(r.leg, speech(0.5))
+    await tier(r.leg, 2)
+    await say(r.leg, speech(2.5), silence(1.0))  # one stretch of talk, cut into 1 s pieces
+    await until(lambda: len(relay.frames("utterance")) >= 3)
+    tiers = [f["tier"] for f in relay.frames("utterance")]
+    assert tiers[0] == 3 and set(tiers[1:]) == {2}  # read, then heard from the first cut on
+    assert relay.frames("audio")
+    await r.close()
 
 
 async def test_far_hangup_ends_the_leg_and_run_stops(relay: MemoryRelay) -> None:

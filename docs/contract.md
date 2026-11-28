@@ -400,6 +400,9 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   audio. The same VAD cuts both. Tier 3 sends no audio frames, only the utterance packets.
 - The utterance packet carries prosody and text only (`has_location` and `has_counts`
   clear) and no `intro` is sent. The AnlamPacket layout (section 5) is unchanged.
+- An `utterance` frame's `tier` is the tier that utterance's audio went in (#151): 1 or 2 when all of its audio
+  left as `audio` frames, 3 when any part of it did not (spoken in tier 3, or cut by a step down to 3). It may
+  therefore differ from the call's tier at the moment the text is sent (Whisper finishes after the change).
 - **Receiving gateway**: tier 1 → Opus decode, tier 2 → Mimi decode, both resampled to 8 kHz into a playout
   buffer ordered by `seq` (gaps filled with silence, depth bounded, 20 ms pacing). Tier 3 → Piper reads each
   utterance into the phone leg, paced by its prosody.
