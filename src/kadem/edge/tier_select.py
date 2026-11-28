@@ -30,9 +30,10 @@ the relay's admission (contract 4.2) has the last word on going up.
   Up from the floor the same hold widens again. These steps never reach the relay: the sender
   applies the new rate at the next pause between utterances and calls `rate_applied`, and the
   measurement starts over then.
-  While a narrowing waits for its pause (at most `rate_wait_ms`) the selector does nothing more, so
-  frames still sent at 12 kbps do not count against 6; a pause that never comes lets tier 2 follow
-  after the wait. A widening that waits can still be taken back by a bad verdict at once.
+  While a narrowing waits for its pause (at most `rate_wait_ms`) the selector only watches for a
+  sharp drop (then tier 2 at once), so frames still sent at 12 kbps do not count against 6; a
+  pause that never comes lets tier 2 follow after the wait. A widening that waits can still be
+  taken back by a bad verdict at once.
 """
 
 from __future__ import annotations
@@ -138,6 +139,8 @@ class TierSelector:
             self.pending = None
         narrowing = self._rate_ms is not None and not self.wide
         if narrowing and now_ms - (self._rate_ms or 0) < cfg.rate_wait_ms:
+            if sharp(s, cfg) and now_ms - self.changed_ms >= cfg.settle_ms:
+                return self._ask(self.tier + 1, now_ms)  # the link fell further: floor won't fit
             return None  # frames still leave at the wide rate until the sender applies the floor
         v = verdict(s, cfg)
         if v in ("ok", "bad"):

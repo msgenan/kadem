@@ -246,6 +246,14 @@ def test_a_sharp_drop_skips_the_floor() -> None:
     assert TierSelector(1, 0, wide_step=True).decide(jitter, CFG.settle_ms) is None  # no queue
 
 
+def test_a_sharp_drop_while_a_narrowing_waits_asks_for_tier2() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide  # waits for a pause
+    t = CFG.settle_ms
+    assert sel.decide(SHARP, t + CFG.settle_ms - 1) is None  # settle first
+    assert sel.decide(SHARP, t + CFG.settle_ms) == 2  # well before `rate_wait_ms` is over
+
+
 def test_a_failed_widening_goes_back_to_the_floor_even_on_a_sharp_drop() -> None:
     sel = TierSelector(1, now_ms=0, wide_step=True)
     assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide
