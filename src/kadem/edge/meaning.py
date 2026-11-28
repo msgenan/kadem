@@ -3,7 +3,8 @@
 With Kadem on, the caller's phone transcribes its own clean microphone signal in every tier:
 the intro packet (location + counts, no text) goes out the moment the call is accepted, and one
 utterance packet per push-to-talk utterance carries location, counts, prosody and text.
-Whisper (via `codecs.stt`) only sees VAD-trimmed speech; the packet builders are pure.
+Whisper (via `codecs.stt`) only sees VAD-trimmed speech; the packet builders are pure. Audio is
+24 kHz from the browser or 8 kHz from a gateway's phone leg (contract section 2), see `sample_rate`.
 """
 
 from __future__ import annotations
@@ -42,13 +43,15 @@ def intro_packet(location: Location) -> bytes:
     return anlam.encode(AnlamFields(location=location, counts=Counts()))
 
 
-def utterance_fields(transcript: Transcript, location: Location) -> AnlamFields:
+def utterance_fields(
+    transcript: Transcript, location: Location, sample_rate: int = SAMPLE_RATE
+) -> AnlamFields:
     """All sections of one utterance: key fields from the text, prosody from the trimmed audio."""
     audio = transcript.audio if transcript.audio is not None else np.zeros(0, dtype=np.float32)
     return AnlamFields(
         location=location,
         counts=extract_counts(transcript.text),
-        prosody=analyze(audio, SAMPLE_RATE, transcript.text, transcript.words),
+        prosody=analyze(audio, sample_rate, transcript.text, transcript.words),
         text=transcript.text,
     )
 
@@ -63,23 +66,28 @@ class Utterance:
 class TextChannel:
     """Transcribes utterances one at a time off the event loop; Whisper loads on first use."""
 
-    def __init__(self, transcriber: Transcriber | None = None) -> None:
+    def __init__(
+        self, transcriber: Transcriber | None = None, sample_rate: int = SAMPLE_RATE
+    ) -> None:
+        if transcriber is not None and transcriber.sample_rate != sample_rate:
+            raise ValueError("the transcriber and the text channel must use the same sample rate")
         self._transcriber = transcriber
+        self.sample_rate = sample_rate
         self._lock = asyncio.Lock()  # FIFO: utterances leave in the order they were spoken
 
     @property
     def transcriber(self) -> Transcriber:
         if self._transcriber is None:
-            self._transcriber = Transcriber()
+            self._transcriber = Transcriber(sample_rate=self.sample_rate)
         return self._transcriber
 
     def _build(self, pcm: bytes, location: Location) -> Utterance | None:
         transcript = self.transcriber.transcribe(pcm)
         if transcript is None:
             return None
-        payload = anlam.encode(utterance_fields(transcript, location))
+        payload = anlam.encode(utterance_fields(transcript, location, self.sample_rate))
         audio = transcript.audio
-        speech_s = 0.0 if audio is None else audio.size / SAMPLE_RATE
+        speech_s = 0.0 if audio is None else audio.size / self.sample_rate
         return Utterance(transcript.text, payload, speech_s)
 
     async def utterance(self, pcm: bytes, location: Location) -> Utterance | None:
