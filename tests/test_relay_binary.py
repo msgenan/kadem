@@ -230,3 +230,38 @@ def test_empty_binary_payload_reaches_a_json_callee(client: TestClient) -> None:
         got = center.receive_json()
         assert got["payload_b64"] == "" and "t_recv_ms" in got
         assert gw.receive_json()["delivered"] is True
+
+
+def test_step_down_drops_queued_binary_audio_but_not_binary_text() -> None:
+    """Sealed frames (#142) are binary with 16 more payload bytes; the kind is in the header."""
+    now = [1_000_000]
+    sealed = bytes(62)  # 62 B at 3 kbps = 165.33 ms on the wire
+    with TestClient(create_app(Relay(clock=lambda: now[0]))) as client:
+        client.put("/api/links/a-b", json={"latency_ms": 0})
+        with (
+            client.websocket_connect("/ws/peer") as gw_a,
+            client.websocket_connect("/ws/peer") as gw_b,
+        ):
+            hello(gw_a, "gw-a", "a-b", binary=True)
+            hello(gw_b, "gw-b", "b-a", binary=True)
+            leg = dial(gw_a, "p-a-b", "gw-b")["leg"]
+            gw_b.receive_json()
+            client.put("/api/links/a-b", json={"link_kbps": 3})
+            sent = [frames.encode(leg, seq, 1, "audio", now[0], sealed) for seq in (1, 2, 3)]
+            sent.append(frames.encode(leg, 4, 1, "utterance", now[0], sealed))
+            for data in sent:
+                gw_a.send_bytes(data)
+            gw_a.send_json({"type": "tier_change", "call_id": "nope", "tier": 1})
+            assert gw_a.receive_json()["type"] == "tier_busy"
+            now[0] += 10
+            gw_a.send_json({"type": "tier_change", "call_id": "p-a-b", "tier": 2})
+            assert gw_a.receive_json()["type"] == "tier_accepted"
+            assert gw_b.receive_json()["type"] == "tier_changed"
+            acks = [gw_a.receive_json() for _ in range(2)]
+            assert [(a["seq"], a["delivered"]) for a in acks] == [(2, False), (3, False)]
+            assert [gw_b.receive_bytes() for _ in range(2)] == [sent[0], sent[3]]
+            acks = [gw_a.receive_json() for _ in range(2)]
+            assert [(a["seq"], a["delivered"]) for a in acks] == [(1, True), (4, True)]
+            assert acks[1]["t_deliver_ms"] == 1_000_330  # ~2 x 165.33 ms, not 4 x (rounded twice)
+            call = client.get("/api/stats").json()["links"]["a-b"]["calls"]["p-a-b"]
+            assert (call["delivered"], call["dropped"], call["dropped_stale"]) == (2, 0, 2)

@@ -448,3 +448,42 @@ def test_step_up_keeps_the_queue() -> None:
             assert [mac.receive_json()["delivered"] for _ in range(2)] == [True, True]
             call = client.get("/api/stats").json()["links"]["main"]["calls"]["mac-1"]
             assert call["dropped_stale"] == 0 and call["delivered"] == 2
+
+
+def test_step_down_drops_only_that_calls_audio_and_moves_other_calls_forward() -> None:
+    now = [1_000_000]
+    with TestClient(create_app(Relay(clock=lambda: now[0]))) as client:
+        client.put("/api/links/main", json={"latency_ms": 0})
+        with (
+            client.websocket_connect("/ws/peer") as center,
+            client.websocket_connect("/ws/peer") as mac,
+            client.websocket_connect("/ws/peer") as pc,
+        ):
+            hello(center, "112")
+            hello(mac, "mac")
+            hello(pc, "pc")
+            mac.send_json(call_request("mac-1"))
+            pc.send_json(call_request("pc-1", tier=3) | {"caller": {"id": "pc", "label": "PC"}})
+            for ws in (mac, pc, center, center):
+                ws.receive_json()
+            client.put("/api/links/main", json={"link_kbps": 3})  # 45 B = 120 ms
+            for seq in (1, 2):  # queue: mac 1, pc 1, mac 2, pc 2
+                for ws, call_id in ((mac, "mac-1"), (pc, "pc-1")):
+                    ws.send_json(frame(call_id, seq))
+                    sync(ws)
+            now[0] += 10  # 1 -> 3: tier 3 reserves nothing, so it fits next to pc's call
+            mac.send_json({"type": "tier_change", "call_id": "mac-1", "tier": 3})
+            assert mac.receive_json()["type"] == "tier_accepted"
+            assert center.receive_json()["type"] == "tier_changed"
+            ack = mac.receive_json()
+            assert (ack["seq"], ack["delivered"]) == (2, False)
+            got = [center.receive_json() for _ in range(3)]
+            assert [(m["call_id"], m["seq"], m["t_recv_ms"]) for m in got] == [
+                ("mac-1", 1, 1_000_120),
+                ("pc-1", 1, 1_000_240),  # was ahead of the dropped frame: unchanged
+                ("pc-1", 2, 1_000_360),  # was 1_000_480 behind mac's frame 2
+            ]
+            assert [pc.receive_json()["delivered"] for _ in range(2)] == [True, True]
+            calls = client.get("/api/stats").json()["links"]["main"]["calls"]
+            assert calls["mac-1"]["dropped_stale"] == 1 and calls["mac-1"]["dropped"] == 0
+            assert calls["pc-1"]["dropped_stale"] == 0 and calls["pc-1"]["delivered"] == 2
