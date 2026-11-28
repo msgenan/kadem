@@ -250,7 +250,9 @@ Her provadan ve sunumdan önce, yukarıdan aşağı:
 
 1. Sunucu: relay servis olarak zaten koşar (`docs/server.md` 2, doğrulama aynı bölümde).
 2. Mac ve Windows: tünel (`docs/server.md` 3). `KADEM_RELAY_URL` varsayılanında kalır (`docs/server.md` 4).
-3. Windows: `uv run python -m kadem.center`, tarayıcıda `http://127.0.0.1:8900/panel`.
+3. Windows: `uv run python -m kadem.center`, tarayıcıda `http://127.0.0.1:8900/panel`. Merkez varsayılan olarak
+   yalnız `127.0.0.1`'i dinler; panel başka bir makineden açılacaksa bilerek `KADEM_CENTER_HOST=0.0.0.0` verin
+   (`POST /api/reset` korumasız).
 4. Mac: `uv run python -m kadem.edge`, tarayıcıda `http://127.0.0.1:8700` (arayan) ve
    `http://127.0.0.1:8800` (relay denetimi, link `main` seçili).
 5. Kontrol listesinin 5. ve 7. maddeleri: merkez `112` olarak bağlı, deneme araması kademe 2'ye inip çıktı.
