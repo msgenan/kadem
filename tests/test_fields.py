@@ -130,3 +130,23 @@ def test_addresses_and_floors_are_not_counts(text: str) -> None:
 )
 def test_hazards(text: str, hazards: Hazard) -> None:
     assert extract_hazards(text) == hazards
+
+
+@pytest.mark.parametrize("text", ["", "   ", "...,,", "Alo, alo."])
+def test_empty_or_contentless_text_gives_unknown(text: str) -> None:
+    assert extract_counts(text) == Counts()
+
+
+def test_uppercase_turkish_letters() -> None:
+    c = extract_counts("İKİ KİŞİ YARALI, GAZ KOKUSU VAR")
+    assert as_tuple(c) == (2, 2, None, Hazard.GAS)
+
+
+def test_counts_are_capped_below_unknown() -> None:
+    # 255 means unknown on the wire, so a large count must stop at 254.
+    c = extract_counts("300 kişi enkaz altında")
+    assert (c.people, c.trapped) == (254, 254)
+
+
+def test_city_name_is_not_gas() -> None:
+    assert extract_hazards("Gaziantep'te bina çöktü") == Hazard.NONE
