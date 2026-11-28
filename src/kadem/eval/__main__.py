@@ -141,6 +141,9 @@ def measure(voices: dict[str, dict[str, Path]], sentences: dict[str, str]) -> di
         for sid, path in sorted(files.items()):
             ref = sentences[sid]
             speech = load_speech(path)
+            if speech.size == 0:  # a silent or broken file would count as 100 % error
+                log.warning("%s %s: no speech in %s, skipped", voice, sid, path)
+                continue
             pcm = to_int16(speech).tobytes()
             seconds = speech.size / SAMPLE_RATE
 
@@ -178,8 +181,11 @@ def main() -> None:
         raise SystemExit(f"no recordings in {RECORDINGS}")
 
     clips = measure(voices, sentences)
+    if not clips[0]:
+        raise SystemExit("no speech in any recording")
     rows: list[TierRow] = [tier_row(t, TIER_NAMES[t], c) for t, c in clips.items()]
-    counts = ", ".join(f"{v} ({len(f)} cümle)" for v, f in voices.items())
+    measured = [c.voice for c in clips[0]]
+    counts = ", ".join(f"{v} ({measured.count(v)} cümle)" for v in voices if v in measured)
     placeholder = any(v.startswith("piper-") for v in voices)
     note = (
         f"{date.today().isoformat()} · Sesler: {counts}."
