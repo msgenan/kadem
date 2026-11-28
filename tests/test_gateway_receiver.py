@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import time
 from typing import Any
 
@@ -16,6 +17,7 @@ from kadem.gateway.leg import FRAME_BYTES
 from kadem.gateway.mimi_pool import MimiPool
 from kadem.gateway.playout import Playout
 from kadem.gateway.receiver import LEAD_FRAMES, Receiver
+from kadem.gateway.seal import LegSeal
 from kadem.gateway.segmenter import EchoGate
 
 TEXT = "enkaz altında üç kişi var"
@@ -257,3 +259,79 @@ async def test_binary_after_json_past_65535_plays_like_json() -> None:
         results.append((rx.reorder.late, rx.concealed_s, phone.played))
     assert results[0] == results[1]
     assert results[1][0] == 0  # no binary frame taken as late
+
+
+# --- seal (contract 8.4, G11 #113) ---------------------------------------------------------------
+
+MASTER = bytes(range(32))
+CALL = "a-153402-7f3c9a1e-a-b"  # pair ids carry a random suffix (#117)
+
+
+async def test_sealed_frames_play_like_plain_ones_and_bad_ones_are_dropped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Same tier-1 frames plain and sealed: same playout. A tampered frame, one moved to another
+    tier and one sealed for the other direction do not open and play as lost frames."""
+    payloads = OpusEncoder().encode_frames(tone_24k(0.6))
+    sealer, other_dir = LegSeal(MASTER, CALL), LegSeal(MASTER, "a-153402-7f3c9a1e-b-a")
+    t0 = rc.epoch_ms()
+    results = []
+    for key in (None, MASTER):
+        phone, clock = FakePhone(b""), Clock()
+        rx = make(phone, clock, call_id=CALL, seal_key=key)
+        for seq, payload in enumerate(payloads, 1):
+            if key is not None:
+                payload = sealer.seal(seq, payload, tier=1, kind="audio")
+            await rx.handle_binary(frames.encode(3, seq, 1, "audio", t0 + seq * 60, payload))
+        await play_out(rx, clock, 1.0)
+        await rx.drain()
+        results.append((rx.frames_in, rx.concealed_s, phone.played))
+    assert results[0] == results[1] and rx.unopened == 0
+
+    phone, clock = FakePhone(b""), Clock()
+    rx = make(phone, clock, call_id=CALL, seal_key=MASTER)
+    sealer = LegSeal(MASTER, CALL)  # a new sender leg: seqs start again under the same key
+    with caplog.at_level(logging.WARNING, logger=receiver_mod.__name__):
+        for seq, payload in enumerate(payloads, 1):
+            sealed = sealer.seal(seq, payload, tier=1, kind="audio")
+            tier = 1
+            if seq == 2:
+                sealed = bytes([sealed[0] ^ 1]) + sealed[1:]  # tampered on the link
+            elif seq == 3:
+                tier = 2  # moved to another tier
+            elif seq == 4:
+                sealed = other_dir.seal(seq, payload, tier=1, kind="audio")
+            await rx.handle(rc.frame(CALL, seq, tier, "audio", sealed, t_send_ms=t0 + seq * 60))
+    await play_out(rx, clock, 1.0)
+    await rx.drain()
+    assert (rx.frames_in, rx.unopened) == (len(payloads) - 3, 3)
+    assert len(caplog.records) == 1  # one warning, not one per frame
+    assert rx.concealed_s == pytest.approx(0.18)  # three 60 ms frames became silence
+
+
+async def test_sealed_binary_frames_open_across_the_u16_seq_wrap() -> None:
+    """The nonce takes the full seq, so frames past 65535 open only if the u16 seq is restored."""
+    payloads = OpusEncoder().encode_frames(tone_24k(0.6))
+    sealer, t0 = LegSeal(MASTER, CALL), rc.epoch_ms()
+    rx = make(FakePhone(b""), Clock(), call_id=CALL, seal_key=MASTER)
+    for seq, payload in enumerate(payloads, 65_533):  # 65533 .. past 65536
+        sealed = sealer.seal(seq, payload, tier=1, kind="audio")
+        await rx.handle_binary(frames.encode(3, seq, 1, "audio", t0 + seq * 60, sealed))
+    assert (rx.frames_in, rx.unopened) == (len(payloads), 0)
+    await rx.close()
+
+
+async def test_forged_binary_frames_do_not_move_the_seq_reference() -> None:
+    """Frames that do not open must not shift the u16 seq restore, or every real frame after them
+    would get the wrong nonce and be dropped too."""
+    payloads = OpusEncoder().encode_frames(tone_24k(0.6))
+    sealer, t0 = LegSeal(MASTER, CALL), rc.epoch_ms()
+    rx = make(FakePhone(b""), Clock(), call_id=CALL, seal_key=MASTER)
+    for seq, payload in enumerate(payloads, 1):
+        if seq == 3:  # two forged frames that would walk the reference to 60000 if they counted
+            for forged in (32_000, 60_000):
+                await rx.handle_binary(frames.encode(3, forged, 1, "audio", t0, bytes(40)))
+        sealed = sealer.seal(seq, payload, tier=1, kind="audio")
+        await rx.handle_binary(frames.encode(3, seq, 1, "audio", t0 + seq * 60, sealed))
+    assert (rx.frames_in, rx.unopened) == (len(payloads), 2)
+    await rx.close()

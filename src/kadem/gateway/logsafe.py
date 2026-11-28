@@ -8,8 +8,10 @@ logs a description of it:
   without the number; without the key it cannot be reversed by trying all numbers.
 - `describe_text` / `describe_audio`: length only (`42 chars`, `1.28 s`).
 - `NumberFilter`: a safety net that masks any phone-number-like digit run left in a record or its
-  traceback (seven or more digits, spaces, dashes or a leading `+` allowed between them). Attach
-  it to a handler: a filter on a logger does not run for records of its child loggers.
+  traceback (seven or more digits, spaces, dashes or a leading `+` allowed between them). The
+  `-<HHMMSS>-<8 hex>` part of a pair id (#117) is skipped, so `a-153402-7f3c9a1e` stays readable.
+  Attach it to a handler (`install`): a filter on a logger does not run for records of its child
+  loggers.
 """
 
 from __future__ import annotations
@@ -19,7 +21,8 @@ import hmac
 import logging
 import re
 
-_NUMBER = re.compile(r"\+?\d(?:[\s-]?\d){6,}")
+# A pair id's `-<HHMMSS>-<8 hex>` (group 1, kept as is) or a phone-number-like digit run (masked).
+_NUMBER = re.compile(r"(-\d{6}-[0-9a-f]{8})(?![0-9a-f])|\+?\d(?:[\s-]?\d){6,}")
 
 
 def mask_number(number: str) -> str:
@@ -62,5 +65,15 @@ class NumberFilter(logging.Filter):
         return True
 
 
+def install(logger: logging.Logger | None = None) -> None:
+    """Attach one `NumberFilter` to every handler of `logger` (default: the root logger).
+
+    Call it after the handlers exist (after `logging.basicConfig`); calling it twice is harmless.
+    """
+    for handler in (logger or logging.getLogger()).handlers:
+        if not any(isinstance(f, NumberFilter) for f in handler.filters):
+            handler.addFilter(NumberFilter())
+
+
 def _mask_all(text: str) -> str:
-    return _NUMBER.sub(lambda m: mask_number(m.group()), text)
+    return _NUMBER.sub(lambda m: m.group(1) or mask_number(m.group()), text)

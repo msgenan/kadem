@@ -60,6 +60,8 @@ the narrow link, with the same rules.
 
 Bandwidth accounting everywhere counts **payload bytes only** (`len(payload)`), plus the relay's configurable
 `overhead_bytes` per frame (default 0). The deck numbers are codec data rates; we say so on stage.
+A gateway frame sealed under 8.4 counts its 16-byte tag as payload: `len(payload)` is the sealed length on the
+wire, in the relay's accounting and in the gateways' own metrics alike.
 
 ## 4. Relay protocol
 
@@ -403,3 +405,12 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   utterance into the phone leg, paced by its prosody.
 - **Echo gate**: while a gateway plays TTS into a phone leg (and for a short tail after), it does not cut or
   transcribe utterances from that leg, so the far side's text is not sent back.
+- **Seal** (G11, #113): with `KADEM_GATEWAY_KEY` (32 bytes as 64 hex characters, never in the repo or a log) set
+  on both gateways, every frame payload of a pair is sealed with ChaCha20-Poly1305 by the sending gateway and
+  opened by the receiving one (`kadem.gateway.seal`). The pair key is HKDF-SHA256 of the master key with info
+  `kadem-gateway-seal-v1|<pair>`; the 12-byte nonce is the direction byte (`a-b` = 1, `b-a` = 2), three zero
+  bytes and the full `seq` as u64 big-endian, and is not sent; the associated data is `<call_id>|<tier>|<kind>`.
+  A sealed payload is the plaintext plus a 16-byte tag (section 3). A frame that does not open is dropped and
+  played like a lost one. Without the key a gateway sends and expects plain payloads and warns once at start;
+  both gateways must agree. The relay, the frame message and the binary frame (4.3) are unchanged: only the
+  payload bytes differ. No replay protection beyond the receiver's `seq` order.

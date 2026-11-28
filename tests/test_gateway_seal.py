@@ -13,6 +13,7 @@ from kadem.gateway.seal import (
     nonce,
     pair_key,
     split_call_id,
+    startup_key,
 )
 
 MASTER = bytes(range(32))
@@ -151,3 +152,45 @@ def test_number_filter_on_a_handler_covers_children_tracebacks_and_bad_formats()
     text = stream.getvalue()
     assert "05321112253" not in text
     assert "from **53" in text and "ValueError: dial **53 failed" in text
+
+
+def test_number_filter_leaves_random_suffix_pair_ids_alone():
+    """Pair ids are `<name>-<HHMMSS>-<8 hex>` (#117); a suffix starting with digits is no number."""
+    for call_id in ("a-153402-7f3c9a1e-a-b", "a-153402-71234567-b-a", "gw-a: a-235959-0a1b2c3d"):
+        assert logsafe._mask_all(call_id) == call_id
+    assert logsafe._mask_all("leg a-153402-7f3c9a1e-a-b from +90 532 111 22 53") == (
+        "leg a-153402-7f3c9a1e-a-b from **53"
+    )
+    assert logsafe._mask_all("dial:05321112253, tel 0532-111-22-53") == "dial:**53, tel **53"
+
+
+def test_install_puts_one_filter_on_each_handler():
+    stream = io.StringIO()
+    top = logging.getLogger("kadem.test.install")  # stands in for the root logger
+    handler = logging.StreamHandler(stream)
+    top.addHandler(handler)
+    top.propagate = False
+    try:
+        logsafe.install(top)
+        logsafe.install(top)  # twice is harmless
+        assert sum(isinstance(f, logsafe.NumberFilter) for f in handler.filters) == 1
+        logging.getLogger("kadem.test.install.sender").warning("caller %s", "05321112253")
+    finally:
+        top.removeHandler(handler)
+    assert stream.getvalue() == "caller **53\n"
+
+
+def test_startup_key_warns_once_when_unset(caplog):
+    with caplog.at_level(logging.WARNING, logger="kadem.gateway.seal"):
+        assert startup_key({}) is None
+        assert startup_key({KEY_ENV: MASTER.hex()}) == MASTER
+    assert [r.getMessage() for r in caplog.records] == [
+        f"{KEY_ENV} is not set: frames cross the relay unsealed"
+    ]
+
+
+def test_number_filter_still_masks_numbers_glued_to_a_word_or_dash():
+    """Skipping pair ids opens no gap: a number right after a letter, `_` or `-` is masked."""
+    for text in ("dial-05321112253", "TR05321112253", "id_05321112253", "num-+905321112253"):
+        assert "05321112253" not in logsafe._mask_all(text)
+        assert logsafe._mask_all(text).endswith("**53")
