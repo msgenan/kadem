@@ -1,0 +1,59 @@
+/* Kadem design tokens, the same values as web/center/tokens.css (the edge app serves only web/caller,
+   so the file is copied, not shared). Change both together. Sized for a 1080p projector. */
+:root {
+  color-scheme: dark;
+
+  /* neutral ramp, graphite lifted for a projector (no true black) */
+  --bg: #141517;
+  --surface: #1c1d20;
+  --raised: #26272b;
+  --sunken: #101113;
+  --line: rgba(243, 243, 241, 0.10);
+  --line-strong: rgba(243, 243, 241, 0.22);
+
+  /* text roles */
+  --text: #f3f3f1;
+  --text-2: #c2c2c6;
+  --muted: #9a9aa1;
+  --ink-on-color: #141517;
+
+  /* the one accent: Kadem on, the current tier, what was delivered */
+  --on: #5ab8c6;
+  --on-soft: rgba(90, 184, 198, 0.16);
+  --accent: var(--on);
+  --off: #f06b5d;
+
+  /* semantic */
+  --ok: #4cc38a;
+  --warn: #e9a23b;
+  --danger: #f06b5d;
+  --danger-strong: #c8473b;
+  --on-danger: #ffffff;
+  --danger-soft: rgba(240, 107, 93, 0.14);
+
+  /* names the link graph canvas reads (index.html drawGraph); keep them */
+  --ink: var(--text);
+  --panel: var(--surface);
+  --track: rgba(243, 243, 241, 0.07);
+
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-fig: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  --t-xs: 14px;
+  --t-sm: 16px;
+  --t-md: 20px;
+  --t-lg: 24px;
+  --t-xl: 30px;
+  --t-2xl: 40px;
+  --t-3xl: 56px;
+
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 16px;
+  --r-full: 999px;
+  --hi: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --d-fast: 150ms;
+  --d-mid: 200ms;
+}
