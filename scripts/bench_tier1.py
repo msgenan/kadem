@@ -215,9 +215,12 @@ async def until(cond: Any, timeout: float = 10.0) -> None:
             await asyncio.sleep(0.02)
 
 
-async def run(args: argparse.Namespace) -> dict[str, Any]:
-    probe = Probe()
-    install(args, probe)
+async def talk(
+    args: argparse.Namespace, pcm: bytes, *, kadem: bool = False
+) -> tuple[Phone, Phone, list[float]]:
+    """One call: phone A (on gateway A) says `pcm`, which must start with `LEAD_S` of silence;
+    phone B is silent. Returns both phones and the relay's a-b `delay_ms_p50` samples. With
+    `kadem`, gateway A loads Whisper first and sends utterance packets beside the audio."""
     relay = Relay()
     for name in ("a-b", "b-a"):
         relay.link(name).update(relay.clock(), link_kbps=args.link_kbps, latency_ms=args.latency_ms)
@@ -227,16 +230,17 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         await asyncio.sleep(0.01)
     port = server.servers[0].sockets[0].getsockname()[1]
     gws = [
-        Gateway(GatewayConfig(n, f, r, kadem=False, relay_url=f"ws://127.0.0.1:{port}"))
+        Gateway(GatewayConfig(n, f, r, kadem=kadem, relay_url=f"ws://127.0.0.1:{port}"))
         for n, f, r in (("a", "b", Route("a", "call", "b")), ("b", "a", Route("b", "meet")))
     ]
     tasks = [asyncio.create_task(gw.run(warm=False, serve_phones=False)) for gw in gws]
-    pcm, starts = script(args.bursts)
     phone_a, phone_b = Phone("leg-a", pcm), Phone("leg-b")
     p50s: list[float] = []
     try:
         for gw in gws:
             await asyncio.wait_for(gw.connected.wait(), 5)
+        if kadem:
+            await gws[0].text.warm_up()
         calls = [asyncio.create_task(gws[1].handle_phone(phone_b))]
         await until(lambda: gws[1].pairing.waiting)
         t_dial = time.monotonic()
@@ -258,6 +262,14 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         await asyncio.gather(*tasks, return_exceptions=True)
         server.should_exit = True
         await serving
+    return phone_a, phone_b, p50s
+
+
+async def run(args: argparse.Namespace) -> dict[str, Any]:
+    probe = Probe()
+    install(args, probe)
+    pcm, starts = script(args.bursts)
+    phone_a, phone_b, p50s = await talk(args, pcm)
     return analyse(args, phone_a, phone_b, starts, probe, p50s)
 
 
@@ -321,10 +333,9 @@ def ms(values: list[float]) -> str:
     return f"{med:.0f} ({hi:.0f})"
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+def knobs(p: argparse.ArgumentParser) -> None:
+    """The bench's knobs, also used by `diag_tier1.py`."""
     p.add_argument("--label", default="main")
-    p.add_argument("--bursts", type=int, default=8)
     p.add_argument("--link-kbps", type=float, default=64.0)
     p.add_argument("--latency-ms", type=int, default=20)
     p.add_argument("--reorder-ms", type=int, default=round(receiver_mod.Reorder().wait_s * 1000))
@@ -335,11 +346,17 @@ def main() -> None:
     p.add_argument("--bitrate", type=int, default=opus.BITRATE)
     p.add_argument("--packets", type=int, default=opus.PACKETS_PER_FRAME)
     p.add_argument("--jitter-ms", type=int, default=0)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    knobs(p)
+    p.add_argument("--bursts", type=int, default=8)
     args = p.parse_args()
     out = asyncio.run(run(args))
     rows = out["rows"]
     col = {k: ms([r[k] for r in rows]) for k in ("vad", "relay", "rx", "onset", "steady")}
-    knobs = (
+    setting = (
         f"latency {args.latency_ms}, reorder {args.reorder_ms}, prebuffer {args.prebuffer_ms}, "
         f"onset {args.onset_ms}, pad {args.pad_ms}, {args.bitrate // 1000} kbps x{args.packets}, "
         f"jitter {args.jitter_ms}"
@@ -350,7 +367,7 @@ def main() -> None:
     )
     print("|---|---|---|---|---|---|---|---|---|---|")
     print(
-        f"| {args.label}: {knobs} | {col['vad']} | {col['relay']} | {col['rx']} | {col['onset']} "
+        f"| {args.label}: {setting} | {col['vad']} | {col['relay']} | {col['rx']} | {col['onset']} "
         f"| {col['steady']} | {out['relay_p50']:.0f} | {len(rows)}/{args.bursts} "
         f"| {out['underruns']} | {out['lost']} |"
     )
