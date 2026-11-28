@@ -8,6 +8,7 @@ Piper is imported lazily; the voice comes from the Hugging Face cache (`scripts/
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 import numpy as np
@@ -29,6 +30,18 @@ def voice_files(voice: str) -> tuple[str, str]:
     return hf_hub_download(PIPER_REPO, base), hf_hub_download(PIPER_REPO, base + ".json")
 
 
+def _ascii_path(path: Any) -> str:
+    """espeak-ng cannot open a data dir under a non-ASCII Windows user folder; use its 8.3 name."""
+    text = str(path)
+    if sys.platform != "win32" or text.isascii():
+        return text
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetShortPathNameW(text, buf, len(buf))  # pyright: ignore[reportAttributeAccessIssue]
+    return buf.value if n else text
+
+
 class Speaker:
     """Piper voice, loaded on first use."""
 
@@ -40,9 +53,12 @@ class Speaker:
     def voice(self) -> Any:
         if self._voice is None:
             from piper import PiperVoice
+            from piper.phonemize_espeak import ESPEAK_DATA_DIR
 
             model, config = voice_files(self.voice_name)
-            self._voice = PiperVoice.load(model, config_path=config)
+            self._voice = PiperVoice.load(
+                model, config_path=config, espeak_data_dir=_ascii_path(ESPEAK_DATA_DIR)
+            )
         return self._voice
 
     def synthesize(self, text: str, length_scale: float = 1.0) -> np.ndarray:

@@ -35,6 +35,13 @@ def default_device() -> str:
 
 def load_mimi(device: str | None = None) -> Any:
     """Load Mimi from the Hugging Face cache (see `scripts/fetch_models.py`) in streaming mode."""
+    import os
+    import sys
+
+    if sys.platform == "win32":
+        # PyTorch has no Triton on Windows, so moshi's torch.compile fails on CUDA; run eagerly.
+        os.environ.setdefault("NO_TORCH_COMPILE", "1")
+
     import torch
     from huggingface_hub import hf_hub_download
     from moshi.models import loaders

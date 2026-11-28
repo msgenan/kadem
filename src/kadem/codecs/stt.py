@@ -8,6 +8,7 @@ Whisper only ever sees VAD-trimmed speech, and outputs that look like its silenc
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -79,6 +80,10 @@ class MlxBackend:
 
 class FasterWhisperBackend:
     def __init__(self, repo: str = WHISPER_CT2) -> None:
+        if sys.platform == "win32":
+            # On Windows ctranslate2 finds cuBLAS/cuDNN only after torch has registered torch/lib.
+            with contextlib.suppress(ImportError):
+                import torch  # noqa: F401
         from faster_whisper import WhisperModel
 
         self.model = WhisperModel(repo, device="auto", compute_type="default")
