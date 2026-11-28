@@ -395,14 +395,17 @@ class SenderLeg:
         if self.done.is_set():
             return
         if self.state == "connected":
-            last = self._segmenter.flush()
-            async with self._audio_lock:
-                await self._flush()
-            if last is not None:
-                self._transcribe(last)
-            if self._text_tasks:  # let the last utterance packets leave before the call does
-                await asyncio.wait(set(self._text_tasks), timeout=TEXT_DRAIN_S)
-            await self._await_acks()
+            try:
+                last = self._segmenter.flush()
+                async with self._audio_lock:
+                    await self._flush()
+                if last is not None:
+                    self._transcribe(last)
+                if self._text_tasks:  # let the last utterance packets leave before the call does
+                    await asyncio.wait(set(self._text_tasks), timeout=TEXT_DRAIN_S)
+                await self._await_acks()
+            except Exception as exc:  # e.g. the relay already gone: the leg must still end
+                log.warning("%s: could not send the rest at hangup: %s", self.call_id, exc)
         if self.state in ("calling", "connected"):
             with contextlib.suppress(Exception):
                 await self._send(rc.hangup(self.call_id))

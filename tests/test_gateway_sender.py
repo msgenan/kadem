@@ -361,3 +361,22 @@ async def test_far_hangup_ends_the_leg_and_run_stops(relay: MemoryRelay) -> None
     assert (r.leg.state, r.leg.reason) == ("ended", "far_hangup")
     assert relay.of_type("hangup") == []  # the far side already ended it
     r.pump.cancel()
+
+
+async def test_relay_gone_at_hangup_still_ends_the_leg(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+    await say(r.leg, speech(0.6))
+    await until(lambda: r.leg.tier == 2)
+    relay.drop = False
+    await say(r.leg, speech(0.5))  # tier 2: a partial Mimi frame is still pending
+    assert r.leg._pending_pcm > 0  # pyright: ignore[reportPrivateUsage]
+
+    async def gone(msg: dict[str, Any]) -> None:
+        raise ConnectionError("relay closed")
+
+    r.leg._send = gone  # pyright: ignore[reportPrivateUsage]
+    await r.leg.close()  # the phone hangs up after the relay went away
+    assert r.leg.done.is_set() and r.pool.in_use == 0
+    r.pump.cancel()
