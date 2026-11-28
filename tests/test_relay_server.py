@@ -61,6 +61,7 @@ def test_call_frames_and_acks(client: TestClient) -> None:
         assert incoming["type"] == "call_incoming"
         assert incoming["call_id"] == "mac-1" and incoming["live"] is True
         assert incoming["caller"] == {"id": "mac", "label": "Canlı arayan"}
+        assert incoming["link"] == "main"
         assert isinstance(incoming["t_ms"], int)
 
         mac.send_json(frame("mac-1", 17))
@@ -98,6 +99,14 @@ def test_busy_when_link_is_full(client: TestClient) -> None:
             "type": "call_busy",
             "call_id": "mac-1",
             "tier": 1,
+            "reason": "no_capacity",
+        }
+        notice = center.receive_json()
+        assert isinstance(notice.pop("t_ms"), int)
+        assert notice == {
+            "type": "call_busy_notice",
+            "call_id": "mac-1",
+            "link": "main",
             "reason": "no_capacity",
         }
         mac.send_json(call_request("mac-2", tier=2))
@@ -224,3 +233,21 @@ def test_callee_frames_and_hangup_reach_caller(client: TestClient) -> None:
         assert center.receive_json()["reason"] == "no_call"  # only the caller changes tier
         center.send_json({"type": "hangup", "call_id": "mac-1"})
         assert mac.receive_json() == {"type": "hangup", "call_id": "mac-1"}
+
+
+def test_busy_notice_carries_the_caller_link(client: TestClient) -> None:
+    client.put("/api/links/kapali", json={"link_kbps": 6, "latency_ms": 0})
+    with (
+        client.websocket_connect("/ws/peer") as center,
+        client.websocket_connect("/ws/peer") as synth,
+    ):
+        hello(center, "112")
+        hello(synth, "s1", link="kapali")
+        synth.send_json(call_request("s1-1"))
+        assert synth.receive_json()["reason"] == "no_capacity"
+        notice = center.receive_json()
+        assert notice["type"] == "call_busy_notice" and notice["link"] == "kapali"
+        synth.send_json(call_request("s1-2", tier=2))
+        assert synth.receive_json()["type"] == "call_accepted"
+        incoming = center.receive_json()
+        assert incoming["type"] == "call_incoming" and incoming["link"] == "kapali"

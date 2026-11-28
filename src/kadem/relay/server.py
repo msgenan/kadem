@@ -161,6 +161,9 @@ class Relay:
 
         def busy(reason: str) -> None:
             peer.send({"type": "call_busy", "call_id": call_id, "tier": tier, "reason": reason})
+            if callee in self.peers and callee != peer.name:
+                notice = {"call_id": call_id, "link": peer.link, "reason": reason}
+                self._send_to(callee, {"type": "call_busy_notice", **notice, "t_ms": self.clock()})
 
         if tier not in TIER_KBPS:
             return busy("bad_tier")
@@ -172,7 +175,9 @@ class Relay:
             return busy("no_capacity")
         self.calls[call_id] = Call(call_id, peer.name, callee, peer.link, tier, msg)
         peer.send({"type": "call_accepted", "call_id": call_id, "tier": tier})
-        self._send_to(callee, {**msg, "type": "call_incoming", "t_ms": self.clock()})
+        self._send_to(
+            callee, {**msg, "type": "call_incoming", "link": peer.link, "t_ms": self.clock()}
+        )
 
     def _tier_change(self, peer: Peer, msg: dict[str, Any]) -> None:
         call_id = str(msg["call_id"])
