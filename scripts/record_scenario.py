@@ -4,11 +4,6 @@
     uv run python scripts/record_scenario.py devices [--all]
     uv run python scripts/record_scenario.py record --from c01 --to c20 [--device N] [--force]
     uv run python scripts/record_scenario.py transcribe [--ids c01 c02]
-    uv run python scripts/record_scenario.py record --eval <voice> [--from s01 --to s10]
-
-`record --eval <voice>` records the 20 measurement sentences of data/eval/sentences.json instead
-(issue #17) into recordings/eval/<voice>/<id>.wav, which `python -m kadem.eval` reads; its manifest
-is recordings/eval/<voice>/recorded.json.
 
 `record` shows each sentence of data/scenario/callers.json, records it from the microphone and
 writes 24 kHz mono 16-bit WAV (contract section 2) to the caller's `audio` path (recordings/, not
@@ -46,15 +41,12 @@ from kadem.loadgen.recording import (
     select_ids,
     similarity,
     split_recorded,
-    voice_folder,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIO = ROOT / "data" / "scenario" / "callers.json"
 TRANSCRIPTS = ROOT / "data" / "scenario" / "transcripts.json"
 RECORDED = ROOT / "recordings" / "scenario" / "recorded.json"
-EVAL_SENTENCES = ROOT / "data" / "eval" / "sentences.json"
-EVAL_RECORDINGS = ROOT / "recordings" / "eval"
 MIN_SPEECH_S = 1.0
 QUIET_PEAK = 0.05
 CLIP_PEAK = 0.99
@@ -64,7 +56,6 @@ DESCRIPTION = """40 arayanın seslerini mikrofonla kaydeder ve Whisper ile önce
 
   devices      mikrofonları listeler
   record       cümleleri ekranda gösterip kaydeder (recordings/scenario/<id>.wav)
-               --eval <ad>: 20 ölçüm cümlesini kaydeder (recordings/eval/<ad>/<id>.wav)
   transcribe   gerçek kayıtları çevirir (data/scenario/transcripts.json)
 
 Piper geçici sesleri kayıt sayılmaz; kayıtlı olanlar recordings/scenario/recorded.json'dadır."""
@@ -77,25 +68,6 @@ def load_callers(path: Path) -> dict[str, dict[str, Any]]:
 
 def wav_path(caller: dict[str, Any]) -> Path:
     return ROOT / str(caller["audio"])
-
-
-def record_targets(args: argparse.Namespace) -> tuple[dict[str, dict[str, Any]], dict[str, Path]]:
-    """What `record` reads out and where each WAV goes: the scenario callers, or with `--eval`
-    the measurement sentences in that speaker's folder (manifest set next to them)."""
-    if not args.eval:
-        callers = load_callers(args.scenario)
-        args.manifest = args.manifest or RECORDED
-        return callers, {i: wav_path(c) for i, c in callers.items()}
-    try:
-        folder = voice_folder(EVAL_RECORDINGS, args.eval)
-    except ValueError as e:
-        sys.exit(f"hata: {e}")
-    rows = json.loads(EVAL_SENTENCES.read_text(encoding="utf-8"))
-    sentences = {
-        str(r["id"]): {"label": f"ölçüm cümlesi, ses {args.eval}", "text": r["text"]} for r in rows
-    }
-    args.manifest = args.manifest or folder / "recorded.json"
-    return sentences, {i: folder / f"{i}.wav" for i in sentences}
 
 
 def pick(args: argparse.Namespace, callers: dict[str, dict[str, Any]]) -> list[str]:
@@ -262,7 +234,8 @@ def write_wav(path: Path, pcm: np.ndarray) -> None:
 
 
 def cmd_record(args: argparse.Namespace) -> None:
-    callers, wavs = record_targets(args)
+    callers = load_callers(args.scenario)
+    wavs = {i: wav_path(c) for i, c in callers.items()}
     ids = pick(args, callers)
     recorded = load_recorded(args.manifest)
     todo = missing_ids(ids, wavs, recorded, force=args.force)
@@ -324,8 +297,6 @@ def cmd_record(args: argparse.Namespace) -> None:
     print(f"\n{saved} kayıt yazıldı; seçimde {left} arayan hâlâ kayıtsız.")
     if left:
         print("Kaldığınız yerden devam etmek için aynı komutu çalıştırın.")
-    elif args.eval:
-        print(f"Sıradaki adım: uv run python -m kadem.eval --voices {args.eval}")
     else:
         print("Sıradaki adım: uv run python scripts/record_scenario.py transcribe")
 
@@ -348,7 +319,7 @@ def cmd_transcribe(args: argparse.Namespace) -> None:
     callers = load_callers(args.scenario)
     wavs = {i: wav_path(c) for i, c in callers.items()}
     picked = pick(args, callers)
-    real, other = split_recorded(picked, wavs, load_recorded(args.manifest or RECORDED))
+    real, other = split_recorded(picked, wavs, load_recorded(args.manifest))
     if args.all_wavs:
         ids = [i for i in picked if wavs[i].is_file()]
         print("UYARI: --all-wavs: Piper geçici sesleri de çevriliyor; bu çıktıyı commit etmeyin.")
@@ -412,19 +383,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         sp.add_argument("--to", dest="stop", metavar="ID", help="son arayan (dahil)")
         sp.add_argument("--ids", nargs="+", metavar="ID", help="yalnız bu arayanlar")
         sp.add_argument(
-            "--manifest",
-            type=Path,
-            help="mikrofonla kaydedilenlerin listesi (varsayılan sete göre)",
+            "--manifest", type=Path, default=RECORDED, help="mikrofonla kaydedilenlerin listesi"
         )
 
     rec = sub.add_parser("record", help="arayanları mikrofonla kaydet")
     selection(rec)
     rec.add_argument("--device", help="giriş cihazı numarası ya da adı (`devices` listesi)")
-    rec.add_argument(
-        "--eval",
-        metavar="AD",
-        help="arayanlar yerine 20 ölçüm cümlesini bu konuşmacı adıyla kaydet (#17)",
-    )
     rec.add_argument(
         "--force",
         action="store_true",

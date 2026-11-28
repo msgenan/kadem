@@ -20,7 +20,6 @@ from kadem.loadgen.recording import (
     similarity,
     split_recorded,
     text_for,
-    voice_folder,
 )
 
 IDS = [f"c{i:02d}" for i in range(1, 11)]
@@ -189,12 +188,3 @@ async def test_loadgen_cli_passes_default_transcripts_path(monkeypatch: pytest.M
     with pytest.raises(Stop):
         await loadgen_main.run(args)
     assert seen == [(loadgen_main.DEFAULT_SCENARIO, loadgen_main.DEFAULT_TRANSCRIPTS)]
-
-
-def test_voice_folder():
-    root = Path("recordings/eval")
-    assert voice_folder(root, "sahip") == root / "sahip"
-    assert voice_folder(root, "salih_2") == root / "salih_2"
-    for bad in ("", "../x", "a b", "a/b", "piper-dfki", "-x"):
-        with pytest.raises(ValueError):
-            voice_folder(root, bad)
