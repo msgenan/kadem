@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import logging
 import time
 from typing import Any
@@ -177,15 +178,29 @@ async def test_bad_frame_does_not_stop_the_leg() -> None:
 
 
 async def test_run_writes_one_frame_every_20ms() -> None:
+    # Judge the pace from the tick times, not from a wall-clock window: a busy test machine can
+    # stall the event loop past the restart threshold, and run() then skips the missed ticks.
+    ticks: list[float] = []
+
+    def clock() -> float:
+        ticks.append(time.monotonic())
+        return ticks[-1]
+
     phone = FakePhone(b"")
-    rx = Receiver(phone)
+    rx = Receiver(phone, clock=clock)
     task = asyncio.create_task(rx.run())
-    await asyncio.sleep(0.3)
+    async with asyncio.timeout(3.0):  # 15 ticks take 0.3 s
+        while len(ticks) < LEAD_FRAMES + 15:
+            await asyncio.sleep(0.005)
     await rx.close()
     await task
     frames = len(phone.played) // FRAME_BYTES
     assert len(phone.played) % FRAME_BYTES == 0
-    assert LEAD_FRAMES + 12 <= frames <= LEAD_FRAMES + 17  # 15 ticks in 0.3 s
+    assert frames == len(ticks)  # one frame per tick
+    steady = ticks[LEAD_FRAMES:]
+    gaps = sorted(b - a for a, b in itertools.pairwise(steady))
+    assert 0.015 <= gaps[len(gaps) // 2] <= 0.03  # 20 ms apart
+    assert len(steady) <= (steady[-1] - steady[0]) / 0.02 + 2  # never a burst
 
 
 async def test_close_during_a_slow_mimi_load_gives_the_model_back() -> None:

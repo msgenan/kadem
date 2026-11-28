@@ -318,6 +318,15 @@ def frames(relay: FakeRelay, kind: str) -> list[dict]:
     return [f for f in relay.of_type("frame") if f["kind"] == kind]
 
 
+async def until_utterances(page: Browser, relay: FakeRelay, n: int) -> None:
+    """Wait until the page counts n utterances and the relay has read them too.
+
+    The edge counts a frame once it is written to the socket, so the page can be ahead of the
+    fake relay; the socket keeps order, so every frame sent before the utterance is in by then.
+    """
+    await until(lambda: page.last["utterances"] == n and len(frames(relay, "utterance")) == n)
+
+
 # --- pure packet builders --------------------------------------------------------------------
 
 
@@ -369,16 +378,20 @@ async def test_tier3_call_sends_intro_and_utterance_but_no_audio(relay: FakeRela
     await edge.handle_text({"type": "tier", "tier": 3})
     assert page.last["pick"] == 3
     await edge.handle_text({"type": "call", "kadem": True})
-    await until(lambda: page.last["last_kind"] == "intro")
-    await until(lambda: relay.of_type("call_request") and frames(relay, "intro"))
+    await until(
+        lambda: (
+            page.last["last_kind"] == "intro"
+            and relay.of_type("call_request")
+            and frames(relay, "intro")
+        )
+    )
     (req,) = relay.of_type("call_request")
     assert req["tier"] == 3 and req["kadem"] is True
     (intro,) = frames(relay, "intro")
     assert intro["tier"] == 3 and anlam.decode(rc.frame_payload(intro)).location == HERE
 
     await speak(edge)
-    await until(lambda: page.last["utterances"] == 1)
-    await until(lambda: frames(relay, "utterance"))  # the page counts at send, the relay later
+    await until_utterances(page, relay, 1)
     assert not frames(relay, "audio")  # tier 3: the phone sends no audio at all
     (utt,) = frames(relay, "utterance")
     payload = rc.frame_payload(utt)
@@ -395,8 +408,7 @@ async def test_tier1_kadem_on_sends_text_beside_the_audio(relay: FakeRelay) -> N
     await edge.handle_text({"type": "call", "kadem": True})
     await until(lambda: page.last["last_kind"] == "intro")
     await speak(edge)
-    await until(lambda: page.last["utterances"] == 1)
-    await until(lambda: frames(relay, "utterance"))
+    await until_utterances(page, relay, 1)
     assert frames(relay, "audio") and all(f["tier"] == 1 for f in frames(relay, "audio"))
     assert frames(relay, "utterance")[0]["seq"] > frames(relay, "audio")[-1]["seq"]
     await edge.close()
@@ -425,14 +437,14 @@ async def test_tier_change_during_the_call(relay: FakeRelay) -> None:
     (change,) = relay.of_type("tier_change")
     assert change["tier"] == 2
     await speak(edge, 1.0)
-    await until(lambda: page.last["utterances"] == 1)
+    await until_utterances(page, relay, 1)
     audio = frames(relay, "audio")
     assert len(audio) == 4 and all(f["tier"] == 2 for f in audio)  # 1 s padded to 4 × 320 ms
 
     await edge.handle_text({"type": "tier", "tier": 3})
     await until(lambda: page.last["tier"] == 3)
     await speak(edge, 0.5)
-    await until(lambda: page.last["utterances"] == 2)
+    await until_utterances(page, relay, 2)
     assert len(frames(relay, "audio")) == 4  # nothing more after tier 3
 
     relay.tier_busy = "no_capacity"

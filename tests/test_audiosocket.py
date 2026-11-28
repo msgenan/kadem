@@ -132,10 +132,11 @@ async def test_audiosocket_leg_echoes_over_tcp() -> None:
         received = await dial_audiosocket(speech, port=port, call_uuid=CALL, tail_s=0.3)
     assert seen == [str(CALL)]
     assert len(received) % FRAME_BYTES == 0
-    # Echoed whole and in order. Silent frames may sit between them: both sides pace at 20 ms and
-    # Windows timers tick at 15.6 ms, so the writer sometimes finds the outbox empty.
-    chunks = [received[i : i + FRAME_BYTES] for i in range(0, len(received), FRAME_BYTES)]
-    assert b"".join(c for c in chunks if any(c)) == speech
+    # Echoed whole and in order. The leg writes a silent frame whenever its outbox is empty, so a
+    # late frame (busy test machine, or Windows timers ticking at 15.6 ms against 20 ms pacing) can
+    # put silence mid-echo; compare the voiced frames.
+    out = [received[i : i + FRAME_BYTES] for i in range(0, len(received), FRAME_BYTES)]
+    assert b"".join(f for f in out if any(f)) == speech
 
 
 async def test_audiosocket_leg_rechunks_odd_sized_audio() -> None:
