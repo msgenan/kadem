@@ -12,6 +12,7 @@ dependencies = [
     "av>=13",
     "soundfile>=0.12",
     "huggingface-hub>=0.26",
+    "cryptography>=43",
 ]
 
 [project.optional-dependencies]
