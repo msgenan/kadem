@@ -258,6 +258,15 @@ def test_answer_keeps_two_summary_sentences_and_the_priority_one() -> None:
     assert clean_answer(two) == two
 
 
+def test_ordinal_in_an_address_does_not_cut_the_sentence() -> None:
+    # "2. Sokak" ends no sentence; splitting there dropped "Sokak 14, gaz var" mid-sentence
+    answer = (
+        "Bina çöktü, 3 kişi enkaz altında. Adres Avcılar 2. Sokak 14, gaz var. "
+        "Öncelik: enkaz altı 90."
+    )
+    assert clean_answer(answer) == answer
+
+
 def test_incident_without_caller_words_is_not_sent() -> None:
     pool = Deferred()
     s = Summarizer(FakeClient([]), pool)

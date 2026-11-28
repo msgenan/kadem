@@ -188,12 +188,12 @@ _ABBREVIATIONS = frozenset(
 
 def split_sentences(text: str) -> list[str]:
     """Sentences of a one-paragraph answer; the period of an address abbreviation ("No.", "Sk.",
-    "Mah.") does not end one."""
+    "Mah.") or of an ordinal ("2. Sokak") does not end one."""
     sentences: list[str] = []
     start = 0
     for m in _SENTENCE_END.finditer(text):
         word = re.split(r"[\s(]", text[start : m.start()])[-1]
-        if m.group() == "." and word.casefold() in _ABBREVIATIONS:
+        if m.group() == "." and (word.casefold() in _ABBREVIATIONS or word.isdigit()):
             continue
         sentences.append(text[start : m.end()].strip())
         start = m.end()
