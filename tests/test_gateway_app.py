@@ -1,0 +1,238 @@
+"""Gateway process: two gateways and two fake phones through the real relay (test 4.2-11).
+
+The relay runs in-process on a free port; Opus is a base dependency, Whisper and Piper are fakes
+and there is no Mimi, so a full tier-2 line goes straight to tier 3.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncGenerator, AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import pytest
+import uvicorn
+
+from kadem.codecs.anlam import Prosody
+from kadem.codecs.stt import Transcriber, Word
+from kadem.edge.meaning import TextChannel
+from kadem.gateway import app as gateway_app
+from kadem.gateway.__main__ import parse_config
+from kadem.gateway.app import Gateway, GatewayConfig, tone
+from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
+from kadem.gateway.pairing import Route
+from kadem.relay.server import Relay, create_app
+
+TEXT = "Merhaba, beni duyuyor musun"
+
+
+class FakeWhisper:
+    def transcribe(self, audio16k: np.ndarray) -> tuple[str, list[Word]]:
+        return TEXT, []
+
+
+class FakeSpeaker:
+    def __init__(self) -> None:
+        self.said: list[str] = []
+
+    def speak(self, text: str, prosody: Prosody | None = None) -> bytes:
+        self.said.append(text)
+        return np.full(12_000, 3000, dtype="<i2").tobytes()  # 0.5 s at 24 kHz
+
+
+def speech(seconds: float) -> bytes:
+    """A voice-like 8 kHz signal: a 300 Hz tone whose level moves like syllables (4 Hz)."""
+    t = np.arange(int(SAMPLE_RATE * seconds)) / SAMPLE_RATE
+    env = 0.25 + 0.75 * np.abs(np.sin(2 * np.pi * 4 * t))
+    return (8000 * env * np.sin(2 * np.pi * 300 * t)).astype("<i2").tobytes()
+
+
+def level_at(pcm: bytes, hz: float) -> float:
+    """Amplitude of the `hz` component of 8 kHz s16le PCM (no ringback at 300 Hz)."""
+    x = np.frombuffer(pcm, dtype="<i2").astype(np.float64)
+    if x.size == 0:
+        return 0.0
+    t = np.arange(x.size) / SAMPLE_RATE
+    return float(abs(np.dot(x, np.exp(-2j * np.pi * hz * t))) * 2 / x.size)
+
+
+@dataclass
+class Phone:
+    """A phone that stays silent, says `speech` when told to, and lives until hung up."""
+
+    leg_id: str
+    played: bytearray = field(default_factory=bytearray)
+    hung_up: asyncio.Event = field(default_factory=asyncio.Event)
+    _say: asyncio.Queue[bytes] = field(default_factory=asyncio.Queue)
+
+    def say(self, pcm: bytes) -> None:
+        self._say.put_nowait(pcm)
+
+    async def frames(self) -> AsyncIterator[bytes]:
+        loop = asyncio.get_running_loop()
+        due, pending = loop.time(), b""
+        while not self.hung_up.is_set():
+            if not pending and not self._say.empty():
+                pending = self._say.get_nowait()
+            frame, pending = pending[:FRAME_BYTES].ljust(FRAME_BYTES, b"\0"), pending[FRAME_BYTES:]
+            yield frame
+            due += 0.02
+            await asyncio.sleep(max(0.0, due - loop.time()))
+
+    async def play(self, pcm: bytes) -> None:
+        if not self.hung_up.is_set():
+            self.played += pcm
+
+    async def hangup(self) -> None:
+        self.hung_up.set()
+
+
+@dataclass
+class Rig:
+    relay: Relay
+    a: Gateway
+    b: Gateway
+    speakers: dict[str, FakeSpeaker]
+    tasks: list[asyncio.Task[Any]]
+
+    def call(self, gw: Gateway, phone: Phone) -> asyncio.Task[None]:
+        task = asyncio.create_task(gw.handle_phone(phone))
+        self.tasks.append(task)
+        return task
+
+
+@contextlib.asynccontextmanager
+async def rig(link_kbps: float | None = None, kadem: bool = True) -> AsyncGenerator[Rig]:
+    relay = Relay()
+    if link_kbps is not None:
+        for name in ("a-b", "b-a"):
+            relay.link(name).update(relay.clock(), link_kbps=link_kbps)
+    server = uvicorn.Server(uvicorn.Config(create_app(relay), port=0, log_level="warning"))
+    serving = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    speakers = {"a": FakeSpeaker(), "b": FakeSpeaker()}
+    gws = []
+    for name, far, route in (
+        ("a", "b", Route("a", "call", "b")),
+        ("b", "a", Route("b", "meet")),
+    ):
+        cfg = GatewayConfig(name, far, route, kadem=kadem, relay_url=f"ws://127.0.0.1:{port}")
+        text = TextChannel(Transcriber(backend=FakeWhisper(), sample_rate=SAMPLE_RATE), SAMPLE_RATE)
+        gws.append(Gateway(cfg, text=text, speaker=speakers[name]))
+    tasks = [asyncio.create_task(gw.run(warm=False, serve_phones=False)) for gw in gws]
+    try:
+        for gw in gws:
+            await asyncio.wait_for(gw.connected.wait(), 5)
+        yield Rig(relay, gws[0], gws[1], speakers, tasks)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        server.should_exit = True
+        await serving
+
+
+async def until(cond: Any, timeout: float = 5.0) -> None:
+    async with asyncio.timeout(timeout):
+        while not cond():
+            await asyncio.sleep(0.02)
+
+
+async def meet(r: Rig) -> tuple[Phone, Phone]:
+    """Phone 2 waits on B, phone 1 calls A; both directions come up."""
+    phone_b, phone_a = Phone("leg-b-07"), Phone("leg-a-42")
+    r.call(r.b, phone_b)
+    await until(lambda: r.b.pairing.waiting)
+    r.call(r.a, phone_a)
+    await until(lambda: len(r.relay.calls) == 2 and r.a.inbound and r.b.inbound)
+    return phone_a, phone_b
+
+
+# --- pure parts --------------------------------------------------------------------------------
+
+
+def test_tone_period_and_level() -> None:
+    pcm = np.frombuffer(tone(1.0, 4.0), dtype="<i2").astype(np.float64)
+    assert pcm.size == 5 * SAMPLE_RATE
+    on, off = pcm[:SAMPLE_RATE], pcm[SAMPLE_RATE:]
+    assert not off.any()
+    rms_db = 20 * np.log10(np.sqrt(np.mean(on**2)) / 32767)
+    assert -21 < rms_db < -19
+
+
+def test_cli_defaults_pair_a_and_b() -> None:
+    a, _ = parse_config(["--name", "a", "--peer-to", "b"])
+    b, _ = parse_config(["--name", "b", "--peer-to", "a", "--no-kadem", "--audio-port", "9093"])
+    assert a.route == Route("a", "call", "b")
+    assert b.route == Route("b", "meet") and not b.kadem and b.audio_port == 9093
+    with pytest.raises(SystemExit):
+        parse_config(["--name", "a", "--peer-to", "a"])
+
+
+# --- end to end --------------------------------------------------------------------------------
+
+
+async def test_tier_1_both_ways_and_a_hangup_ends_both() -> None:
+    async with rig() as r:
+        phone_a, phone_b = await meet(r)
+        assert {c.tier for c in r.relay.calls.values()} == {1}
+        heard_a, heard_b = len(phone_a.played), len(phone_b.played)
+        phone_a.say(speech(1.5))
+        phone_b.say(speech(1.5))
+        await asyncio.sleep(2.5)
+        assert level_at(bytes(phone_b.played[heard_b:]), 300) > 500
+        assert level_at(bytes(phone_a.played[heard_a:]), 300) > 500
+        assert not r.speakers["a"].said and not r.speakers["b"].said  # tier 1 is not spoken
+
+        metrics = r.relay.peer_metrics
+        await until(lambda: {"gw-a", "gw-b"} <= set(metrics))
+        roles = {(leg["dir"], leg["role"]) for leg in metrics["gw-a"]["legs"]}
+        assert roles == {("a-b", "tx"), ("b-a", "rx")}
+
+        await phone_a.hangup()
+        await until(lambda: phone_b.hung_up.is_set(), timeout=3)
+        await until(lambda: not r.relay.calls, timeout=10)
+        assert not r.a.pairing.pairs and not r.b.pairing.pairs
+
+
+async def test_tier_3_text_both_ways_on_a_narrow_link() -> None:
+    async with rig(link_kbps=1) as r:  # tiers 1 and 2 do not fit; no Mimi either
+        phone_a, phone_b = await meet(r)
+        assert {c.tier for c in r.relay.calls.values()} == {3}
+        phone_a.say(speech(1.5))
+        await until(lambda: r.speakers["b"].said == [TEXT])
+        phone_b.say(speech(1.5))
+        await until(lambda: r.speakers["a"].said == [TEXT])
+        await until(lambda: np.frombuffer(phone_a.played, dtype="<i2").max() > 2000)
+
+        await phone_b.hangup()  # the meet side hangs up this time
+        await until(lambda: phone_a.hung_up.is_set(), timeout=3)
+        await until(lambda: not r.relay.calls, timeout=10)
+
+
+async def test_kadem_off_on_a_full_line_plays_busy_and_hangs_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gateway_app, "BUSY_S", 0.3)
+    async with rig(link_kbps=1, kadem=False) as r:
+        phone_a = Phone("leg-a-42")
+        r.call(r.a, phone_a)
+        await until(lambda: phone_a.hung_up.is_set())
+        assert not r.relay.calls and not r.a.pairing.pairs
+        assert level_at(bytes(phone_a.played), 450) > 100  # ringback, then the busy tone
+
+
+async def test_a_call_with_the_relay_down_gets_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gateway_app, "BUSY_S", 0.2)
+    cfg = GatewayConfig("a", "b", Route("a", "call", "b"), relay_url="ws://127.0.0.1:9")
+    gw = Gateway(cfg, text=TextChannel(sample_rate=SAMPLE_RATE))  # never connected
+    phone = Phone("leg-a-42")
+    task = asyncio.create_task(gw.handle_phone(phone))
+    await until(lambda: phone.hung_up.is_set())
+    await task
+    assert not gw.senders and not gw.pairing.pairs
