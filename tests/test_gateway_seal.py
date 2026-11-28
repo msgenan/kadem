@@ -1,3 +1,4 @@
+import io
 import logging
 
 import pytest
@@ -127,3 +128,26 @@ def test_number_filter_masks_numbers_in_records(caplog):
     finally:
         logger.filters.clear()
     assert caplog.messages == ["call from **53 on pair a-153402", "leg a-153402-a-b: tier 2"]
+
+
+def test_number_filter_on_a_handler_covers_children_tracebacks_and_bad_formats():
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.addFilter(logsafe.NumberFilter())
+    parent = logging.getLogger("kadem.test.logsafe2")
+    parent.addHandler(handler)
+    parent.propagate = False
+    try:
+        logging.getLogger("kadem.test.logsafe2.child").warning("from %s", "05321112253")
+        try:
+            raise ValueError("dial 05321112253 failed")
+        except ValueError:
+            parent.exception("leg failed")
+        logging.raiseExceptions = False
+        parent.warning("bad %d", "not a number")  # must not raise into the caller
+    finally:
+        logging.raiseExceptions = True
+        parent.removeHandler(handler)
+    text = stream.getvalue()
+    assert "05321112253" not in text
+    assert "from **53" in text and "ValueError: dial **53 failed" in text

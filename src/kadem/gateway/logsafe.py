@@ -7,8 +7,9 @@ logs a description of it:
 - `number_tag`: a short keyed digest of a number, so one caller can be followed across log lines
   without the number; without the key it cannot be reversed by trying all numbers.
 - `describe_text` / `describe_audio`: length only (`42 chars`, `1.28 s`).
-- `NumberFilter`: a safety net on a logger that masks any phone-number-like digit run left in a
-  record (seven or more digits, spaces, dashes or a leading `+` allowed between them).
+- `NumberFilter`: a safety net that masks any phone-number-like digit run left in a record or its
+  traceback (seven or more digits, spaces, dashes or a leading `+` allowed between them). Attach
+  it to a handler: a filter on a logger does not run for records of its child loggers.
 """
 
 from __future__ import annotations
@@ -47,8 +48,19 @@ class NumberFilter(logging.Filter):
     """Masks phone-number-like digit runs in every record that passes through it."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        masked = _NUMBER.sub(lambda m: mask_number(m.group()), message)
+        try:
+            message = record.getMessage()
+        except Exception:  # a bad format string: leave it to the handler's handleError
+            return True
+        masked = _mask_all(message)
         if masked != message:
             record.msg, record.args = masked, None
+        if record.exc_info and not record.exc_text:
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = _mask_all(record.exc_text)
         return True
+
+
+def _mask_all(text: str) -> str:
+    return _NUMBER.sub(lambda m: mask_number(m.group()), text)
