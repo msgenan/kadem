@@ -1,61 +1,79 @@
 # Relay'i ekip sunucusunda koşturmak
 
-Relay (`kadem.relay`) ekip sunucusunda (Ubuntu 24.04) servis olarak koşar ve yalnız `127.0.0.1:8800`'ü dinler.
-Mac (edge) ve Windows (merkez, yük üretici) ona SSH tüneliyle bağlanır; sunucuda port açılmaz, yalnız 22 gerekir.
-Böylece etkinlik wifi'ı istemcileri birbirinden ayırsa bile iki dizüstünün birbirini görmesi gerekmez.
+Relay (`kadem.relay`) ekip sunucusunda (Ubuntu 24.04) systemd servisi olarak koşar ve yalnız `127.0.0.1:8800`'ü
+dinler. Mac (edge) ve Windows (merkez, yük üretici) ona SSH tüneliyle bağlanır; sunucuda port açılmaz, yalnız 22
+gerekir. Böylece etkinlik wifi'ı istemcileri birbirinden ayırsa bile iki dizüstünün birbirini görmesi gerekmez.
 Gerekçe ve ölçümler: `.ai/research-resources.md` bölüm 1, karar: issue #3.
 
-Bu belgede erişim bilgisi yoktur. Yer tutucular:
-
-| Yer tutucu | Anlamı |
-|---|---|
-| `<sunucu>` | sunucunun adresi |
-| `<kullanici>` | sunucudaki kullanıcı |
+Bu belgede erişim bilgisi yoktur; `<sunucu>` sunucunun adresidir (ekipte ayrıca paylaşılır, repoya yazılmaz).
+Girişler `root` kullanıcısıyla ve SSH anahtarıyla yapılır, parola kullanılmaz.
 
 Kural: sunucuda `ufw`, güvenlik duvarı ya da port ayarına dokunulmaz; relay `0.0.0.0`'ı dinlemez (relay'in
 `PUT /api/links/{name}` ucu korumasızdır, internete açılmamalı).
 
-## 1. Sunucuda ilk kurulum (bir kez)
+## 1. SSH anahtarı (her makinede bir kez)
+
+Her kişi kendi anahtarını kendi makinesinde üretir; özel anahtar dosyası kimseyle paylaşılmaz, sunucuya yalnız
+açık anahtar (`.pub`) eklenir.
+
+macOS:
 
 ```sh
-ssh <kullanici>@<sunucu>
+ssh-keygen -t ed25519 -N "" -f ~/.ssh/kadem_server
+ssh-copy-id -i ~/.ssh/kadem_server.pub root@<sunucu>      # parolayı bir kez sorar
+ssh -i ~/.ssh/kadem_server -o IdentitiesOnly=yes root@<sunucu> true   # parola sormadan dönmeli
+```
 
-# uv (kullanıcının ~/.local/bin dizinine kurar, sudo gerekmez)
-curl -LsSf https://astral.sh/uv/install.sh | sh
-source ~/.local/bin/env
+Windows (PowerShell; OpenSSH istemcisi Windows 10/11'de yerleşik, `ssh-copy-id` yok):
 
+```powershell
+ssh-keygen -t ed25519 -f $env:USERPROFILE\.ssh\kadem_server     # parola sorusunu boş geçin
+type $env:USERPROFILE\.ssh\kadem_server.pub | ssh root@<sunucu> "cat >> ~/.ssh/authorized_keys"
+ssh -i $env:USERPROFILE\.ssh\kadem_server -o IdentitiesOnly=yes root@<sunucu> true
+```
+
+Sunucu parolası sizde yoksa `kadem_server.pub` dosyasını (yalnız `.pub`) parolası olan ekip arkadaşına verin; o
+kendi makinesinden ekler:
+`ssh -i ~/.ssh/kadem_server -o IdentitiesOnly=yes root@<sunucu> "cat >> ~/.ssh/authorized_keys" < kadem_server.pub`.
+
+Aşağıdaki komutlarda `ssh root@<sunucu>` yazan yerde anahtarı verin:
+`ssh -i ~/.ssh/kadem_server -o IdentitiesOnly=yes root@<sunucu>` (Windows'ta `$env:USERPROFILE\.ssh\kadem_server`).
+
+## 2. Sunucuda ilk kurulum (bir kez)
+
+```sh
+ssh root@<sunucu>
+curl -LsSf https://astral.sh/uv/install.sh | sh     # uv, ~/.local/bin altına
 mkdir -p ~/kadem
 ```
 
-Kod sunucuya GitHub'dan değil, Mac'ten gider: sunucuda GitHub kimliği yoktur. `main`'in temiz kopyası 5. bölümdeki
-komutla gönderilir (ilk kurulumda da aynı komut; servis henüz yoksa sondaki `restart` hata verir, sorun değil).
-Komut `uv sync --no-dev` ile yalnız temel bağımlılıkları kurar; model ekstraları sunucuya kurulmaz.
+Kod sunucuya GitHub'dan değil, Mac'ten gider: sunucuda GitHub kimliği yoktur. `main`'in temiz kopyasını 6. bölümdeki
+komutla gönderin (ilk kurulumda servis henüz olmadığından sondaki `restart` "not found" der, sorun değil). Komut
+`uv sync --no-dev` ile yalnız temel bağımlılıkları kurar; model ekstraları sunucuya kurulmaz.
 
-### Servis (systemd kullanıcı birimi)
-
-`~/.config/systemd/user/kadem-relay.service`:
+Sonra sunucuda servis birimi, `/etc/systemd/system/kadem-relay.service`:
 
 ```ini
 [Unit]
 Description=Kadem relay (127.0.0.1:8800)
 After=network-online.target
+Wants=network-online.target
 
 [Service]
-WorkingDirectory=%h/kadem
+WorkingDirectory=/root/kadem
 Environment=KADEM_RELAY_HOST=127.0.0.1
 Environment=KADEM_RELAY_PORT=8800
-ExecStart=%h/kadem/.venv/bin/python -m kadem.relay
+ExecStart=/root/kadem/.venv/bin/python -m kadem.relay
 Restart=always
 RestartSec=2
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target
 ```
 
 ```sh
-systemctl --user daemon-reload
-systemctl --user enable --now kadem-relay
-sudo loginctl enable-linger <kullanici>   # oturum kapalıyken ve yeniden başlatmada da ayağa kalksın
+systemctl daemon-reload
+systemctl enable --now kadem-relay     # açılışta da kalkar; çökerse 2 sn sonra yeniden başlar
 ```
 
 `KADEM_RELAY_HOST=127.0.0.1` şarttır: relay'in varsayılanı `0.0.0.0`'dır.
@@ -63,25 +81,33 @@ sudo loginctl enable-linger <kullanici>   # oturum kapalıyken ve yeniden başla
 ### Sunucuda doğrulama
 
 ```sh
-systemctl --user status kadem-relay
+systemctl status kadem-relay
 ss -ltn | grep 8800                        # yalnız 127.0.0.1:8800 görünmeli, 0.0.0.0:8800 değil
 curl -s http://127.0.0.1:8800/api/links    # bağlantı ayarları JSON olarak döner
-journalctl --user -u kadem-relay -f        # canlı log
+journalctl -u kadem-relay -f               # canlı log
+cat ~/kadem/REVISION                       # koşan main commit'i
 ```
 
-## 2. Tünel (her makinede, prova ve demo boyunca açık kalır)
+## 3. Tünel (her makinede, prova ve demo boyunca açık kalır)
 
-Mac (Terminal) ve Windows (PowerShell; OpenSSH istemcisi Windows 10/11'de yerleşik) için aynı komut:
+macOS:
 
 ```sh
-ssh -N -L 8800:127.0.0.1:8800 -o ServerAliveInterval=15 -o ExitOnForwardFailure=yes <kullanici>@<sunucu>
+ssh -N -L 8800:127.0.0.1:8800 -o ServerAliveInterval=15 -o ExitOnForwardFailure=yes \
+  -i ~/.ssh/kadem_server -o IdentitiesOnly=yes root@<sunucu>
+```
+
+Windows (PowerShell, tek satır):
+
+```powershell
+ssh -N -L 8800:127.0.0.1:8800 -o ServerAliveInterval=15 -o ExitOnForwardFailure=yes -i $env:USERPROFILE\.ssh\kadem_server -o IdentitiesOnly=yes root@<sunucu>
 ```
 
 - Komut çıktı vermeden bekler; pencere açık kaldıkça tünel açıktır. Kapatmak: Ctrl+C.
 - O makinede yerel bir relay 8800'de koşuyorsa önce onu durdurun; yoksa tünel "Address already in use" ile çıkar.
 - Tünel açıkken relay'in denetim sayfası her iki makinede de `http://127.0.0.1:8800` adresindedir.
 
-## 3. `KADEM_RELAY_URL`
+## 4. `KADEM_RELAY_URL`
 
 Tünel relay'i yerel `127.0.0.1:8800`'e getirdiği için `KADEM_RELAY_URL` varsayılanında kalır:
 `ws://127.0.0.1:8800`. Ayarlamak gerekmez; açıkça vermek isterseniz:
@@ -94,40 +120,41 @@ $env:KADEM_RELAY_URL = "ws://127.0.0.1:8800"        # Windows PowerShell
 Sonra her zamanki gibi: Mac'te `uv run python -m kadem.edge` (arayan, `http://127.0.0.1:8700`), Windows'ta
 `uv run python -m kadem.center` (merkez, `http://127.0.0.1:8900`) ve gerekirse `uv run python -m kadem.loadgen`.
 
-## 4. Servisi yeniden başlatmak
+## 5. Servisi yeniden başlatmak
 
 ```sh
-ssh <kullanici>@<sunucu> 'systemctl --user restart kadem-relay'
+ssh root@<sunucu> 'systemctl restart kadem-relay'
 ```
 
 Relay durumu (bağlantı ayarları, kuyruk) bellekte tutulur; yeniden başlatma onu varsayılana döndürür ve bağlı
 uçları düşürür. Edge ve merkezi yeniden bağlanmaları için yeniden başlatın.
 
-## 5. Sunucuda main'i güncellemek
+## 6. Sunucuda main'i güncellemek
 
 Mac'te, repo kökünde (tek komut):
 
 ```sh
-git fetch origin && REV=$(git rev-parse origin/main) && git archive "$REV" | ssh <kullanici>@<sunucu> \
+git fetch origin && REV=$(git rev-parse origin/main) && git archive "$REV" \
+  | ssh -i ~/.ssh/kadem_server -o IdentitiesOnly=yes root@<sunucu> \
   "cd ~/kadem && find . -mindepth 1 -maxdepth 1 ! -name .venv -exec rm -rf {} + && tar -x && echo $REV > REVISION \
-   && ~/.local/bin/uv sync --no-dev --frozen && systemctl --user restart kadem-relay"
+   && ~/.local/bin/uv sync --no-dev --frozen && systemctl restart kadem-relay"
 ```
 
 - `git archive` yalnız git'teki dosyaları gönderir: `.env`, `recordings/`, `.venv` gibi yerel dosyalar gitmez.
 - Sunucuda `.venv` dışındaki her şey silinip yeniden açılır; `main`'den kaldırılan dosya sunucuda kalmaz.
-- Koşan sürüm: `ssh <kullanici>@<sunucu> cat ~/kadem/REVISION` (gönderilen `origin/main` commit kimliği).
+- Koşan sürüm: `ssh root@<sunucu> cat ~/kadem/REVISION` (gönderilen `origin/main` commit kimliği).
 - Sunucudaki kopya yalnız `main`'dir; orada dosya düzenlenmez.
 
-## 6. Saat kontrolü (her prova öncesi)
+## 7. Saat kontrolü (her prova öncesi)
 
 Edge tek yön gecikmeyi edge saati ile relay saatinin farkından ölçer; saat farkı doğrudan gecikmeye eklenir.
 
 ```sh
-sntp time.apple.com                                   # Mac
-ssh <kullanici>@<sunucu> timedatectl                  # "System clock synchronized: yes" olmalı
+sntp time.apple.com                       # Mac
+ssh root@<sunucu> timedatectl             # "System clock synchronized: yes" olmalı
 ```
 
-## 7. Geri dönüş: relay Mac'te
+## 8. Geri dönüş: relay Mac'te
 
 Ağ 22'yi keserse ya da sunucuya ulaşılamazsa: tünelleri kapatın, Mac'te `uv run python -m kadem.relay` başlatın,
 Windows'ta `KADEM_RELAY_URL=ws://<mac-ip>:8800` verin (iki makine aynı ağda ve birbirini görüyor olmalı; yoksa
