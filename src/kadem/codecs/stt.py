@@ -21,6 +21,8 @@ WHISPER_MLX = "mlx-community/whisper-large-v3-turbo"
 WHISPER_CT2 = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
 LANGUAGE = "tr"
 MIN_SPEECH_S = 0.3
+# Word timings cost Whisper an extra alignment pass; prosody falls back to syllable spans without.
+WORD_TIMESTAMPS = True
 
 # Whisper's Turkish silence hallucinations (subtitle credits, video outros). Contract 5 names
 # "Altyazı"; the others are the same failure and no caller says them to 112.
@@ -67,7 +69,7 @@ class MlxBackend:
             language=LANGUAGE,
             temperature=0.0,
             condition_on_previous_text=False,
-            word_timestamps=True,
+            word_timestamps=WORD_TIMESTAMPS,
         )
         words = [
             Word(w["word"].strip(), float(w["start"]), float(w["end"]))
@@ -98,7 +100,7 @@ class FasterWhisperBackend:
             language=LANGUAGE,
             temperature=0.0,
             condition_on_previous_text=False,
-            word_timestamps=True,
+            word_timestamps=WORD_TIMESTAMPS,
             vad_filter=False,  # we already trimmed
         )
         text_parts: list[str] = []

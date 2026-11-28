@@ -199,6 +199,10 @@ def install_hooks(log: EventLog) -> None:
 def run_gateway(events: Path, argv: list[str]) -> None:
     name = argv[argv.index("--name") + 1]
     install_hooks(EventLog(events, name))
+    if wt := os.environ.get("KADEM_BENCH_WORD_TIMESTAMPS"):
+        from kadem.codecs import stt
+
+        stt.WORD_TIMESTAMPS = wt == "on"
     from kadem.gateway.__main__ import main
 
     main(argv)
@@ -333,6 +337,8 @@ def run(args: argparse.Namespace) -> None:
     phones = {g: build_phone(plan[g], clips, total) for g in "ab"}
 
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    if args.word_timestamps:
+        env["KADEM_BENCH_WORD_TIMESTAMPS"] = args.word_timestamps
     procs: list[subprocess.Popen[bytes]] = []
     burners: list[mp.Process] = []
     try:
@@ -401,6 +407,7 @@ def run(args: argparse.Namespace) -> None:
     meta = {
         "scenario": args.scenario,
         "stress": args.stress,
+        "word_timestamps": args.word_timestamps or "default",
         "load_start": load,
         "load_end": load_end,
         "speech_s": [round(c[1], 2) for c in clips],
@@ -447,7 +454,8 @@ def report(meta: dict[str, Any], rows: list[dict[str, Any]]) -> str:
     names = [s[0] for s in STAGES]
     head = "| yön | # | " + " | ".join(names) + " | toplam |"
     lines = [
-        f"Senaryo `{meta['scenario']}`, stres {meta['stress']}, yük ortalaması "
+        f"Senaryo `{meta['scenario']}`, stres {meta['stress']}, "
+        f"word_timestamps {meta['word_timestamps']}, yük ortalaması "
         f"{meta['load_start'][0]:.1f} -> {meta['load_end'][0]:.1f}, cümle konuşma süreleri "
         f"{meta['speech_s']} s",
         "",
@@ -481,6 +489,9 @@ def main() -> None:
     r.add_argument("--scenario", choices=sorted(SCENARIOS), default="alternate")
     r.add_argument("--stress", type=int, default=0, help="busy CPU processes during the call")
     r.add_argument("--out", type=Path, default=Path("recordings/bench_tier3"))
+    r.add_argument(
+        "--word-timestamps", choices=("on", "off"), help="override stt.WORD_TIMESTAMPS for the run"
+    )
     g = sub.add_parser("gateway")
     g.add_argument("--events", type=Path, required=True)
     g.add_argument("argv", nargs=argparse.REMAINDER)
