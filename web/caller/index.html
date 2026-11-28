@@ -187,7 +187,7 @@
     <div class="readout">
       <div><div class="v num" id="mLink">–</div><div class="k">hat</div></div>
       <div><div class="v num" id="mGood">–</div><div class="k">iletilen</div></div>
-      <div><div class="v num" id="mDelay">–</div><div class="k">tek yön gecikme</div></div>
+      <div><div class="v num" id="mDelay">–</div><div class="k">ek gecikme</div></div>
       <div><div class="v num" id="mLoss">–</div><div class="k">kayıp</div></div>
     </div>
   </section>
@@ -442,10 +442,10 @@
       g.beginPath(); g.moveTo(L, y(k) + 0.5); g.lineTo(w - R, y(k) + 0.5); g.stroke();
       g.fillText(label, 2, y(k) + 4);
     }
+    const refs = [[6, "K1 6"], [1.1, "K2 1,1"]];
     g.setLineDash([2, 4]);
-    for (const [k, label] of [[6, "K1 6"], [1.1, "K2 1,1"]]) {
+    for (const [k] of refs) {
       g.beginPath(); g.moveTo(L, y(k) + 0.5); g.lineTo(w - R, y(k) + 0.5); g.stroke();
-      g.fillText(label, w - R - g.measureText(label).width, y(k) - 3);
     }
     g.setLineDash([]);
     for (const tier of [1, 2, 3]) {
@@ -471,6 +471,12 @@
     };
     line("good", y, c("--accent"), 2, false);
     line("tier", laneY, c("--ink"), 2.5, true);
+    // tier reference labels last, on a plate, so the goodput line never runs through them
+    for (const [k, label] of refs) {
+      const tw = g.measureText(label).width, lx = w - R - tw - 3, ly = y(k);
+      g.fillStyle = c("--panel"); g.fillRect(lx - 3, ly - 7, tw + 6, 14);
+      g.fillStyle = c("--muted"); g.fillText(label, lx, ly + 4);
+    }
   }
 
   setInterval(sampleGraph, 250);

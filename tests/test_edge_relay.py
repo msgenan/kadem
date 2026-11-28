@@ -489,7 +489,7 @@ async def test_hangup_waits_until_the_relay_settled_every_frame(relay: FakeRelay
 
 # --- measurement and automatic tiers (#15) ---------------------------------------------------
 
-QUICK = SelectConfig(settle_ms=0, min_frames=3, up_hold_ms=60_000)
+QUICK = SelectConfig(settle_ms=0, min_frames=3, tail_lost_bad=3, up_hold_ms=60_000)
 
 
 def auto_session(relay: FakeRelay) -> tuple[Browser, EdgeSession]:
@@ -514,7 +514,8 @@ async def test_status_carries_the_measurement_and_monitor(relay: FakeRelay) -> N
     await speak(edge, 0.6)
     await until(lambda: page.last["meas"].get("delivered", 0) >= 10)
     meas = page.last["meas"]
-    assert meas["delay_ms"] == 90 and meas["loss_pct"] == 0  # t_deliver - t_send
+    # t_deliver - t_send is always 90 here: over the call's lowest that is no queue at all
+    assert meas["delay_ms"] == 0 and meas["loss_pct"] == 0
     assert page.last["monitor"] == f"{relay.url}/ws/monitor" and page.last["link"] == "main"
     assert page.last["auto"] is True
     await edge.close()

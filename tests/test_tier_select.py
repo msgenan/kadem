@@ -29,8 +29,22 @@ def test_goodput_loss_and_one_way_delay() -> None:
     assert s.frames == 4 and s.delivered == 3
     assert s.loss == pytest.approx(0.25)
     assert s.goodput_kbps == pytest.approx(150 * 8 / 1000)
-    assert s.delay_ms == 100  # median of 80, 100, 120: t_deliver - t_send, not a round trip
+    # t_deliver - t_send (not a round trip) is 80, 100, 120: median 100 over the lowest, 80
+    assert s.delay_ms == 20
     assert s.trend_ms == pytest.approx(120 - 80)
+    assert (s.tail_frames, s.tail_lost) == (4, 1)
+
+
+@pytest.mark.parametrize("offset_ms", [-5000, 0, 5000])
+def test_delay_is_relative_so_a_clock_offset_cancels(offset_ms: int) -> None:
+    # t_send is the edge's clock, t_deliver the relay's: the offset is in every raw delay.
+    m = LinkMeter()
+    for seq, (t_send, delay) in enumerate([(0, 90), (100, 80), (200, 700), (300, 900)]):
+        m.sent(seq, t_send, 40)
+        m.acked(seq, True, t_send + delay + offset_ms, now_ms=t_send + delay)
+    s = m.sample(1300)
+    assert s.delay_ms == pytest.approx((90 + 700) / 2 - 80)
+    assert s.trend_ms == pytest.approx((700 + 900) / 2 - (90 + 80) / 2)
 
 
 def test_missing_ack_is_lost_after_the_timeout() -> None:
@@ -56,25 +70,28 @@ def test_window_and_since_filter() -> None:
 
 
 def test_verdict_bands() -> None:
-    def s(loss: float = 0.0, delay: float | None = 100.0, trend: float | None = 0.0) -> Sample:
-        return Sample(
-            frames=10, delivered=round(10 * (1 - loss)), loss=loss, delay_ms=delay, trend_ms=trend
-        )
+    def s(lost: int = 0, delay: float | None = 100.0, trend: float | None = 0.0) -> Sample:
+        return Sample(frames=10, delivered=10, delay_ms=delay, trend_ms=trend, tail_frames=100,
+                      tail_lost=lost)  # fmt: skip
 
     assert verdict(Sample(frames=2), CFG) == "unknown"
     assert verdict(s(), CFG) == "good"
-    assert verdict(s(loss=0.3), CFG) == "bad"
-    assert verdict(Sample(frames=4, delivered=2, loss=0.5, delay_ms=90), CFG) == "ok"  # 2 drops
+    assert verdict(s(lost=15), CFG) == "good"  # 15 % random loss: climbing is fine
+    assert verdict(s(lost=20), CFG) == "ok"  # 20 %: stay where you are
+    assert verdict(s(lost=30), CFG) == "bad"  # 30 %
+    assert verdict(Sample(frames=4, delivered=2, loss=0.5, tail_frames=4, tail_lost=2), CFG) == "ok"
+    assert verdict(Sample(tail_frames=30, tail_lost=30), CFG) == "bad"  # outage: no acks at all
     assert verdict(s(delay=900), CFG) == "bad"
     assert verdict(s(delay=900, trend=-200), CFG) == "ok"  # queue draining after a step down
-    assert verdict(s(loss=0.08), CFG) == "ok"
+    one = Sample(frames=3, delivered=1, loss=2 / 3, delay_ms=900, tail_frames=3, tail_lost=2)
+    assert verdict(one, CFG) == "ok"  # one delivery: building or draining is unknown
     assert verdict(s(delay=450), CFG) == "ok"
 
 
 # --- selector alone ------------------------------------------------------------------------
 
-BAD = Sample(frames=10, delivered=5, loss=0.5)
-GOOD = Sample(frames=10, delivered=10, delay_ms=90, trend_ms=0)
+BAD = Sample(frames=30, delivered=0, loss=1.0, tail_frames=30, tail_lost=30)
+GOOD = Sample(frames=10, delivered=10, delay_ms=90, trend_ms=0, tail_frames=100)
 SILENT = Sample()
 
 
@@ -123,7 +140,7 @@ def test_premature_up_step_doubles_the_hold() -> None:
 
 def test_middle_band_resets_the_up_timer() -> None:
     sel = TierSelector(2, now_ms=0)
-    middling = Sample(frames=10, delivered=9, loss=0.08, delay_ms=100, trend_ms=0)
+    middling = Sample(frames=10, delivered=10, delay_ms=400, trend_ms=0, tail_frames=100)
     assert sel.decide(middling, CFG.up_hold_ms) is None
     assert sel.decide(GOOD, CFG.up_hold_ms + 100) is None
     assert sel.decide(GOOD, 2 * CFG.up_hold_ms) == 1
@@ -148,7 +165,10 @@ class Call:
     """One caller on a relay link: frames at the tier's rate, acks at the link's outcome time,
     admission on every tier change, the selector asked four times a second."""
 
-    def __init__(self, kbps: float = 64.0, loss_pct: float = 0.0, seed: int = 7) -> None:
+    def __init__(
+        self, kbps: float = 64.0, loss_pct: float = 0.0, seed: int = 7, offset_ms: int = 0
+    ) -> None:
+        self.offset_ms = offset_ms  # relay clock minus edge clock, in every t_deliver_ms
         self.link = Link(LinkConfig(link_kbps=kbps, loss_pct=loss_pct), random.Random(seed))
         assert self.link.try_reserve("c", 1)
         self.meter = LinkMeter()
@@ -181,7 +201,7 @@ class Call:
             self.now += TICK_MS
             while self.acks and self.acks[0][0] <= self.now:
                 t_ms, seq, delivered = heapq.heappop(self.acks)
-                self.meter.acked(seq, delivered, t_ms, self.now)
+                self.meter.acked(seq, delivered, t_ms + self.offset_ms, self.now)
             if self.tier in AUDIO and self.now >= self.next_audio:
                 every, nbytes = AUDIO[self.tier]
                 self._send(nbytes)
@@ -255,11 +275,35 @@ def test_lossy_link_backs_off_its_up_probes() -> None:
     assert gaps[-1] >= CFG.up_hold_max_ms
 
 
-@pytest.mark.xfail(reason="#49 review: 10 % random loss flaps 1/2/3 (tier 3 probes blind)")
+@pytest.mark.parametrize("loss_pct", [8.0, 10.0, 15.0])
 @pytest.mark.parametrize("seed", [0, 1, 2])
-def test_random_loss_inside_the_band_does_not_flap(seed: int) -> None:
-    # 10 % loss sits between loss_good (3 %) and loss_bad (20 %) and the link has room for tier 1.
-    # Stepping down does not reduce random loss, so the call should settle instead of cycling.
-    call = Call(kbps=64.0, loss_pct=10.0, seed=seed)
+def test_random_loss_inside_the_band_does_not_flap(loss_pct: float, seed: int) -> None:
+    # Moderate loss on a link with room for tier 1. Stepping down does not reduce random loss,
+    # so the call should settle instead of cycling.
+    call = Call(kbps=64.0, loss_pct=loss_pct, seed=seed)
     call.run(180_000)
     assert len(call.changes) <= 4
+
+
+def narrow_and_restore(call: Call) -> list[int]:
+    call.run(5000)
+    call.set_kbps(3.0)
+    call.run(30_000)
+    call.set_kbps(0.8)
+    call.run(50_000)
+    call.set_kbps(64.0)
+    call.run(120_000)
+    return [tier for _, tier in call.changes]
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_lossy_link_still_steps_with_the_width_and_climbs_back(seed: int) -> None:
+    call = Call(loss_pct=10.0, seed=seed)
+    assert narrow_and_restore(call) == [2, 3, 2, 1]
+
+
+@pytest.mark.parametrize("offset_ms", [-5000, 5000])
+def test_clock_offset_between_edge_and_relay_changes_nothing(offset_ms: int) -> None:
+    same_clock, skewed = Call(), Call(offset_ms=offset_ms)
+    assert narrow_and_restore(skewed) == narrow_and_restore(same_clock) == [2, 3, 2, 1]
+    assert skewed.changes == same_clock.changes
