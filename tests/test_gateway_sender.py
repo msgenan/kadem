@@ -629,6 +629,76 @@ async def test_relay_gone_at_hangup_still_ends_the_leg(relay: MemoryRelay) -> No
     r.pump.cancel()
 
 
+@dataclass
+class HeldAckRelay(MemoryRelay):
+    """Holds frame acks while `hold` is set, like a relay whose link queue is still draining."""
+
+    hold: bool = False
+    held: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+
+    async def send(self, msg: dict[str, Any]) -> None:
+        if not (self.hold and msg["type"] == "frame"):
+            return await super().send(msg)
+        self.received.append(msg)
+        ack = {"type": "ack", "call_id": msg["call_id"], "seq": msg["seq"], "delivered": True}
+        self.held.append({**ack, "t_deliver_ms": msg["t_send_ms"] + 90})
+
+    async def release(self) -> None:
+        for ack in self.held:
+            await self.replies.put(ack)
+        self.held.clear()
+
+
+async def test_hangup_waits_for_the_acks_of_tier1_frames_in_flight() -> None:
+    """#176: tier 1 always has frames in flight; a normal hangup still lets them arrive."""
+    relay = HeldAckRelay()
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    relay.hold = True
+    await say(r.leg, silence(0.5))  # silence leaves too in tier 1; no acks yet
+    assert relay.held
+    closing = asyncio.create_task(r.leg.close())
+    await asyncio.sleep(0.2)
+    assert not closing.done() and relay.of_type("hangup") == []
+    await relay.release()
+    await asyncio.wait_for(closing, 1.0)
+    assert len(relay.of_type("hangup")) == 1
+    r.pump.cancel()
+
+
+async def test_hangup_after_the_relay_is_lost_does_not_wait_for_acks() -> None:
+    relay = HeldAckRelay()
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    relay.hold = True
+    await say(r.leg, silence(0.5))
+    r.leg.relay_up = False  # the gateway saw the relay connection go
+    start = time.monotonic()
+    await r.leg.close()
+    assert time.monotonic() - start < sender_mod.ACK_DRAIN_S / 3 and r.leg.done.is_set()
+    r.pump.cancel()
+
+
+async def test_step_up_from_tier2_sends_all_the_time_again(relay: MemoryRelay) -> None:
+    """#176: gating starts on a step down 1 -> 2 and ends on a step up 2 -> 1."""
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+    await say(r.leg, speech(0.6))
+    await until(lambda: r.leg.tier == 2)
+    relay.drop = False
+    await say(r.leg, silence(1.0))
+    sent = len(relay.frames("audio"))
+    await say(r.leg, silence(0.6))
+    assert len(relay.frames("audio")) == sent  # tier 2: silence sends nothing
+    assert await r.leg._change_tier(1)  # pyright: ignore[reportPrivateUsage]
+    await until(lambda: r.leg.tier == 1)
+    await say(r.leg, silence(0.6))
+    tier1 = relay.frames("audio")[sent:]
+    assert len(tier1) == 10 and all(f["tier"] == 1 for f in tier1)  # 0.6 s in 60 ms frames
+    await r.close()
+
+
 # --- binary frames (contract 4.3, #105) ----------------------------------------------------------
 
 
