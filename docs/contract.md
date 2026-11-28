@@ -349,6 +349,8 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
 - `live:true` marks the stage pair. A leg with `live:false` or without `pair` (load generator) is counted and
   sunk by the receiving gateway, never rung through to a phone.
 - Admission (4.2) is unchanged and per direction, because each leg reserves on its sender's link.
+- A gateway never sends a phone number to the relay or to its logs; where an id is needed it uses only a masked id
+  (for example the last two digits).
 
 ### 8.4 Media and text in a pair
 - **Tiers 1 and 2 send audio only while the caller speaks** (owner decision K3): a streaming VAD on the phone leg

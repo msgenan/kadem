@@ -60,10 +60,12 @@ paralel başlar. Santral yetişmezse: iki sahte telefon + panel. Geçit yetişme
   IP'sine** (erişim listesi); dışarı arama kapalı, dahili şifreleri güçlü. JsSIP yolu yedek.
 - K2 ikinci telefon: **ikisi de arar**, geçit iki aramayı eşleştirir; dış arama yok.
 - K3 kademe 1-2 sesi: **yalnız konuşurken** (VAD), karşıda hafif arka plan sesi.
-- K4 kartlar: **lider + yönetici yeniden açılır**, yazar ve testçiler Opus; Salih G13 ve G9.
+- K4 kartlar: **lider + yönetici yeniden açılır**, yazar ve testçiler Opus (akşam kararıyla güncellendi); Salih G13 ve G9.
 
 ## Sahip kararları (28 Kas, akşam)
 - Geçit B Salih'in Windows'u. G9 panel Salih'te.
+- 112 yeni demodan ve geçit kodundan çıktı (19:56); merkez/112 paneli ve olay özeti yalnız yedek uygulama demosunda.
+- Kota: kritik yol (G6, G7, G8) ve görsel iş Opus; testçiler ve mekanik işler Sonnet; aynı anda en çok 3 kart.
 
 ## Sahne planı
 1. **İki yönlü görüşme ve canlı daraltma**: kademe 1 -> 2 -> 3 -> 2 -> 1.
