@@ -107,7 +107,7 @@ def test_lagging_tier_shows_queue_and_loss() -> None:
 
 
 def test_manual_hold_overrides_the_scenario() -> None:
-    stats = stats_at(0, manual={"a-b": 0.5})
+    stats = stats_at(0, manual={"a-b": {"link_kbps": 0.5}})
     assert stats["links"]["a-b"]["link_kbps"] == 0.5
     assert stats["peers"]["gw-a"]["legs"][0]["tier"] == 3
     assert stats["links"]["b-a"]["link_kbps"] == scenario_kbps(0, "b-a")
@@ -130,3 +130,33 @@ def test_app_serves_page_stream_and_link_control() -> None:
         with client.websocket_connect("/ws/monitor") as ws:
             assert ws.receive_json()["links"]["b-a"]["fits"]["g711"] == 0
         assert client.put("/api/links/x-y", json={"link_kbps": 1}).status_code == 404
+
+
+def test_preset_values_reach_the_link_and_the_tier() -> None:
+    # dashboard presets: Yoğun 8 kbps keeps tier 1, Daralmış 1.5 tier 2, Afet 0.4 tier 3
+    for kbps, tier in ((64, 1), (8, 1), (1.5, 2), (0.4, 3)):
+        stats = stats_at(0, manual={"a-b": {"link_kbps": kbps, "latency_ms": 300, "loss_pct": 2}})
+        assert stats["peers"]["gw-a"]["legs"][0]["tier"] == tier
+        link = stats["links"]["a-b"]
+        assert (link["latency_ms"], link["loss_pct"]) == (300, 2)
+    settled = stats_at(0.5, manual={"a-b": {"link_kbps": 64, "latency_ms": 600}})["links"]["a-b"][
+        "window"
+    ]
+    assert settled["delay_ms_p50"] >= 600
+
+
+def test_kopuk_preset_delivers_nothing() -> None:
+    window = stats_at(0.5, manual={"a-b": {"link_kbps": 0.01, "loss_pct": 100}})["links"]["a-b"][
+        "window"
+    ]
+    assert window["delivered"] == 0
+    assert window["tx_kbps"] == 0
+    assert window["delay_ms_p50"] is None
+
+
+def test_put_link_accepts_latency_and_loss() -> None:
+    with TestClient(create_app()) as client:
+        body = {"link_kbps": 1.5, "latency_ms": 300, "loss_pct": 2}
+        link = client.put("/api/links/a-b", json=body).json()
+        assert (link["link_kbps"], link["latency_ms"], link["loss_pct"]) == (1.5, 300, 2)
+        assert client.put("/api/links/a-b", json={"loss_pct": 101}).status_code == 422

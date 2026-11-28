@@ -19,6 +19,25 @@ const HISTORY_MS = 60_000;
 // Chart y axis: log kbps. Tier bands follow admission (0.9 × link ≥ tier rate).
 const Y_MIN = 0.2, Y_MAX = 80, T1_FLOOR = 6 / 0.9, T2_FLOOR = 1.1 / 0.9;
 const SLIDER_MIN = 0.2, SLIDER_MAX = 128;
+// Network presets, like DevTools throttling but on the relay link (PUT /api/links/{dir}, contract 4.4).
+// Normal keeps the relay's default 80 ms latency, as scripts/stage_link.py does. Kopuk: link_kbps must stay
+// above 0, so it is the smallest rate with 100 % loss.
+const PRESETS = [
+  { id: "normal", name: "Normal hat", link_kbps: 64, latency_ms: 80, loss_pct: 0 },
+  { id: "yogun", name: "Yoğun", link_kbps: 8, latency_ms: 150, loss_pct: 1 },
+  { id: "daralmis", name: "Daralmış", link_kbps: 1.5, latency_ms: 300, loss_pct: 2 },
+  { id: "afet", name: "Afet", link_kbps: 0.4, latency_ms: 600, loss_pct: 5 },
+  { id: "kopuk", name: "Kopuk", link_kbps: 0.01, latency_ms: 600, loss_pct: 100 },
+];
+// Tier a link admits on its own (admission: 0.9 × link ≥ tier rate), the same rule as the relay.
+function expectedTier(p) {
+  if (p.loss_pct >= 100) return null;
+  return 0.9 * p.link_kbps >= 6 ? 1 : 0.9 * p.link_kbps >= 1.1 ? 2 : 3;
+}
+function presetHint(p) {
+  const t = expectedTier(p);
+  return t === null ? "hiçbir şey geçmez" : `kademe ${t} beklenir`;
+}
 
 const ICONS = { // Lucide (ISC), inlined so the page runs offline
   loader: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
@@ -94,7 +113,28 @@ const cols = DIRS.map((d) => {
     q(".ctl-val").textContent = t;
     range.setAttribute("aria-valuetext", t);
   });
-  range.addEventListener("change", () => { col.dragging = false; putLink(d.dir, fromSlider(range.value)); });
+  range.addEventListener("change", () => {
+    col.dragging = false;
+    selectPreset(col, null); // a hand-set rate is no preset any more
+    putLink(d.dir, { link_kbps: fromSlider(range.value) });
+  });
+  const group = q(".presets");
+  group.setAttribute("aria-label", d.name + " için hazır hat ayarları");
+  for (const p of PRESETS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "preset";
+    b.dataset.id = p.id;
+    b.setAttribute("aria-pressed", "false");
+    b.innerHTML = `<span class="pn">${p.name}</span><span class="ph">${presetHint(p)}</span>`;
+    b.title = `${fmtKbps(p.link_kbps)} kbps, ${p.latency_ms} ms, %${p.loss_pct} kayıp`;
+    b.addEventListener("click", () => {
+      selectPreset(col, p.id);
+      const { link_kbps, latency_ms, loss_pct } = p;
+      putLink(d.dir, { link_kbps, latency_ms, loss_pct });
+    });
+    group.appendChild(b);
+  }
   return col;
 });
 
@@ -103,10 +143,15 @@ function fromSlider(v) {
   const k = SLIDER_MIN * Math.pow(SLIDER_MAX / SLIDER_MIN, v / 1000);
   return k >= 10 ? Math.round(k) : Math.round(k * 10) / 10;
 }
-async function putLink(dir, kbps) {
+function selectPreset(col, id) {
+  col.preset = id;
+  col.q(".presets").querySelectorAll(".preset").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === id)));
+}
+
+async function putLink(dir, fields) {
   try {
     const r = await fetch(`${API_BASE}/api/links/${encodeURIComponent(dir)}`, {
-      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ link_kbps: kbps }),
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(fields),
     });
     if (!r.ok) throw new Error(String(r.status));
   } catch (e) {

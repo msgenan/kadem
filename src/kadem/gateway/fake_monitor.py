@@ -3,7 +3,7 @@
 It serves `web/relay/dashboard.html` and a `WS /ws/monitor` that pushes the v2 `/api/stats` shape
 (contract 4.4 `window`, `fits`, `peers`; 4.5 `metrics`) 4 times a second for links `a-b` and `b-a`.
 A fixed scenario narrows each direction and opens it again, so the tiers step 1 -> 2 -> 3 -> 2 -> 1.
-`PUT /api/links/{name}` with `link_kbps` holds that direction at a manual rate, as on the relay.
+`PUT /api/links/{name}` (`link_kbps`, `latency_ms`, `loss_pct`) pins a direction, as on the relay.
 
     uv run python -m kadem.gateway.fake_monitor            # http://127.0.0.1:8650/dashboard
 
@@ -24,7 +24,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 WEB_DIR = Path(__file__).resolve().parents[3] / "web" / "relay"
 DASHBOARD_FILES = ("dashboard.css", "dashboard.js", "tokens.css")
@@ -93,17 +93,27 @@ def _tier_rate(tier: int) -> float:
     return PAYLOAD_BYTES[tier] * 8 / FRAME_MS[tier]
 
 
-def _window(tier: int, link_kbps: float, t_s: float) -> dict[str, Any]:
-    """What the link carried over the last 2 s for a call on `tier` (contract 4.4 `window`)."""
+def _window(
+    tier: int,
+    link_kbps: float,
+    t_s: float,
+    latency_ms: float = LATENCY_MS,
+    link_loss_pct: float = 0.0,
+) -> dict[str, Any]:
+    """What the link carried over the last 2 s for a call on `tier` (contract 4.4 `window`).
+
+    `link_loss_pct` is the link's own random loss (4.4), applied after the queue drops.
+    """
     offered = _tier_rate(tier)
     over = offered / link_kbps if link_kbps > 0 else math.inf
     wobble = (math.sin(t_s * 2.1) + 1) / 2  # 0..1, keeps the figures alive
     if over <= 0.9:
         loss = 0.0
-        delay = LATENCY_MS + 4 + 10 * wobble
+        delay = latency_ms + 4 + 10 * wobble
     else:  # tier selection has not caught up yet: the queue fills, then frames drop
         loss = min(95.0, (1 - 1 / over) * 100)
-        delay = LATENCY_MS + QUEUE_MS_MAX * min(1.0, over / 4)
+        delay = latency_ms + QUEUE_MS_MAX * min(1.0, over / 4)
+    loss = 100 - (100 - loss) * (100 - link_loss_pct) / 100
     payload: int | None = PAYLOAD_BYTES[tier] + (round(4 * wobble) if tier == 1 else 0)
     if tier < 3:
         frames = round(2000 / FRAME_MS[tier])
@@ -129,16 +139,23 @@ def _window(tier: int, link_kbps: float, t_s: float) -> dict[str, Any]:
     }
 
 
-def direction_stats(direction: str, t_s: float, link_kbps: float, tier: int) -> dict[str, Any]:
-    window = _window(tier, link_kbps, t_s)
+def direction_stats(
+    direction: str,
+    t_s: float,
+    link_kbps: float,
+    tier: int,
+    latency_ms: float = LATENCY_MS,
+    loss_pct: float = 0.0,
+) -> dict[str, Any]:
+    window = _window(tier, link_kbps, t_s, latency_ms, loss_pct)
     window["by_tier"] = {str(tier): dict(window)} if window["frames"] else {}
     reserved = TIER_KBPS.get(tier, 0.0)
     src, dst = direction.split("-")
     call_id = f"gw-{src}-1"
     return {
         "link_kbps": link_kbps,
-        "latency_ms": LATENCY_MS,
-        "loss_pct": 0,
+        "latency_ms": latency_ms,
+        "loss_pct": loss_pct,
         "queue_ms_max": QUEUE_MS_MAX,
         "overhead_bytes": 0,
         "reserved_kbps": reserved,
@@ -181,17 +198,24 @@ def metrics_leg(direction: str, tier: int, window: Mapping[str, Any]) -> dict[st
     }
 
 
-def stats_at(t_s: float, manual: Mapping[str, float] | None = None) -> dict[str, Any]:
-    """The `/ws/monitor` message at scenario second `t_s`; `manual` pins directions to a kbps."""
+def stats_at(t_s: float, manual: Mapping[str, Mapping[str, float]] | None = None) -> dict[str, Any]:
+    """The `/ws/monitor` message at scenario second `t_s`.
+
+    `manual` pins directions: `{"a-b": {"link_kbps", "latency_ms", "loss_pct"}}` (any subset).
+    """
     manual = manual or {}
     links: dict[str, Any] = {}
     peers: dict[str, Any] = {}
     for direction in PHASE_S:
-        if direction in manual:
-            kbps, tier = manual[direction], best_tier(manual[direction])
+        pin = manual.get(direction, {})
+        if "link_kbps" in pin:
+            kbps = pin["link_kbps"]
+            tier = best_tier(kbps)
         else:
             kbps, tier = scenario_kbps(t_s, direction), scenario_tier(t_s, direction)
-        links[direction] = direction_stats(direction, t_s, kbps, tier)
+        latency = pin.get("latency_ms", LATENCY_MS)
+        loss = pin.get("loss_pct", 0.0)
+        links[direction] = direction_stats(direction, t_s, kbps, tier, latency, loss)
         peer = f"gw-{direction[0]}"
         leg = metrics_leg(direction, tier, links[direction]["window"])
         peers[peer] = {"type": "metrics", "t_ms": round(t_s * 1000), "legs": [leg]}
@@ -205,12 +229,14 @@ def empty_stats(t_s: float) -> dict[str, Any]:
 
 class LinkUpdate(BaseModel):
     link_kbps: float | None = None
+    latency_ms: float | None = Field(default=None, ge=0)
+    loss_pct: float | None = Field(default=None, ge=0, le=100)
 
 
 def create_app(start_s: float = 0.0) -> FastAPI:
     app = FastAPI(title="Kadem fake monitor")
     t0 = time.monotonic() - start_s
-    manual: dict[str, float] = {}
+    manual: dict[str, dict[str, float]] = {}
     dropped: list[bool] = []
 
     def now_s() -> float:
@@ -230,10 +256,10 @@ def create_app(start_s: float = 0.0) -> FastAPI:
     async def put_link(name: str, update: LinkUpdate) -> dict[str, Any]:
         if name not in PHASE_S:
             raise HTTPException(404)
-        if update.link_kbps is None or update.link_kbps <= 0:
+        if update.link_kbps is not None and update.link_kbps <= 0:
             manual.pop(name, None)  # back to the scenario
         else:
-            manual[name] = update.link_kbps
+            manual.setdefault(name, {}).update(update.model_dump(exclude_none=True))
         return stats_at(now_s(), manual)["links"][name]
 
     @app.post("/api/scenario")

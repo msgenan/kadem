@@ -37,7 +37,7 @@ header.top {
 
 /* ---------------------------------------------------------------- two directions */
 main.dirs { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.dir { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--s5); padding: var(--s5) var(--s8) var(--s4); transition: opacity var(--d-mid) var(--ease); }
+.dir { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--s4); padding: var(--s4) var(--s8) var(--s3); transition: opacity var(--d-mid) var(--ease); }
 .dir + .dir { border-left: 1px solid var(--line-strong); }
 /* stale: dim the pictures, not the text, so every text role keeps 4.5:1 */
 body.stale .plate, body.stale .chart, body.stale .slots { opacity: 0.5; }
@@ -116,18 +116,18 @@ h3 { font-size: var(--t-md); font-weight: 500; color: var(--text-2); }
 .fig dd.bad { color: var(--danger); }
 
 /* calls that fit: one square per call, the same square everywhere, so 0 vs 1 vs 9 is counted, not read */
-.fits { flex: none; display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: var(--s4) var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
+.fits { flex: none; display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: var(--s3) var(--s5); padding-top: var(--s3); border-top: 1px solid var(--line); }
 .fits h3 { grid-column: 1 / -1; font-size: var(--t-lg); color: var(--text); }
 .fit-row { display: contents; }
 .fit-name { font-size: var(--t-xl); font-weight: 500; line-height: 1.1; color: var(--text-2); }
 .fit-name small { display: block; font-size: var(--t-md); font-weight: 400; color: var(--muted); }
 .fit-val { display: flex; align-items: center; gap: var(--s5); min-width: 0; }
-.slots { display: flex; align-items: center; gap: var(--s2); min-height: 40px; }
-.slot { flex: none; width: 20px; height: 40px; border-radius: var(--r-sm); background: var(--muted); }
+.slots { display: flex; align-items: center; gap: var(--s2); min-height: 32px; }
+.slot { flex: none; width: 16px; height: 32px; border-radius: var(--r-sm); background: var(--muted); }
 .slot.empty { background: none; border: 2px dashed var(--muted); }
 .slots .more { margin-left: var(--s2); font-size: var(--t-lg); color: var(--text-2); }
 .fit-row b {
-  display: flex; align-items: center; height: 48px;
+  display: flex; align-items: center; height: 40px;
   font-family: var(--font-fig); font-size: var(--t-2xl); font-weight: 500; line-height: 1; white-space: nowrap; color: var(--text-2);
 }
 .fit-row.unset b { color: var(--muted); font-weight: 400; }
@@ -136,10 +136,24 @@ h3 { font-size: var(--t-md); font-weight: 500; color: var(--text-2); }
 .fit-row.kadem .slot { background: var(--accent); }
 .fit-row.kadem b { font-size: var(--t-3xl); font-weight: 600; color: var(--accent); }
 .fit-row.kadem.unset b { font-size: var(--t-2xl); font-weight: 400; color: var(--muted); }
-.fit-more { grid-column: 2; min-height: 28px; font-size: var(--t-md); color: var(--muted); }
+.fit-more { grid-column: 2; min-height: 24px; font-size: var(--t-md); color: var(--muted); }
 
 /* operator control: quiet, below everything */
-.ctl { flex: none; display: flex; align-items: center; gap: var(--s4); color: var(--muted); font-size: var(--t-sm); }
+.ctl { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); color: var(--muted); font-size: var(--t-sm); }
+/* network presets: one segmented group, the pressed one carries the accent */
+.presets { flex: 1 0 100%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s2); }
+.preset {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: var(--s2) var(--s3);
+  font: inherit; text-align: left; color: var(--text); background: var(--raised); cursor: pointer;
+  border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  transition: background-color var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease), color var(--d-fast) var(--ease);
+}
+.preset:hover { border-color: var(--muted); }
+.preset:active { transform: scale(0.98); }
+.preset .pn { font-size: var(--t-md); font-weight: 500; line-height: 1.2; }
+.preset .ph { font-size: var(--t-sm); color: var(--muted); }
+.preset[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--ink-on-color); }
+.preset[aria-pressed="true"] .ph { color: var(--ink-on-color); }
 .ctl-range { flex: 1; accent-color: var(--accent); height: 24px; }
 .ctl-val { min-width: 8ch; text-align: right; color: var(--text-2); }
 
