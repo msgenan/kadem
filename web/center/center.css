@@ -138,3 +138,10 @@ ol.incidents .text { font-size: .88rem; color: var(--muted); margin-top: .25rem;
 }
 .empty[hidden] { display: none; }
 .footnote { font-size: .78rem; color: var(--muted); padding: 0 1.2rem .6rem; }
+
+/* short windows (laptop browser, docked pane): let the page scroll instead of squeezing the list */
+@media (max-height: 860px) {
+  body { height: auto; min-height: 100vh; overflow: auto; }
+  main.sides { grid-template-rows: auto; }
+  ol.incidents { flex: none; max-height: 60vh; }
+}

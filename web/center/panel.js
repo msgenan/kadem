@@ -53,6 +53,12 @@
     tiles.on("tileerror", () => { failed++; if (!loaded && failed >= 2) goOffline(side, tiles); });
     tiles.addTo(map);
     side.map = map;
+    // Leaflet measures its box once; when the page opens hidden or the window resizes, measure
+    // again and refit, otherwise the fit is computed for a 0-px map and shows the whole world.
+    new ResizeObserver(() => {
+      map.invalidateSize();
+      if (!side.userMoved) { side.fitted = 0; renderMap(side, side.incidents || []); }
+    }).observe(side.node.querySelector(".map"));
     if (!navigator.onLine) goOffline(side, tiles);
     map.on("dragstart zoomstart", (ev) => { if (ev.originalEvent || ev.type === "dragstart") side.userMoved = true; });
   }
@@ -80,6 +86,7 @@
   }
 
   function renderMap(side, incidents) {
+    side.incidents = incidents;
     const note = side.f("map-note");
     if (!side.map) return;
     const located = incidents.filter((i) => i.lat != null && i.lon != null);
@@ -106,7 +113,8 @@
     for (const [id, m] of side.markers) {
       if (!seen.has(id)) { m.remove(); side.markers.delete(id); }
     }
-    if (located.length && located.length !== side.fitted && !side.userMoved) {
+    const box = side.map.getSize();
+    if (located.length && located.length !== side.fitted && !side.userMoved && box.x > 0 && box.y > 0) {
       const bounds = L.latLngBounds(located.map((i) => [i.lat, i.lon]));
       side.map.fitBounds(bounds.pad(0.35), { maxZoom: 17, animate: side.fitted > 0 });
       side.fitted = located.length;
