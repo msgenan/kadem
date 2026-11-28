@@ -101,7 +101,7 @@ const DRAWER = (() => {
     });
 
     // demo call: status polled while the drawer is open; a request in flight locks both buttons
-    let demo = null, busyReq = null, why = "";
+    let demo = null, busyReq = null, why = "", pollWhy = ""; // why: the last request's error; pollWhy: the last poll's
     const renderDemo = () => {
       const checks = el.querySelector(".dr-checks"), state = el.querySelector(".dr-state");
       const callBtn = el.querySelector('[data-a="call"]'), hangBtn = el.querySelector('[data-a="hangup"]');
@@ -110,7 +110,7 @@ const DRAWER = (() => {
         checks.innerHTML = "";
         state.innerHTML = `Demo denetimi kapalı<small>uv run python -m kadem.gateway.demo prepare</small>`;
         callBtn.disabled = hangBtn.disabled = true;
-        el.querySelector(".dr-why").textContent = why;
+        el.querySelector(".dr-why").textContent = why || pollWhy;
         return;
       }
       checks.innerHTML = Object.entries(demo.checks).map(([k, c]) =>
@@ -128,8 +128,8 @@ const DRAWER = (() => {
       try {
         const r = await fetch(DEMO + "/api/demo/status");
         demo = r.ok ? await r.json() : null;
-        if (!r.ok) why = `Demo denetimi cevap vermedi (${r.status})`;
-      } catch { demo = null; }
+        pollWhy = r.ok ? "" : `Demo denetimi cevap vermedi (${r.status})`; // cleared by the next good poll
+      } catch { demo = null; pollWhy = ""; }
       renderDemo();
     };
     const post = async (what) => {
