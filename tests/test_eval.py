@@ -1,9 +1,19 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from kadem.eval.__main__ import SENTENCES, SINGLE_VOICE, find_recordings, load_sentences
+from kadem.eval.__main__ import (
+    SENTENCES,
+    SINGLE_VOICE,
+    find_recordings,
+    from_phone,
+    load_sentences,
+    resample_stream,
+    to_phone,
+    wire_bytes,
+)
 from kadem.eval.metrics import (
     Clip,
     bytes_per_10s,
@@ -161,3 +171,77 @@ def test_find_recordings(tmp_path: Path) -> None:
     assert set(found[SINGLE_VOICE]) == {"s01"}
     assert set(found["salih"]) == {"s02"}
     assert find_recordings(tmp_path / "missing", sentences) == {}
+
+
+def tone(freq: float, sr: int, seconds: float = 1.0) -> np.ndarray:
+    t = np.arange(int(sr * seconds)) / sr
+    return (0.3 * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+
+
+def peak_hz(x: np.ndarray, sr: int) -> float:
+    spectrum = np.abs(np.fft.rfft(x * np.hanning(x.size)))
+    return float(np.argmax(spectrum) * sr / x.size)
+
+
+def test_resample_stream_matches_one_shot_and_keeps_length() -> None:
+    x = tone(440, 24_000, 0.5)
+    out = resample_stream(x, 24_000, 8_000)
+    assert out.size == x.size // 3
+    from kadem.codecs.telephony import StreamResampler
+
+    assert np.allclose(out, StreamResampler(24_000, 8_000).process(x), atol=1e-5)
+    assert resample_stream(np.zeros(0, dtype=np.float32), 8_000, 24_000).size == 0
+
+
+def test_phone_path_is_8k_g711_and_band_limited() -> None:
+    speech = tone(1000, 24_000) + tone(6000, 24_000)  # 6 kHz is above the phone band
+    phone, law = to_phone(speech, 24_000)
+    assert phone.size == 8_000 and len(law) == 8_000  # one mu-law byte per sample: 64 kbps
+    assert phone.dtype == np.float32 and np.abs(phone).max() <= 1.0
+    assert peak_hz(phone, 8_000) == pytest.approx(1000, abs=2)
+    back = from_phone(phone, 24_000)
+    assert back.size == 24_000
+    spectrum = np.abs(np.fft.rfft(back))
+    assert spectrum[6000] < spectrum[1000] / 100  # the 6 kHz tone did not survive the phone leg
+
+
+def test_wire_bytes_is_the_json_frame_message() -> None:
+    import base64
+    import json
+
+    from kadem.edge.relay_client import frame
+
+    payloads = [bytes(15), bytes(45)]
+    expected = sum(
+        len(json.dumps(frame("gw-a-1", i, 2, "audio", p, 1_764_331_200_000)).encode())
+        for i, p in enumerate(payloads, 1)
+    )
+    assert wire_bytes(payloads, 2, "audio") == expected
+    assert wire_bytes([], 1, "audio") == 0
+    # The header costs more than a small payload: the point of the column.
+    one = wire_bytes([bytes(45)], 2, "audio")
+    assert one > 2 * len(base64.b64encode(bytes(45)))
+
+
+def test_markdown_wire_column_and_telephone_labels() -> None:
+    def wclip(hyp: str, n: int, wire: int) -> Clip:
+        return Clip("a", "s01", "bir iki üç dört", hyp, n, 5.0, wire)
+
+    clips = {
+        0: [wclip("bir iki üç", 40000, 0)],
+        1: [wclip("bir iki üç", 3750, 9000)],
+        2: [wclip("bir iki", 700, 2600)],
+        3: [wclip("bir iki üç", 40, 200)],
+    }
+    rows = [tier_row(t, f"kademe {t}", c) for t, c in clips.items()]
+    assert rows[1].wire_bytes_10s == 18000
+    md = render_markdown(rows, clips, "not", telephone=True)
+    assert "| Kademe | Ne gider | Bayt / 10 sn | Hat üstü bayt / 10 sn | kbps |" in md
+    assert "| kaynak | kademe 0 | 80 000 | - | 64,00 |" in md
+    assert "| 1 | kademe 1 | 7 500 | 18 000 | 6,00 |" in md
+    assert "Telefon sesinde (G.711, 8 kHz) WER %25,0" in md
+    assert "telefon sesinden yazılan metin" in md
+    assert "kademe 1 18 000, kademe 2 5 200, kademe 3 400 bayt" in md
+    # Without wire bytes the old table stays as it was.
+    plain = render_markdown(rows[:1], {0: clips[0]}, "not")
+    assert "Hat üstü" not in plain
