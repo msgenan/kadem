@@ -277,8 +277,12 @@ def create_app(relay: Relay | None = None) -> FastAPI:
         await ws.accept()
         try:
             hello = json.loads(await ws.receive_text())
-        except (WebSocketDisconnect, json.JSONDecodeError):
+        except WebSocketDisconnect:
             return
+        except (json.JSONDecodeError, KeyError):  # KeyError: a binary message
+            hello = None
+        if not isinstance(hello, dict):
+            hello = {}
         name, link = hello.get("peer"), hello.get("link", "main")
         if hello.get("type") != "hello" or not isinstance(name, str) or not isinstance(link, str):
             await ws.close(code=1008, reason="expected hello")
@@ -290,9 +294,14 @@ def create_app(relay: Relay | None = None) -> FastAPI:
         writer = asyncio.create_task(peer.run_writer())
         try:
             while True:
-                text = await ws.receive_text()
+                message = await ws.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                text = message.get("text") or ""
                 try:
                     msg = json.loads(text)
+                    if not isinstance(msg, dict):
+                        raise TypeError("message is not a JSON object")
                     relay.handle(peer, msg)
                 except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
                     log.warning("peer %s sent a bad message (%s): %.200s", name, exc, text)

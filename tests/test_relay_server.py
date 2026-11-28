@@ -172,3 +172,55 @@ def test_links_api_and_monitor(client: TestClient) -> None:
 def test_control_page_is_served(client: TestClient) -> None:
     r = client.get("/")
     assert r.status_code == 200 and "/ws/monitor" in r.text
+
+
+def test_bad_messages_keep_the_call_up(client: TestClient) -> None:
+    with (
+        client.websocket_connect("/ws/peer") as center,
+        client.websocket_connect("/ws/peer") as mac,
+    ):
+        hello(center, "112")
+        hello(mac, "mac")
+        mac.send_json(call_request("mac-1"))
+        mac.receive_json()
+        center.receive_json()
+        mac.send_text("[1, 2]")  # valid JSON, not an object
+        mac.send_text("not json")
+        mac.send_bytes(b"\x00\x01")
+        mac.send_json({"type": "call_request", "call_id": "mac-2"})  # missing fields
+        mac.send_json(frame("mac-1", 1))
+        assert center.receive_json()["seq"] == 1
+        assert mac.receive_json()["type"] == "ack"
+
+
+def test_bad_hello_is_closed(client: TestClient) -> None:
+    for first in ("[]", "not json", b"\x00"):
+        with client.websocket_connect("/ws/peer") as ws:
+            if isinstance(first, bytes):
+                ws.send_bytes(first)
+            else:
+                ws.send_text(first)
+            with pytest.raises(WebSocketDisconnect) as exc:
+                ws.receive_json()
+            assert exc.value.code == 1008
+
+
+def test_callee_frames_and_hangup_reach_caller(client: TestClient) -> None:
+    client.put("/api/links/main", json={"latency_ms": 50})
+    with (
+        client.websocket_connect("/ws/peer") as center,
+        client.websocket_connect("/ws/peer") as mac,
+    ):
+        hello(center, "112")
+        hello(mac, "mac")
+        mac.send_json(call_request("mac-1"))
+        mac.receive_json()
+        before = center.receive_json()["t_ms"]
+        center.send_json(frame("mac-1", 5))
+        got = mac.receive_json()
+        assert got["seq"] == 5 and got["t_recv_ms"] - before >= 50
+        assert center.receive_json()["type"] == "ack"
+        center.send_json({"type": "tier_change", "call_id": "mac-1", "tier": 2})
+        assert center.receive_json()["reason"] == "no_call"  # only the caller changes tier
+        center.send_json({"type": "hangup", "call_id": "mac-1"})
+        assert mac.receive_json() == {"type": "hangup", "call_id": "mac-1"}
