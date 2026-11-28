@@ -1,13 +1,18 @@
 """AudioSocket framing, the AudioSocket leg over real TCP, and the fake phone (change map 4.2-6)."""
 
 import asyncio
+import logging
+import time
 import uuid
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
 
+from kadem.gateway import audiosocket
 from kadem.gateway.audiosocket import (
+    INBOX_FRAMES,
     KIND_AUDIO,
     KIND_ERROR,
     KIND_HANGUP,
@@ -169,6 +174,197 @@ async def test_connection_without_uuid_first_is_refused() -> None:
         assert await asyncio.wait_for(reader.read(), 2.0) == b""
         writer.close()
     assert not called
+
+
+async def call(port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(encode(KIND_UUID, CALL.bytes))
+    await writer.drain()
+    return reader, writer
+
+
+async def kinds_until_hangup(reader: asyncio.StreamReader) -> list[int]:
+    kinds = []
+    while (msg := await asyncio.wait_for(read_message(reader), 2.0)) is not None:
+        kinds.append(msg.kind)
+        if msg.kind == KIND_HANGUP:
+            break
+    return kinds
+
+
+async def test_gateway_hangup_reaches_the_pbx_and_ends_the_dial_early() -> None:
+    async def hang_up_after_three(leg: AudioSocketLeg) -> None:
+        n = 0
+        async for _ in leg.frames():
+            n += 1
+            if n == 3:
+                await leg.hangup()
+                await leg.hangup()  # twice is fine
+
+    server = await serve(hang_up_after_three, port=0)
+    port = server.sockets[0].getsockname()[1]
+    start = time.monotonic()
+    async with server:
+        await dial_audiosocket(tone(100), port=port, tail_s=0)  # 2 s if nobody hangs up
+    assert time.monotonic() - start < 1.5
+
+
+async def test_failing_handler_still_hangs_the_call_up() -> None:
+    async def broken(leg: AudioSocketLeg) -> None:
+        raise RuntimeError("boom")
+
+    server = await serve(broken, port=0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        reader, writer = await call(port)
+        assert (await kinds_until_hangup(reader))[-1] == KIND_HANGUP
+        writer.close()
+
+
+async def test_pbx_dropping_the_connection_ends_frames() -> None:
+    ended = asyncio.Event()
+
+    async def wait_for_end(leg: AudioSocketLeg) -> None:
+        async for _ in leg.frames():
+            pass
+        ended.set()
+
+    server = await serve(wait_for_end, port=0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        _, writer = await call(port)
+        writer.write(encode(KIND_AUDIO, tone(2)))
+        await writer.drain()
+        writer.transport.abort()  # no hangup message, like a dead tunnel
+        await asyncio.wait_for(ended.wait(), 2.0)
+
+
+async def test_silence_is_written_every_20_ms_when_nothing_plays() -> None:
+    async def listen_only(leg: AudioSocketLeg) -> None:
+        async for _ in leg.frames():
+            pass
+
+    server = await serve(listen_only, port=0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        reader, writer = await call(port)
+        msgs = []
+        start = time.monotonic()
+        while time.monotonic() - start < 0.5:
+            msgs.append(await asyncio.wait_for(read_message(reader), 1.0))
+        writer.write(encode(KIND_HANGUP))
+        await writer.drain()
+        writer.close()
+    assert all(m == Message(KIND_AUDIO, bytes(FRAME_BYTES)) for m in msgs)
+    assert 15 <= len(msgs) <= 40  # 25 at 50 per second; loose for slow CI
+
+
+async def test_slow_consumer_keeps_the_newest_second() -> None:
+    got: list[bytes] = []
+    stats: dict[str, int] = {}
+
+    async def slow(leg: AudioSocketLeg) -> None:
+        await asyncio.sleep(0.3)
+        async for frame in leg.frames():
+            got.append(frame)
+        stats.update(frames_in=leg.frames_in, dropped=leg.frames_dropped)
+
+    server = await serve(slow, port=0)
+    port = server.sockets[0].getsockname()[1]
+    frames = [bytes([i]) * FRAME_BYTES for i in range(120)]
+    async with server:
+        _, writer = await call(port)
+        writer.write(b"".join(encode(KIND_AUDIO, f) for f in frames) + encode(KIND_HANGUP))
+        await writer.drain()
+        await asyncio.sleep(0.6)
+        writer.close()
+    assert got == frames[-INBOX_FRAMES:]
+    assert stats == {"frames_in": 120, "dropped": 120 - INBOX_FRAMES}
+
+
+async def test_frames_after_the_call_ended_returns_at_once() -> None:
+    second: list[bytes] = []
+    done = asyncio.Event()
+
+    async def twice(leg: AudioSocketLeg) -> None:
+        async for _ in leg.frames():
+            pass
+        second.extend([f async for f in leg.frames()])
+        done.set()
+
+    server = await serve(twice, port=0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        _, writer = await call(port)
+        writer.write(encode(KIND_HANGUP))
+        await writer.drain()
+        await asyncio.wait_for(done.wait(), 1.0)
+        writer.close()
+    assert second == []
+
+
+async def test_other_audio_kinds_are_ignored_with_one_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    got: list[bytes] = []
+    done = asyncio.Event()
+
+    async def collect(leg: AudioSocketLeg) -> None:
+        got.extend([f async for f in leg.frames()])
+        done.set()
+
+    server = await serve(collect, port=0)
+    port = server.sockets[0].getsockname()[1]
+    caplog.set_level(logging.WARNING, logger="kadem.gateway.audiosocket")
+    async with server:
+        _, writer = await call(port)
+        for _ in range(3):
+            writer.write(encode(0x12, bytes(640)))  # 16 kHz slin from a newer Asterisk
+        writer.write(encode(0x03, b"5") + encode(KIND_AUDIO, tone(1)) + encode(KIND_HANGUP))
+        await writer.drain()
+        await asyncio.wait_for(done.wait(), 1.0)
+        writer.close()
+    assert got == [tone(1)]
+    warnings = [r.getMessage() for r in caplog.records if "ignoring" in r.getMessage()]
+    assert len(warnings) == 1 and "0x12" in warnings[0]
+
+
+class _StuckTransport:
+    aborted = False
+
+    def abort(self) -> None:
+        self.aborted = True
+
+
+class _StuckWriter:
+    """A PBX that stopped reading: drain and close never finish."""
+
+    def __init__(self) -> None:
+        self.transport = _StuckTransport()
+
+    def write(self, data: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        await asyncio.Event().wait()
+
+    def close(self) -> None:
+        pass
+
+    async def wait_closed(self) -> None:
+        await asyncio.Event().wait()
+
+
+async def test_hangup_does_not_wait_forever_on_a_pbx_that_stopped_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(audiosocket, "CLOSE_S", 0.05)
+    writer = _StuckWriter()
+    leg = AudioSocketLeg("stuck", reader_with(b"", eof=False), cast(asyncio.StreamWriter, writer))
+    await asyncio.wait_for(leg.hangup(), 1.0)
+    assert leg.closed and writer.transport.aborted
+    for task in leg._tasks:  # pyright: ignore[reportPrivateUsage]
+        task.cancel()
 
 
 async def test_fake_phone_loops_a_recording_through_a_leg() -> None:

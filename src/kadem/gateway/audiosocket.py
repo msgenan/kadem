@@ -7,7 +7,6 @@ audio message every 20 ms, silence when it has nothing to play, so the PBX's tim
 """
 
 import asyncio
-import contextlib
 import logging
 import os
 import uuid
@@ -20,6 +19,7 @@ log = logging.getLogger(__name__)
 
 KIND_HANGUP = 0x00
 KIND_UUID = 0x01
+KIND_DTMF = 0x03
 KIND_AUDIO = 0x10
 KIND_ERROR = 0xFF
 HEADER_BYTES = 3
@@ -31,6 +31,7 @@ INBOX_FRAMES = (
 )
 MAX_PLAY_BYTES = 30 * SAMPLE_RATE * 2  # 30 s of queued playback, then the oldest audio is dropped
 FRAME_S = FRAME_MS / 1000
+CLOSE_S = 2.0  # a PBX that stops reading must not keep a hangup waiting forever
 
 
 class FrameError(ValueError):
@@ -96,6 +97,7 @@ class AudioSocketLeg:
         self._inbox: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=INBOX_FRAMES + 1)
         self._outbox = bytearray()
         self._closed = False
+        self._ignored: set[int] = set()
         self.frames_in = 0
         self.frames_dropped = 0
         self._tasks = (
@@ -114,6 +116,7 @@ class AudioSocketLeg:
     async def frames(self) -> AsyncIterator[bytes]:
         while (frame := await self._inbox.get()) is not None:
             yield frame
+        self._push(None)  # a later `frames()` ends at once instead of waiting forever
 
     async def play(self, pcm: bytes) -> None:
         if self._closed:
@@ -148,6 +151,10 @@ class AudioSocketLeg:
                 elif msg.kind == KIND_ERROR:
                     log.warning("leg %s: PBX error %s", self._leg_id, msg.payload.hex() or "-")
                     break
+                elif msg.kind not in self._ignored and msg.kind not in (KIND_UUID, KIND_DTMF):
+                    # e.g. 0x12 slin16: the call stays up but no 8 kHz audio arrives (contract 8.2)
+                    self._ignored.add(msg.kind)
+                    log.warning("leg %s: ignoring message type 0x%02x", self._leg_id, msg.kind)
         except (FrameError, ConnectionError) as exc:
             log.warning("leg %s: %s", self._leg_id, exc)
         finally:
@@ -175,12 +182,17 @@ class AudioSocketLeg:
             return
         self._closed = True
         self._push(None)
-        with contextlib.suppress(ConnectionError):
+        try:
             if send_hangup:
                 self._writer.write(encode(KIND_HANGUP))
-                await self._writer.drain()
+                await asyncio.wait_for(self._writer.drain(), CLOSE_S)
             self._writer.close()
-            await self._writer.wait_closed()
+            await asyncio.wait_for(self._writer.wait_closed(), CLOSE_S)
+        except TimeoutError:
+            log.warning("leg %s: PBX is not reading, connection dropped", self._leg_id)
+            self._writer.transport.abort()
+        except ConnectionError:
+            pass
 
 
 LegHandler = Callable[[AudioSocketLeg], Awaitable[None]]
