@@ -65,11 +65,12 @@
   #dial.hang:focus-visible { outline-color: var(--danger); }
 
   #ptt { flex: 1; min-height: 168px; width: 100%; position: relative; border-radius: var(--r-lg);
-    border: 2px solid var(--accent); background: var(--raised); color: var(--text);
+    border: 2px solid var(--line-strong); background: var(--raised); color: var(--text); margin-top: var(--s2);
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2); padding: var(--s5) var(--s5) var(--s8);
     touch-action: none; user-select: none; -webkit-user-select: none;
     transition: transform 80ms var(--ease), background-color var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease); }
-  #ptt svg { color: var(--accent); }
+  #ptt svg { color: var(--accent); width: 48px; height: 48px; }
+  #ptt:not(.down) .meter { visibility: hidden; }
   #ptt .pl { font-size: var(--t-xl); font-weight: 600; line-height: 1.1; }
   #ptt .ptt-note { color: var(--muted); font-size: var(--t-sm); font-weight: 400; }
   #ptt .meter { position: absolute; left: var(--s5); right: var(--s5); bottom: var(--s4); height: 6px; border-radius: var(--r-full); background: var(--line); overflow: hidden; }
@@ -101,7 +102,7 @@
   #auto[aria-pressed="true"] .box { background: var(--accent); border-color: var(--accent); }
   #auto[aria-pressed="true"] .box::after { content: ""; width: 10px; height: 6px; border: solid var(--ink-on-color); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
   #auto:not(:disabled):hover { background: var(--raised); }
-  #auto.off { opacity: .4; }
+  #auto.off { opacity: .55; }
 
   .tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: calc(var(--lab) + 2 * var(--drop) + var(--s6)); }
   .tier { display: flex; flex-direction: column; min-width: 0; border: 0; padding: 0; background: none; color: var(--muted); text-align: left; position: relative; }
@@ -127,7 +128,7 @@
   /* treads already walked: a faint accent trace of the way down */
   .tier:has(~ .tier.on) .tread { border-top-color: color-mix(in srgb, var(--accent) 45%, transparent); }
   .tier:has(~ .tier.on) + .tier .tread::before { background: color-mix(in srgb, var(--accent) 45%, transparent); }
-  .tier.off { opacity: .4; }
+  .tier.off { opacity: .55; }
   .tier:disabled { cursor: default; }
   .stair-axis { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s2); color: var(--muted); font-size: var(--t-xs); }
   .stair-axis i { flex: 1; height: 1px; background: var(--line-strong); position: relative; }
@@ -145,20 +146,21 @@
   .readout { display: flex; flex-direction: column; gap: var(--s4); }
   .readout .v { font-family: var(--font-fig); font-weight: 600; line-height: 1.1; }
   .readout .v small { font-family: var(--font-ui); font-size: var(--t-sm); color: var(--muted); font-weight: 400; margin-left: 4px; }
+  .readout .v small.pre { margin: 0 2px 0 0; }
   .readout .k { font-size: var(--t-sm); color: var(--muted); }
   .readout .lead .v { font-size: var(--t-3xl); }
   .readout .lead .k { color: var(--text-2); font-size: var(--t-md); }
   .readout .second { padding-top: var(--s4); border-top: 1px solid var(--line); }
   .readout .second .v { font-size: var(--t-xl); }
-  .readout .minor { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); margin-top: auto; }
+  .readout .minor { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
   .readout .minor .v { font-size: var(--t-md); color: var(--text-2); }
   #graph { display: block; width: 100%; height: clamp(220px, 30vh, 340px); }
   .legend { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s6); font-size: var(--t-sm); color: var(--muted); padding-left: 224px; }
   .legend span { display: inline-flex; align-items: center; gap: var(--s2); }
   .legend .sw { width: 20px; display: inline-block; }
-  .legend .sw-link { height: 10px; background: var(--line); border-top: 2px solid var(--muted); }
+  .legend .sw-link { height: 10px; background: var(--line); border-top: 1px solid var(--line-strong); }
   .legend .sw-tier { height: 4px; background: var(--accent); }
-  .legend .sw-good { height: 2px; background: var(--ink); }
+  .legend .sw-good { height: 0; border-top: 2px dashed var(--text-2); }
 
   /* ---- right, row 3: what was sent; the meaning packet leads, then the live rate, then counters */
   .sent-row { grid-column: 2; grid-row: 3; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--s8); padding-top: var(--s5); }
@@ -170,7 +172,7 @@
   .pkt .kind { color: var(--text-2); font-size: var(--t-sm); }
   .pkt .kind b { color: var(--text); font-weight: 600; }
   .pkt #pktTotals { color: var(--muted); }
-  .said { margin: 0; padding: var(--s3) var(--s4); border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 var(--r-md) var(--r-md) 0;
+  .said { margin: 0; padding: var(--s3) var(--s4); border-left: 3px solid var(--line-strong); background: var(--surface); border-radius: 0 var(--r-md) var(--r-md) 0;
     font-size: var(--t-md); line-height: 1.4; color: var(--text); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
   .said.empty { color: var(--muted); border-left-color: var(--line-strong); font-size: var(--t-sm); }
   .busy-dot { display: inline-block; width: 8px; height: 8px; border-radius: var(--r-full); background: var(--warn); margin-right: var(--s2); vertical-align: middle; animation: pulse 1s ease-in-out infinite; }
@@ -179,7 +181,7 @@
   .kpi .v { font-family: var(--font-fig); font-weight: 600; line-height: 1.1; }
   .kpi .v small { font-family: var(--font-ui); font-size: var(--t-sm); color: var(--muted); font-weight: 400; margin-left: 4px; }
   .kpi .k { font-size: var(--t-sm); color: var(--muted); }
-  .kpi.lead .v { font-size: var(--t-3xl); line-height: 1; }
+  .kpi.lead .v { font-size: var(--t-xl); line-height: 1.1; }
   .kpi.lead .k { color: var(--text-2); }
   .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3) var(--s4); padding-top: var(--s3); border-top: 1px solid var(--line); }
   .kpis .kpi .v { font-size: var(--t-md); color: var(--text-2); }
@@ -219,7 +221,8 @@
     .legend { padding-left: 204px; }
     .sent-row { padding-top: var(--s3); gap: var(--s6); }
     #textSec, .kpis-sec { gap: var(--s2); }
-    .pkt .size, .kpi.lead .v { font-size: var(--t-2xl); }
+    .pkt .size { font-size: var(--t-2xl); }
+    .kpi.lead .v { font-size: var(--t-lg); }
     .said { -webkit-line-clamp: 2; font-size: var(--t-sm); padding: var(--s2) var(--s3); }
     .kpis { padding-top: var(--s2); }
   }
@@ -249,7 +252,6 @@
     .tier.on .lab { background: var(--on-soft); }
     .stair-axis { display: none; }
     .graph-body { grid-template-columns: minmax(0, 1fr); }
-    .readout .minor { margin-top: 0; }
     .legend { padding-left: 0; }
     .sent-row { grid-template-columns: minmax(0, 1fr); }
     .graph-head { flex-wrap: wrap; }
@@ -539,7 +541,7 @@
     $("mLink").innerHTML = linkKbps == null ? "–" : `${fmt(linkKbps)}<small>kbps</small>`;
     $("mGood").innerHTML = live && m.goodput_kbps != null ? `${fmt(m.goodput_kbps, 2)}<small>kbps</small>` : "–";
     $("mDelay").innerHTML = live && m.delay_ms != null ? `${Math.round(m.delay_ms)}<small>ms</small>` : "–";
-    $("mLoss").innerHTML = live && m.frames ? `${Math.round(m.loss_pct)}<small>%</small>` : "–";
+    $("mLoss").innerHTML = live && m.frames ? `<small class="pre">%</small>${Math.round(m.loss_pct)}` : "–";
     const v = live ? (st.verdict || "unknown") : "";
     $("verdict").dataset.v = v;
     $("verdictText").textContent = live ? VERDICT[v] || v : "arama yok";
@@ -547,7 +549,7 @@
   }
 
   // the call's tier, drawn as the rate it sends on the same scale as the line: the stair in the graph
-  const TIER_KBPS = { 1: 6, 2: 1.1, 3: 0.1 }, MIN_SPAN_MS = 15000;
+  const TIER_KBPS = { 1: 6, 2: 1.1, 3: 0.1 }, MIN_SPAN_MS = 1000;
   function drawGraph(now) {
     const cv = $("graph"), dpr = window.devicePixelRatio || 1;
     const w = cv.clientWidth, h = cv.clientHeight;
@@ -561,7 +563,8 @@
     const ui = '"Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif';
     g.font = `14px ${ui}`;
     // the window grows from the first sample to 60 s, so a fresh page is not mostly empty
-    const span = Math.min(SPAN_MS, Math.max(MIN_SPAN_MS, series.length ? now - series[0].t : 0));
+    const first = series.find((p) => p.link != null || p.tier != null);
+    const span = Math.min(SPAN_MS, Math.max(MIN_SPAN_MS, first ? now - first.t : 0));
     const L = 44, R = 8, top = 8, bot = h - 24;
     const x = (t) => L + ((t - (now - span)) / span) * (w - L - R);
     const y = (k) => bot - ((Math.log10(Math.min(HI, Math.max(LO, k))) - Math.log10(LO)) / Math.log10(HI / LO)) * (bot - top);
@@ -585,8 +588,8 @@
     if (pts.length > 1) {
       edge();
       g.lineTo(x(pts[pts.length - 1].t), bot); g.lineTo(x(pts[0].t), bot); g.closePath();
-      g.fillStyle = c("--line"); g.globalAlpha = 0.6; g.fill(); g.globalAlpha = 1;
-      edge(); g.strokeStyle = c("--muted"); g.lineWidth = 1.5; g.stroke();
+      g.fillStyle = c("--line"); g.globalAlpha = 0.35; g.fill(); g.globalAlpha = 1;
+      edge(); g.strokeStyle = c("--line-strong"); g.lineWidth = 1; g.stroke();
     }
 
     // goodput and tier: broken where there is no call (or nothing sent)
@@ -605,7 +608,7 @@
       g.stroke();
     };
     line("tier", (t) => y(TIER_KBPS[t]), c("--accent"), 5, true);
-    line("good", y, c("--ink"), 1.5, false);
+    g.setLineDash([5, 4]); line("good", y, c("--text-2"), 1.5, false); g.setLineDash([]);
 
     // a name on every landing of the stair, on a plate so the lines never run through it
     g.font = `600 14px ${ui}`;
