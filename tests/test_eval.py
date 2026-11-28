@@ -10,6 +10,7 @@ from kadem.eval.metrics import (
     corpus_wer,
     normalize,
     number_to_words,
+    ordinal_words,
     render_markdown,
     tier_row,
     word_errors,
@@ -40,6 +41,41 @@ def test_whisper_digits_match_spoken_numbers() -> None:
     assert normalize("5'teyiz, 3 kişi.") == normalize("Beşteyiz üç kişi")
     assert normalize("Gül Sokak 12 numara") == ["gül", "sokak", "on", "iki", "numara"]
     assert normalize("112'yi aradım") == ["yüz", "on", "ikiyi", "aradım"]
+
+
+@pytest.mark.parametrize(
+    ("n", "words"),
+    [
+        (1, "birinci"),
+        (2, "ikinci"),
+        (3, "üçüncü"),
+        (4, "dördüncü"),
+        (6, "altıncı"),
+        (9, "dokuzuncu"),
+        (10, "onuncu"),
+        (14, "on dördüncü"),
+        (40, "kırkıncı"),
+        (100, "yüzüncü"),
+    ],
+)
+def test_ordinal_words(n: int, words: str) -> None:
+    assert ordinal_words(n) == words
+
+
+def test_whisper_ordinals_match_spoken_ordinals() -> None:
+    # Whisper writes "dördüncü katta" as "4. katta"; s05 and s12 say "dördüncü" and "ikinci".
+    assert normalize("Kavak Sokak 18, 4. katta") == normalize(
+        "Kavak Sokak on sekiz, dördüncü katta"
+    )
+    assert normalize("Kavak Sokak 18.4. katta") == normalize("Kavak Sokak on sekiz dördüncü katta")
+    # A full stop before a capital ends the sentence: still a cardinal.
+    assert normalize("Lale Caddesi 27. Annem") == ["lale", "caddesi", "yirmi", "yedi", "annem"]
+
+
+def test_long_digit_run_does_not_crash() -> None:
+    # A phone number from Whisper must not stop a six-minute run with ValueError.
+    assert normalize("05321234567") == normalize("sıfır beş üç iki bir iki üç dört beş altı yedi")
+    assert normalize("12345678901. kat")[-1] == "kat"
 
 
 def test_turkish_case_and_apostrophes() -> None:
@@ -83,22 +119,27 @@ def clip(voice: str, sid: str, hyp: str, n_bytes: int, seconds: float = 5.0) -> 
 
 def test_tier_row_and_markdown() -> None:
     clips = {
+        0: [clip("a", "s01", "bir iki üç dört", 240000), clip("b", "s01", "bir iki üç", 240000)],
         1: [clip("a", "s01", "bir iki üç dört", 3750), clip("b", "s01", "bir iki 3", 3750)],
         2: [clip("a", "s01", "bir iki", 700), clip("b", "s01", "bir iki üç dört", 700)],
         3: [clip("a", "s01", "bir iki üç dört", 40), clip("b", "s01", "bir iki 3", 40)],
     }
     rows = [tier_row(t, f"kademe {t}", c) for t, c in clips.items()]
-    t1 = rows[0]
+    t1 = rows[1]
     assert t1.bytes_10s == 7500
     assert t1.kbps == pytest.approx(6.0)
     assert t1.wer == pytest.approx(1 / 8)
     assert t1.wer_by_voice == {"a": 0, "b": pytest.approx(0.25)}
-    assert rows[2].bytes_10s == 80
+    assert rows[3].bytes_10s == 80
 
     md = render_markdown(rows, clips, "not")
     assert "| 1 | kademe 1 | 7 500 | 6,00 | %12,5 | %0,0 | %25,0 |" in md
     assert "Opus'tan 5,4 kat az" in md  # 7500 / 1400
     assert "Opus'tan 94 kat az" in md  # 7500 / 80
+    # The deck states Whisper's own error and what each codec adds on top of it.
+    assert "Sıkıştırmasız seste WER %12,5" in md
+    assert "WER %12,5 (kaynağa göre +0,0 puan)" in md  # Opus = source here
+    assert "WER %25,0 (kaynağa göre +12,5 puan)" in md  # Mimi drops two words of eight
 
 
 def test_sentences_file() -> None:

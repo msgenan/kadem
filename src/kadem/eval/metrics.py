@@ -17,6 +17,9 @@ TENS = ("", "on", "yirmi", "otuz", "kırk", "elli", "altmış", "yetmiş", "seks
 CIRCUMFLEX = str.maketrans({"â": "a", "î": "i", "û": "u"})
 # A number with an optional suffix ("14", "5'teyiz", "3te"); thousands dots are dropped first.
 NUMBER = re.compile(r"(\d+)'?([^\W\d_]*)")
+# "4. katta": a full stop before a lower-case word makes an ordinal (Whisper's "dördüncü").
+ORDINAL = re.compile(r"(\d+)\.(?=\s+[a-zçğıöşü])")
+HARMONY = {"a": "ı", "ı": "ı", "e": "i", "i": "i", "o": "u", "u": "u", "ö": "ü", "ü": "ü"}
 
 
 def number_to_words(n: int) -> str:
@@ -42,16 +45,35 @@ def number_to_words(n: int) -> str:
     return " ".join(words)
 
 
+def ordinal_words(n: int) -> str:
+    """Turkish ordinal in words: 4 -> "dördüncü", 2 -> "ikinci", 40 -> "kırkıncı"."""
+    words = number_to_words(n)
+    if words.endswith("dört"):
+        words = words[:-1] + "d"
+    vowel = HARMONY[next(c for c in reversed(words) if c in HARMONY)]
+    return words + ("nc" + vowel if words[-1] in HARMONY else vowel + "nc" + vowel)
+
+
+def spell_number(digits: str) -> str:
+    """A digit run in words; one too long for a cardinal (a phone number) is read digit by digit."""
+    if len(digits) > 9:
+        return " ".join(number_to_words(int(d)) for d in digits)
+    return number_to_words(int(digits))
+
+
 def turkish_lower(text: str) -> str:
     return text.replace("I", "ı").replace("İ", "i").lower()
 
 
 def normalize(text: str) -> list[str]:
     """Words to compare: lower case, numbers in words, no punctuation or apostrophes."""
-    text = turkish_lower(text).translate(CIRCUMFLEX)
     text = re.sub(r"(?<=\d)\.(?=\d{3}\b)", "", text)  # 10.000 -> 10000
+    text = ORDINAL.sub(
+        lambda m: ordinal_words(int(m.group(1))) if len(m.group(1)) <= 9 else m[0], text
+    )
+    text = turkish_lower(text).translate(CIRCUMFLEX)
     text = text.replace("’", "'")
-    text = NUMBER.sub(lambda m: number_to_words(int(m.group(1))) + m.group(2), text)
+    text = NUMBER.sub(lambda m: spell_number(m.group(1)) + m.group(2), text)
     text = re.sub(r"(?<=\w)'(?=\w)", "", text)  # Şirinevler'deyiz -> şirinevlerdeyiz
     return re.findall(r"[^\W_]+", text)
 
@@ -152,17 +174,26 @@ def render_markdown(rows: list[TierRow], clips: dict[int, list[Clip]], note: str
         lines.append("| " + " | ".join(cells) + " |")
 
     by_tier = {r.tier: r for r in rows}
-    if {1, 2, 3} <= by_tier.keys():
-        t1, t2, t3 = by_tier[1], by_tier[2], by_tier[3]
+    if {0, 1, 2, 3} <= by_tier.keys():
+        t0, t1, t2, t3 = by_tier[0], by_tier[1], by_tier[2], by_tier[3]
+
+        def added(t: TierRow) -> str:  # what the codec adds on top of Whisper's own errors
+            return f"{(t.wer - t0.wer) * 100:+.1f}".replace(".", ",")
+
         lines += [
             "",
             "## Sunuma girecek sayılar",
             "",
-            f"- Kademe 1 (Opus): 10 saniyede {_num(t1.bytes_10s)} bayt, WER {_pct(t1.wer)}.",
+            f"- Sıkıştırmasız seste WER {_pct(t0.wer)}: Whisper'ın kendi hatası, "
+            "kademeler buna göre.",
+            f"- Kademe 1 (Opus): 10 saniyede {_num(t1.bytes_10s)} bayt, WER {_pct(t1.wer)} "
+            f"(kaynağa göre {added(t1)} puan).",
             f"- Kademe 2 (Mimi): 10 saniyede {_num(t2.bytes_10s)} bayt "
-            f"(Opus'tan {_num(t1.bytes_10s / t2.bytes_10s, 1)} kat az), WER {_pct(t2.wer)}.",
+            f"(Opus'tan {_num(t1.bytes_10s / t2.bytes_10s, 1)} kat az), WER {_pct(t2.wer)} "
+            f"(kaynağa göre {added(t2)} puan).",
             f"- Kademe 3 (anlam paketi): 10 saniyede {_num(t3.bytes_10s)} bayt "
-            f"(Opus'tan {_num(t1.bytes_10s / t3.bytes_10s)} kat az), metin WER {_pct(t3.wer)}.",
+            f"(Opus'tan {_num(t1.bytes_10s / t3.bytes_10s)} kat az), metin WER {_pct(t3.wer)} "
+            "(temiz sesten yazılan metin, kaynakla aynı).",
         ]
 
     lines += ["", "## Cümle cümle", ""]
