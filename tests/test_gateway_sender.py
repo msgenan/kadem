@@ -961,3 +961,15 @@ async def test_kadem_off_keeps_tier1_at_the_floor(relay: MemoryRelay) -> None:
     await until(lambda: r.leg.state == "connected")
     assert opus_rate(r.leg) == BITRATE and r.leg.metrics()["opus_kbps"] == 6
     await r.close()
+
+
+async def test_wide_rate_6_keeps_one_floor_encoder_and_no_wide_step(relay: MemoryRelay) -> None:
+    # `--opus-wide-kbps 6` turns the wide rate off (#170): main's tier 1, one 6 kbps encoder.
+    r = await rig(relay, opus_wide_bps=BITRATE)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, speech(0.6), silence(0.5))
+    encoder = r.leg._encoders.get(1)  # pyright: ignore[reportPrivateUsage]
+    assert type(encoder) is OpusEncoder and encoder.bitrate == BITRATE
+    assert not r.leg._selector.wide_step  # pyright: ignore[reportPrivateUsage]
+    assert r.leg.metrics()["opus_kbps"] == 6
+    await r.close()

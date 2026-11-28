@@ -549,7 +549,7 @@ def test_a_link_too_narrow_for_12_kbps_settles_on_the_floor_in_tier_1() -> None:
 
 
 @pytest.mark.parametrize("wide", [WIDE, WIDE12])
-@pytest.mark.parametrize("kbps", [2.0, 3.0, 4.0, 5.0])
+@pytest.mark.parametrize("kbps", [1.5, 2.0, 3.0, 4.0, 5.0, 6.0])
 def test_a_sharp_drop_reaches_tier2_no_later_than_one_rate(
     wide: tuple[int, int], kbps: float
 ) -> None:
@@ -563,13 +563,17 @@ def test_a_sharp_drop_reaches_tier2_no_later_than_one_rate(
     call.run(5000)
     call.set_kbps(kbps)
     call.run(20_000)
-    assert [t for _, t in call.changes] == [2]
+    # At 1.5 kbps tier 2 does not hold either (one rate also goes on to 3): pin the first step.
+    assert [t for _, t in call.changes][: 1 if kbps < 2.0 else None] == [2]
     # The first tier-2 frame waits behind what is left in the queue at the change: the relay drops
     # waiting audio but not a frame already on the wire, and a wide one takes longer (#170).
     arrive = call.changes[0][0] + (call.queue_at_change_ms or 0)
     main = one_rate.changes[0][0] + (one_rate.queue_at_change_ms or 0)
     on_wire_ms = wide[1] * 8 / kbps
-    assert arrive <= main + (0 if kbps == 3.0 else on_wire_ms)  # 3 kbps: the stage step
+    # Under 2 kbps the first wide frame after the drop is acked only after it left the wire, one
+    # decision tick later than the floor's (16 kbps at 1.5 kbps: 6544 vs 5819 ms).
+    late_ms = on_wire_ms + (DECIDE_MS if kbps < 2.0 else 0)
+    assert arrive <= main + (0 if kbps == 3.0 else late_ms)  # 3 kbps: the stage step
 
 
 def test_a_sharp_drop_skips_the_floor_and_climbs_back_wide() -> None:
