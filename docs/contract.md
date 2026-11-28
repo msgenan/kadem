@@ -47,7 +47,7 @@ PBX can start an outbound one. None of these addresses, numbers or passwords go 
 | Tier | Name | Codec | Target rate | Payload of one `frame` |
 |---|---|---|---|---|
 | 1 | Normal ses | Opus, 24 kHz mono, narrowband (0-4 kHz), 16 kbps while the link is wide (gateway, 8.4) / 6 kbps floor, 20 ms packets | 6 kbps (floor) | 3 Opus packets (60 ms), each prefixed by its length (u8) |
-| 2 | Yapay zekâ codec'i | Mimi, 8 codebooks × 11 bit per 80 ms (16 while the link carries them in the gateway, 8.4) | 1.1 kbps (floor; 16 codebooks 2.2 kbps) | `u8 n_frames` + bit-packed codes of `n_frames` Mimi frames (default 4 = 320 ms), K codebooks each |
+| 2 | Yapay zekâ codec'i | Mimi, 8 codebooks × 11 bit per 80 ms (16 optional in the gateway, off by default, 8.4) | 1.1 kbps (floor; 16 codebooks 2.2 kbps) | `u8 n_frames` + bit-packed codes of `n_frames` Mimi frames (default 4 = 320 ms), K codebooks each |
 | 3 | Anlam modu | No audio: text + prosody + key fields only (section 5) | ~0.1-0.15 kbps | One `AnlamPacket` |
 
 Tier-2 bit packing (`kadem.codecs.bitpack`): codes are written MSB first, frame by frame, and within a frame
@@ -443,9 +443,11 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   not fill the relay's queue while it waits for a pause (owner decision A, #170). A **widening** still takes
   effect only between two utterances (VAD silence). The measurement starts over when the new rate starts. Kadem
   off stays at the floor with one encoder. The gateway's `tx` metrics (4.5) add `opus_kbps` (the current tier-1 rate, `null` outside tier 1).
-- **Tier-2 codebooks** (#174, owner decision): with Kadem on, the sending gateway sends tier 2 at 16 Mimi
-  codebooks (2.2 kbps; 2.6 sealed) while the link carries them and at the 8-codebook floor (1.1 kbps) otherwise
-  (`--mimi-wide-k` or `KADEM_MIMI_WIDE_K`, default 16; 8 turns it off). The gateway's Mimi models compute 16
+- **Tier-2 codebooks** (#174, owner decision; default 8, 16 optional): by default the sending gateway sends tier
+  2 at 8 Mimi codebooks (1.1 kbps) only, and tier selection is as without this step. `--mimi-wide-k 16` or
+  `KADEM_MIMI_WIDE_K=16` turns the step on: with Kadem on, tier 2 then goes at 16 Mimi codebooks (2.2 kbps; 2.6
+  sealed) while the link carries them and at the 8-codebook floor (1.1 kbps) otherwise; messages and fields are
+  the same either way. With the step on, the following holds. The gateway's Mimi models compute 16
   codebooks; the first 8 of them are the 8-codebook codes, so a step is only how many go in a payload: a
   **narrowing takes effect at the next payload, also inside speech**, and a widening at the next pause between
   utterances. The ladder in tier 2 is the tier-1 one (8.4 above): a bad measurement at 16 narrows to 8, only

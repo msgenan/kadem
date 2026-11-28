@@ -196,9 +196,10 @@ def test_cli_tier1_wide_rate_from_flag_or_environment(monkeypatch: pytest.Monkey
 
 def test_cli_tier2_codebooks_from_flag_or_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("KADEM_MIMI_WIDE_K", raising=False)
-    assert parse_config(["--name", "a", "--peer-to", "b"])[0].mimi_wide_k == 16  # on (#174)
-    monkeypatch.setenv("KADEM_MIMI_WIDE_K", "8")  # off: tier 2 stays at the floor
-    assert parse_config(["--name", "a", "--peer-to", "b"])[0].mimi_wide_k == 8
+    assert parse_config(["--name", "a", "--peer-to", "b"])[0].mimi_wide_k == 8  # off (#174)
+    assert GatewayConfig("a", "b", Route("a", "call", "b")).mimi_wide_k == 8
+    monkeypatch.setenv("KADEM_MIMI_WIDE_K", "16")  # on: 16 while the link carries them
+    assert parse_config(["--name", "a", "--peer-to", "b"])[0].mimi_wide_k == 16
     cfg, _ = parse_config(["--name", "a", "--peer-to", "b", "--mimi-wide-k", "12"])
     assert cfg.mimi_wide_k == 12
     with pytest.raises(SystemExit):

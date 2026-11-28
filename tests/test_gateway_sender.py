@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import inspect
 import logging
 import threading
 import time
@@ -1081,4 +1082,23 @@ async def test_the_codebook_step_is_off_at_8_and_with_kadem_off(relay: MemoryRel
         await rig(relay, mimi_wide_k=WIDE_CODEBOOKS + 1)
     r = await rig(relay, mimi_wide_k=NUM_CODEBOOKS, kadem=False)
     assert r.leg._wide_k is None  # pyright: ignore[reportPrivateUsage]
+    await r.close()
+
+
+async def test_tier2_stays_at_8_codebooks_by_default() -> None:
+    # #174: the codebook step is off unless asked for, so tier 2 is what main sent.
+    assert inspect.signature(SenderLeg).parameters["mimi_wide_k"].default == NUM_CODEBOOKS
+    relay = RateRelay(kbps=3.0)  # the link that starts tier 2 wide when the step is on
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+
+    async def talk() -> None:
+        while r.leg.tier == 1:
+            await say_live(r.leg, 0.2)
+        await say_live(r.leg, 1.0)
+
+    await asyncio.wait_for(talk(), timeout=15)
+    assert r.leg._selector.mimi_wide_kbps is None  # pyright: ignore[reportPrivateUsage]
+    assert mimi_k(r.leg) == NUM_CODEBOOKS
+    assert set(sizes(relay.frames("audio"))) == {payload_size(4, NUM_CODEBOOKS)}
     await r.close()

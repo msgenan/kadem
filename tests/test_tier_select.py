@@ -976,3 +976,51 @@ def test_a_drop_from_tier2_wide_reaches_tier3_as_fast_as_the_floor_does(
             lost[k16] += c.lost_text
     assert sum(t3[True]) <= sum(t3[False]) and max(t3[True]) <= max(t3[False])
     assert lost[True] <= lost[False] + 1
+
+
+# Recorded from main before #174 on this harness: without tier 2's codebook step (the default,
+# `mimi_wide_kbps` None) every decision, rate step and lost text frame stays the same.
+MAIN_TRACES = [
+    (
+        True, 0, 0.0, 7, ((3.0, 25_000), (1.0, 45_000), (64.0, 105_000)),
+        [(5500, 2), (26000, 3), (50000, 2), (56000, 1)], [(76500, True)], 0,
+    ),
+    (
+        True, 200, 0.0, 2, ((1.2, 25_000), (64.0, 85_000)),
+        [(6500, 3), (30500, 2), (36500, 1)], [(57000, True), (60250, False)], 0,
+    ),
+    (
+        True, 0, 3.0, 1, ((10.0, 25_000), (1.6, 45_000), (64.0, 105_000)),
+        [(25750, 2), (45500, 1)], [(6000, False), (66000, True)], 0,
+    ),
+    (  # a refused up-step restarts the calm and delays proving the last one
+        False, 100, 0.0, 3, ((1.6, 45_000), (64.0, 105_000)),
+        [(5750, 2), (9000, 3), (15000, 2), (32750, 3), (44750, 2), (54750, 1)], [], 0,
+    ),
+    (
+        True, 0, 0.0, 0, ((0.8, 25_000), (64.0, 85_000)),
+        [(9000, 3), (27000, 2), (33000, 1)], [(7000, False), (54000, True)], 1,
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("wide", "jitter_ms", "loss_pct", "seed", "steps", "changes", "rates", "lost_text"),
+    MAIN_TRACES,
+)
+def test_without_the_tier2_step_decisions_match_main(
+    wide: bool,
+    jitter_ms: int,
+    loss_pct: float,
+    seed: int,
+    steps: tuple[tuple[float, int], ...],
+    changes: list[tuple[int, int]],
+    rates: list[tuple[int, bool]],
+    lost_text: int,
+) -> None:
+    call = Call(wide=WIDE if wide else None, jitter_ms=jitter_ms, loss_pct=loss_pct, seed=seed)
+    call.run(5000)
+    for kbps, until_ms in steps:
+        call.set_kbps(kbps)
+        call.run(until_ms)
+    assert (call.changes, call.rates, call.lost_text) == (changes, rates, lost_text)

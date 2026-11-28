@@ -32,13 +32,13 @@ edge does for a browser caller, with the phone leg as the microphone and no push
   narrowing starts at the next frame, also inside speech, with no seam; a widening waits for the
   next pause between utterances. Back up from tier 2 the call lands on the floor. Kadem off, or
   `opus_wide_bps` 6000, stays at 6 kbps with one encoder.
-- **Tier-2 codebooks** (contract 8.4, #174): with Kadem on, tier 2 sends 16 Mimi codebooks while
-  the link carries them and 8 (the floor admission reserves) otherwise (`mimi_wide_k`; 8 turns the
-  step off). It is one Mimi stream that computes 16; only how many go in a payload changes, so a
-  narrowing takes effect at the next payload, also inside speech, and the far decoder reads the
-  count from the payload's length. A widening waits for a pause between utterances. A step down
-  from tier 1 starts at 16 when tier 1's last measurement shows the link carrying it, else at 8;
-  a climb from tier 3 starts at 8.
+- **Tier-2 codebooks** (contract 8.4, #174): tier 2 sends 8 Mimi codebooks (the floor admission
+  reserves) unless `mimi_wide_k` turns on its wide step (off by default): then, with Kadem on, 16
+  while the link carries them and 8 otherwise. It is one Mimi stream that computes 16; only how
+  many go in a payload changes, so a narrowing takes effect at the next payload, also inside
+  speech, and the far decoder reads the count from the payload's length. A widening waits for a
+  pause between utterances. A step down from tier 1 starts at 16 when tier 1's last measurement
+  shows the link carrying it, else at 8; a climb from tier 3 starts at 8.
 - **Mimi**: the tier-2 encoder takes its own model from the gateway's `MimiPool` and gives it back
   when the leg goes up to tier 1 or ends. Through tier 3 it keeps the model, so a return to tier 2
   goes on with the stream the far decoder is in (the far side resets its decoder only after tier-1
@@ -189,7 +189,7 @@ class SenderLeg:
         send_bytes: SendBytes | None = None,
         seal_key: bytes | None = None,
         opus_wide_bps: int = WIDE_BITRATE,  # BITRATE: no wide step, one encoder
-        mimi_wide_k: int = WIDE_CODEBOOKS,  # tier 2's wide step; 8 turns it off (#174)
+        mimi_wide_k: int = NUM_CODEBOOKS,  # tier 2's wide step; 8 (default) keeps it off (#174)
     ) -> None:
         self._send = send
         self._send_bytes = send_bytes
@@ -208,7 +208,7 @@ class SenderLeg:
         self._monotonic = monotonic
         # Tier 1's wide rate above the 6 kbps floor (contract 8.4); Kadem off keeps the floor.
         self._wide_bps = opus_wide_bps if kadem and opus_wide_bps > BITRATE else None
-        # Tier 2's wide codebook count above the 8 floor; the pool's models compute 16.
+        # Tier 2's wide codebook count above the 8 floor; the pool's models compute that many.
         if not NUM_CODEBOOKS <= mimi_wide_k <= WIDE_CODEBOOKS:
             raise ValueError(f"mimi_wide_k must be {NUM_CODEBOOKS}..{WIDE_CODEBOOKS}")
         self._wide_k = mimi_wide_k if kadem and mimi_wide_k > NUM_CODEBOOKS else None

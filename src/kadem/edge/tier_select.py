@@ -116,25 +116,26 @@ def verdict(s: Sample, cfg: SelectConfig) -> Verdict:
     return "ok"
 
 
-def _queue_under(s: Sample, cfg: SelectConfig, share: float) -> bool:
+def _queue_under(s: Sample, cfg: SelectConfig, share: float, low: float = 0.0) -> bool:
     """A queue has started and the link carries under `share` of the send rate.
 
-    The queue is the newest deliveries' delay over the sample's lowest: a big frame's own time on
-    a narrow link (tier 2 at 16 codebooks, #174) is not one.
+    With `low` (the sample's `low_ms`, tier 2's wide step only) the queue is the newest deliveries'
+    delay over the sample's lowest: a big frame's own time on a narrow link (tier 2 at 16
+    codebooks, #174) is not one.
     """
     if s.carry is None or s.recent_ms is None:
         return False
-    return s.carry < share and s.recent_ms - (s.low_ms or 0.0) >= cfg.sharp_ms
+    return s.carry < share and s.recent_ms - low >= cfg.sharp_ms
 
 
-def _widening_queued(s: Sample, cfg: SelectConfig) -> bool:
+def _widening_queued(s: Sample, cfg: SelectConfig, low: float = 0.0) -> bool:
     """Under a widening on probation: a queue has started, before `carry` has its deliveries (#170).
 
     Tier 2 sends three frames a second, so `carry` takes almost 3 s to have its eight (#174).
     """
     if s.carry is None:
-        return s.recent_ms is not None and s.recent_ms - (s.low_ms or 0.0) >= cfg.sharp_ms
-    return _queue_under(s, cfg, cfg.widen_carry)
+        return s.recent_ms is not None and s.recent_ms - low >= cfg.sharp_ms
+    return _queue_under(s, cfg, cfg.widen_carry, low)
 
 
 def sharp(s: Sample, cfg: SelectConfig) -> bool:
@@ -220,8 +221,8 @@ class TierSelector:
         # After a narrowing the floor drains the queue the wide rate left: no step down while
         # the link delivers at least what is sent (or, before `carry` has its deliveries, the
         # delay falls) and nothing is lost; in tier 2 for `drain_max_ms` at most and loss-free.
-        if s.carry is None:
-            falling = s.trend_ms is not None and s.trend_ms < 0
+        if s.carry is None:  # tier 2 only: tier 1 has `carry` soon enough (#174)
+            falling = self.tier == 2 and s.trend_ms is not None and s.trend_ms < 0
         else:
             falling = s.carry >= cfg.drain_carry
         draining = self._probe_queue and falling and s.tail_lost < cfg.tail_lost_bad
@@ -279,7 +280,7 @@ class TierSelector:
         need = self.mimi_wide_kbps if self.tier == 2 else None
         if need is not None and s.link_kbps is not None and s.link_kbps < need:
             return True
-        if not _widening_queued(s, self.cfg):
+        if not _widening_queued(s, self.cfg, (s.low_ms or 0.0) if need is not None else 0.0):
             return False
         if need is None or s.rate_kbps is None:
             return True
@@ -325,6 +326,10 @@ class TierSelector:
         self.pending = None
         if tier < self.tier:  # no room to go up yet: try again after another hold
             self._refused_ms = now_ms
+            # Without tier 2's step a refusal also restarts the calm, as before #174 (it delays
+            # proving the last up-step); with it, the tier-2 floor's widening must not wait on it.
+            if self.mimi_wide_kbps is None:
+                self._calm_ms = now_ms
             return None
         below = tier + 1
         return self._ask(below, now_ms) if below <= BOTTOM else None
