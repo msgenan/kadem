@@ -21,7 +21,7 @@
   background: var(--bg);
 }
 * { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+body { margin: 0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
 button, a.button {
   font: inherit; font-size: .9rem; color: var(--text); background: var(--panel-2);
   border: 1px solid var(--line); border-radius: 6px; padding: .35rem .9rem; cursor: pointer;
@@ -54,7 +54,7 @@ header.top .spacer { flex: 1; }
 
 /* two sides */
 main.sides {
-  flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; padding: .8rem 1.2rem 1rem;
+  flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); gap: 1rem; padding: .8rem 1.2rem 1rem;
   min-height: 0;
 }
 main.sides.stale { opacity: .55; }
@@ -81,8 +81,14 @@ section.side.on { --accent: var(--on); --soft: var(--on-soft); }
 .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
 
 /* map */
-.map-wrap { position: relative; height: 34vh; min-height: 220px; border-radius: 6px; overflow: hidden; background: #1a222c; }
+.map-wrap { position: relative; height: 28vh; min-height: 220px; border-radius: 6px; overflow: hidden; background: #1a222c; }
 .map { position: absolute; inset: 0; background: #1a222c; }
+.map.offline, .map.offline.leaflet-container {
+  background-color: #1a222c;
+  background-image: linear-gradient(#ffffff0d 1px, transparent 1px), linear-gradient(90deg, #ffffff0d 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+.leaflet-control-scale-line { background: #0d1117cc; color: var(--text); border-color: var(--muted); }
 .map-note {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   text-align: center; padding: 1.5rem; color: var(--text); font-size: 1.1rem; pointer-events: none;

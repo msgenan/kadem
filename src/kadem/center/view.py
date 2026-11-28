@@ -10,6 +10,12 @@ A caller redials with a new call id (`lg-kapali-c01-1`, `-2`, ...), so callers a
 call id without its trailing `-<n>`. First info on the panel is measured from the caller's first
 dial (busy notices included), because waiting through busy signals is part of what the operator
 loses; the contract counters in `links` keep measuring from the accepted call.
+
+On the Kadem-on side a busy notice of a caller who then got through is a tier step-down
+(`fallbacks`), not a busy signal: the caller never heard "busy". The live stage call is left out of
+the side counters (it is not one of the 40 synthetic callers) and only shows as `live`; it still
+joins the incidents. Incident ids come from their first report, so they stay put when a late report
+changes the order.
 """
 
 from __future__ import annotations
@@ -95,6 +101,7 @@ class _Side:
     reached: set[str] = field(default_factory=set)
     busy_callers: set[str] = field(default_factory=set)
     busy_signals: int = 0
+    fallbacks: int = 0
     calls: int = 0
     live: int = 0
 
@@ -106,6 +113,7 @@ class _Side:
             # callers whose every attempt so far was busy (they are redialling or gave up)
             "busy": len(self.busy_callers - self.accepted),
             "busy_signals": self.busy_signals,
+            "fallbacks": self.fallbacks,
             "first_info_ms": first_info,
             "first_info_median_ms": statistics.median(first_info) if first_info else None,
             "live": self.live,
@@ -116,7 +124,9 @@ def side_counters(
     reports: Iterable[PanelReport], busy: Sequence[BusyNotice]
 ) -> dict[str, dict[str, Any]]:
     """Counters for the Kadem off and on halves of the panel."""
-    reports = list(reports)
+    everything = list(reports)
+    reports = [r for r in everything if not r.live]
+    live_keys = {caller_key(r.call_id) for r in everything if r.live}
     sides = {name: _Side() for name in SIDES}
     key_side: dict[str, str] = {}
     link_side: dict[str, str] = {}
@@ -126,10 +136,12 @@ def side_counters(
         key_side[key] = report_side(r)
         link_side.setdefault(r.link, report_side(r))
         first_dial[key] = min(first_dial.get(key, r.t_call_ms), r.t_call_ms)
+    busy = [b for b in busy if caller_key(b.call_id) not in live_keys]
     for b in busy:
         key = caller_key(b.call_id)
         first_dial[key] = min(first_dial.get(key, b.t_ms), b.t_ms)
 
+    accepted = set(key_side)
     for b in busy:
         key = caller_key(b.call_id)
         name = LINK_SIDE.get(b.link) or key_side.get(key) or link_side.get(b.link)
@@ -138,7 +150,10 @@ def side_counters(
         side = sides[name]
         side.callers.add(key)
         side.busy_callers.add(key)
-        side.busy_signals += 1
+        if name == "on" and key in accepted:
+            side.fallbacks += 1
+        else:
+            side.busy_signals += 1
 
     first_info: dict[str, list[int]] = {name: [] for name in SIDES}
     for r in reports:
@@ -148,11 +163,13 @@ def side_counters(
         side.callers.add(key)
         side.accepted.add(key)
         side.calls += 1
-        side.live += int(r.live)
         if r.reached:
             side.reached.add(key)
         if r.t_first_info_ms is not None:
             first_info[name].append(r.t_first_info_ms - first_dial[key])
+    for r in everything:
+        if r.live:
+            sides[report_side(r)].live += 1
     return {name: sides[name].as_dict(sorted(first_info[name])) for name in SIDES}
 
 
@@ -169,7 +186,7 @@ def incidents(reports: Iterable[PanelReport]) -> list[dict[str, Any]]:
             texts = [r.text for r in sorted(rs, key=lambda r: r.t_call_ms) if r.text]
             item = inc.as_dict()
             item.update(
-                id=f"{name}-{inc.id}",
+                id=f"{name}-{inc.report_ids[0]}",
                 side=name,
                 priority_parts={
                     "trapped": parts.trapped,

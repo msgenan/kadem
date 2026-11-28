@@ -22,6 +22,7 @@ from kadem.center.state import CenterState
 log = logging.getLogger("kadem.center")
 
 PUSH_INTERVAL_S = 0.25
+LIVE_SEND_TIMEOUT_S = 0.5
 WEB_DIR = Path(__file__).resolve().parents[3] / "web" / "center"
 DEFAULT_RELAY_URL = "ws://127.0.0.1:8800"
 
@@ -55,16 +56,17 @@ def create_app(
 
     async def live_loop() -> None:
         """Fan the live call's PCM and text out to every `/ws/live` listener."""
+
+        async def send(ws: WebSocket, item: bytes | str) -> None:
+            try:
+                coro = ws.send_bytes(item) if isinstance(item, bytes) else ws.send_text(item)
+                await asyncio.wait_for(coro, LIVE_SEND_TIMEOUT_S)
+            except (WebSocketDisconnect, RuntimeError, TimeoutError):
+                listeners.discard(ws)  # a stuck or closed listener must not hold up the others
+
         while True:
             item = await hub.queue.get()
-            for ws in list(listeners):
-                try:
-                    if isinstance(item, bytes):
-                        await ws.send_bytes(item)
-                    else:
-                        await ws.send_text(item)
-                except (WebSocketDisconnect, RuntimeError):
-                    listeners.discard(ws)
+            await asyncio.gather(*(send(ws, item) for ws in list(listeners)))
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

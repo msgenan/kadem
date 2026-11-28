@@ -9,7 +9,11 @@
   };
   const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
   const ATTRIBUTION = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> katkıcıları';
-  const DEFAULT_VIEW = [[40.979, 28.722], 15]; // Avcılar, the scenario neighbourhood
+  const DEFAULT_VIEW = [[40.98, 28.728], 16]; // Avcılar, the scenario neighbourhood
+  // Offline backdrop: one image exported by hand from openstreetmap.org (Share → Image) for this
+  // box, saved as vendor/avcilar-osm.png. Used only when tiles fail; never bulk-download tiles.
+  const OFFLINE_IMAGE = "/static/vendor/avcilar-osm.png";
+  const OFFLINE_BOUNDS = [[40.9735, 28.7195], [40.9862, 28.737]];
 
   const sidesEl = document.getElementById("sides");
   const tpl = document.getElementById("side-tpl");
@@ -41,15 +45,34 @@
     map.setView(...DEFAULT_VIEW);
     L.control.zoom({ position: "topright" }).addTo(map);
     map.attributionControl.setPrefix(false);
+    L.control.scale({ position: "bottomleft", imperial: false }).addTo(map);
     let loaded = 0;
     let failed = 0;
     const tiles = L.tileLayer(TILE_URL, { maxZoom: 19, attribution: ATTRIBUTION });
     tiles.on("tileload", () => { loaded++; side.f("tile-note").hidden = true; });
-    tiles.on("tileerror", () => { failed++; if (!loaded && failed >= 2) side.f("tile-note").hidden = false; });
+    tiles.on("tileerror", () => { failed++; if (!loaded && failed >= 2) goOffline(side, tiles); });
     tiles.addTo(map);
-    if (!navigator.onLine) side.f("tile-note").hidden = false;
-    map.on("dragstart zoomstart", (ev) => { if (ev.originalEvent || ev.type === "dragstart") side.userMoved = true; });
     side.map = map;
+    if (!navigator.onLine) goOffline(side, tiles);
+    map.on("dragstart zoomstart", (ev) => { if (ev.originalEvent || ev.type === "dragstart") side.userMoved = true; });
+  }
+
+  // Tiles failed: drop them, show the hand-exported image if it is there, else a plain grid.
+  // The incident dots and the list keep working either way.
+  function goOffline(side, tiles) {
+    if (side.offline) return;
+    side.offline = true;
+    tiles.remove();
+    side.node.querySelector(".map").classList.add("offline");
+    const note = side.f("tile-note");
+    note.hidden = false;
+    note.textContent = "İnternet yok: sade harita. Noktalar ve liste çalışıyor.";
+    const img = new Image();
+    img.onload = () => {
+      L.imageOverlay(OFFLINE_IMAGE, OFFLINE_BOUNDS, { attribution: ATTRIBUTION }).addTo(side.map).bringToBack();
+      note.textContent = "İnternet yok: kaydedilmiş harita görüntüsü. Noktalar ve liste çalışıyor.";
+    };
+    img.src = OFFLINE_IMAGE;
   }
 
   function radius(reports) {
@@ -175,7 +198,8 @@
     f("reached").textContent = K.count(c.reached);
     f("reached-bar").style.width = c.callers ? `${(100 * c.reached) / c.callers}%` : "0";
     f("busy").textContent = K.count(c.busy);
-    f("busy-s").textContent = c.busy_signals ? `${c.busy_signals} meşgul sinyali` : "meşgul sinyali yok";
+    const busyText = c.busy_signals ? `${c.busy_signals} meşgul sinyali` : "meşgul yok";
+    f("busy-s").textContent = c.fallbacks ? `${busyText} · ${c.fallbacks} kademe düşürme` : busyText;
     f("first").innerHTML = c.first_info_median_ms == null ? "—" : `${K.seconds(c.first_info_median_ms)}<span class="unit">sn</span>`;
     f("first-s").textContent = c.first_info_ms?.length ? `ilk aramadan · ${c.first_info_ms.length} arayan` : "ilk aramadan ilk bilgiye";
   }

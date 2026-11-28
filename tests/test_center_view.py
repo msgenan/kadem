@@ -61,8 +61,9 @@ def test_side_counters_split_by_kadem_and_count_busy_callers() -> None:
     assert off["busy"] == 1 and off["busy_signals"] == 4
     # first info is measured from the first dial (t=0), not from the accepted call (t=10 s)
     assert off["first_info_ms"] == [14_000] and off["first_info_median_ms"] == 14_000
-    assert on["callers"] == 3 and on["reached"] == 2 and on["busy"] == 0 and on["live"] == 1
-    assert on["first_info_ms"] == [200, 400] and on["first_info_median_ms"] == 300
+    # the live stage call (mac-1) only shows as `live`, not as one of the callers
+    assert on["callers"] == 2 and on["reached"] == 1 and on["busy"] == 0 and on["live"] == 1
+    assert on["first_info_ms"] == [400] and on["first_info_median_ms"] == 400
 
 
 def test_busy_side_falls_back_to_link_names_and_reports_on_the_link() -> None:
@@ -70,7 +71,7 @@ def test_busy_side_falls_back_to_link_names_and_reports_on_the_link() -> None:
     assert s["off"]["busy"] == 1 and s["on"]["busy"] == 1
     # a Kadem-on caller busy on tier 1 that then got tier 3 is not busy (other link: by its report)
     s = side_counters([R("b-2", kadem=True, link="x")], [BusyNotice("b-1", "x", 0)])
-    assert s["on"]["busy"] == 0 and s["on"]["busy_signals"] == 1
+    assert s["on"]["busy"] == 0 and s["on"]["busy_signals"] == 0 and s["on"]["fallbacks"] == 1
     assert s["off"] == {**s["off"], "callers": 0, "busy": 0, "first_info_median_ms": None}
 
 
@@ -86,7 +87,7 @@ def test_incidents_merge_per_side_sorted_by_priority_with_parts() -> None:
     out = incidents(reports)
     assert [i["side"] for i in out] == ["off", "on", "on"]
     off, top, second = out
-    assert top["report_ids"] == ["c-1"] and top["id"].startswith("on-")
+    assert top["report_ids"] == ["c-1"] and top["id"] == "on-c-1"
     assert top["priority_parts"] == {
         "trapped": 120.0,
         "injured": 0.0,
@@ -97,7 +98,7 @@ def test_incidents_merge_per_side_sorted_by_priority_with_parts() -> None:
     assert second["report_ids"] == ["a-1", "b-1"] and second["reports"] == 2
     assert second["live"] and second["labels"] == ["Arayan B"]
     assert second["text"] == "Yelkovan Sokak 14 çöktü"
-    assert off["lat"] is None and off["report_ids"] == ["e-1"] and off["id"].startswith("off-")
+    assert off["lat"] is None and off["report_ids"] == ["e-1"] and off["id"] == "off-e-1"
     assert len({i["id"] for i in out}) == 3
 
 
@@ -213,7 +214,35 @@ def test_link_decides_the_side_and_other_links_go_by_kadem() -> None:
         R("mac-1", kadem=True, link="main", live=True, lat=LAT + 0.02, lon=LON),
     ]
     s = side_counters(reports, [BusyNotice("c-1", "acik", 0)])
-    assert s["off"]["calls"] == 1 and s["on"]["calls"] == 2 and s["on"]["live"] == 1
+    assert s["off"]["calls"] == 1 and s["on"]["calls"] == 1 and s["on"]["live"] == 1
     assert s["on"]["busy"] == 1 and s["off"]["busy"] == 0
     sides = {i["report_ids"][0]: i["side"] for i in incidents(reports)}
     assert sides == {"a-1": "off", "b-1": "on", "mac-1": "on"}
+
+
+def test_kadem_on_step_downs_are_fallbacks_and_off_redials_stay_busy_signals() -> None:
+    reports = [
+        R("lg-acik-c01-3", kadem=True, link="acik"),
+        R("lg-kapali-c01-2", kadem=False, link="kapali"),
+    ]
+    busy = [
+        BusyNotice("lg-acik-c01-1", "acik", 0),  # tier 1 busy, then tier 2 busy, then tier 3
+        BusyNotice("lg-acik-c01-2", "acik", 0),
+        BusyNotice("lg-kapali-c01-1", "kapali", 0),  # heard busy, redialled, got through
+        BusyNotice("mac-1", "main", 0),  # the live call's own step-down: not counted
+    ]
+    s = side_counters([*reports, R("mac-2", kadem=True, link="main", live=True)], busy)
+    assert s["on"]["fallbacks"] == 2 and s["on"]["busy_signals"] == 0 and s["on"]["busy"] == 0
+    assert s["off"]["busy_signals"] == 1 and s["off"]["fallbacks"] == 0 and s["off"]["busy"] == 0
+    assert s["on"]["callers"] == 1
+
+
+def test_incident_id_stays_when_a_late_report_reorders_incidents() -> None:
+    a = R("a-1", kadem=True, lat=LAT, lon=LON, t_call_ms=1_000)
+    b = R("b-1", kadem=True, lat=LAT + 0.01, lon=LON, t_call_ms=2_000)
+    ids = {i["report_ids"][0]: i["id"] for i in incidents([a, b])}
+    early = R(
+        "z-1", kadem=True, lat=LAT + 0.02, lon=LON, t_call_ms=500
+    )  # arrives late, dialled first
+    ids2 = {i["report_ids"][0]: i["id"] for i in incidents([a, b, early])}
+    assert ids2["a-1"] == ids["a-1"] == "on-a-1" and ids2["b-1"] == ids["b-1"]

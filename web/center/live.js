@@ -10,6 +10,10 @@
   let gotState = false;
   let current = null; // call_id of the live call on screen
   let utterances = []; // [{kind, text, tier}]
+  // The snapshot's report text already holds every packet up to its `received_ms`; /ws/live
+  // messages at or before that time are duplicates of it.
+  let seededUntil = null;
+  let seen = new Set(); // `${received_ms}|${text}` of packets already shown
   let audio = null; // {ctx, next}
   const unavailable = new Map(); // tier -> reason
 
@@ -34,6 +38,8 @@
     if (r.call_id !== current) {
       current = r.call_id;
       utterances = r.text ? [{ kind: "utterance", text: r.text, tier: r.tier }] : [];
+      seededUntil = r.text ? r.received_ms : null;
+      seen = new Set();
       unavailable.clear();
       renderTranscript();
     }
@@ -93,8 +99,14 @@
       return;
     }
     if (msg.type !== "text") return;
-    if (msg.call_id !== current) { current = msg.call_id; utterances = []; }
-    if (msg.text) { utterances.push({ kind: msg.kind, text: msg.text, tier: msg.tier }); renderTranscript(); }
+    if (msg.call_id !== current) { current = msg.call_id; utterances = []; seededUntil = null; seen = new Set(); }
+    if (!msg.text) return;
+    if (seededUntil != null && msg.received_ms != null && msg.received_ms <= seededUntil) return;
+    const key = `${msg.received_ms}|${msg.text}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    utterances.push({ kind: msg.kind, text: msg.text, tier: msg.tier });
+    renderTranscript();
   }
 
   // --- audio ---------------------------------------------------------------------------------
