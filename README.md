@@ -46,17 +46,18 @@ uv run python -m kadem.eval                                  # kademe başına b
 
 Bileşenler aktarıcıyı `KADEM_RELAY_URL` ile bulur (varsayılan `ws://127.0.0.1:8800`). Portlar
 `KADEM_RELAY_PORT`, `KADEM_EDGE_PORT`, `KADEM_CENTER_PORT` ile değişir. `kadem.eval` kayıt yoksa
-`--synth` ile Piper'a örnek okutur; `--voices a,b` yalnız seçilen sesleri ölçer.
+örnekleri Piper'a okutur (`--synth` her seferinde yeniden okutur); `--voices a,b` yalnız seçilen sesleri ölçer.
 
 **Sunucu ve SSH tüneli.** Demoda aktarıcı ekip sunucusunda systemd servisi olarak koşar ve yalnız
 `127.0.0.1:8800`'ü dinler; iki dizüstü ona SSH tüneliyle bağlanır, böylece salon wifi'ı istemcileri ayırsa da
 çalışır. Her makinede tüneli açın, `KADEM_RELAY_URL` varsayılanında kalır:
 
 ```sh
-ssh -N -L 8800:127.0.0.1:8800 -o ServerAliveInterval=15 -i ~/.ssh/kadem_server root@<sunucu>
+ssh -N -L 8800:127.0.0.1:8800 -o ServerAliveInterval=15 -o ExitOnForwardFailure=yes \
+  -i ~/.ssh/kadem_server -o IdentitiesOnly=yes root@<sunucu>
 ```
 
-`<sunucu>` ekipte ayrıca paylaşılır, repoya yazılmaz. Kurulum, anahtar ve servis ayrıntıları:
+`<sunucu>` ekipte ayrıca paylaşılır, repoya yazılmaz. Windows (PowerShell) komutu, kurulum, anahtar ve servis ayrıntıları:
 [docs/server.md](docs/server.md). Tünel açıkken o makinede yerel aktarıcı koşturmayın (port çakışır).
 
 **Arayan sayfası.** Kademe elle (1 Opus, 2 Mimi, 3 anlam modu) ya da "Otomatik" ile seçilir; otomatik
