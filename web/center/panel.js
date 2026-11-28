@@ -289,7 +289,8 @@
     if (known && c.callers) {
       notes = side.name === "off"
         ? `<div><b>${K.count(c.busy)}</b> arayan meşgul aldı</div><div>${K.count(c.busy_signals)} meşgul sinyali</div>`
-        : `<div><b>${K.count(c.fallbacks)}</b> arayan kademe düşürdü</div><div>${c.busy ? `${K.count(c.busy)} meşgul` : "meşgul yok"}</div>`;
+        // #59: on the Kadem-on side a step-down is not a busy signal; name busy signals only when there are some
+        : `<div><b>${K.count(c.fallbacks)}</b> arayan kademe düşürdü</div>${c.busy_signals ? `<div>${K.count(c.busy_signals)} meşgul sinyali</div>` : ""}`;
       if (c.live) notes += `<div><span class="live-tag">${c.live} canlı arama</span></div>`;
     } else if (known) {
       notes = "<div>Henüz arama yok</div>";
