@@ -370,6 +370,7 @@ async def test_tier3_call_sends_intro_and_utterance_but_no_audio(relay: FakeRela
     assert page.last["pick"] == 3
     await edge.handle_text({"type": "call", "kadem": True})
     await until(lambda: page.last["last_kind"] == "intro")
+    await until(lambda: relay.of_type("call_request") and frames(relay, "intro"))
     (req,) = relay.of_type("call_request")
     assert req["tier"] == 3 and req["kadem"] is True
     (intro,) = frames(relay, "intro")
@@ -377,6 +378,7 @@ async def test_tier3_call_sends_intro_and_utterance_but_no_audio(relay: FakeRela
 
     await speak(edge)
     await until(lambda: page.last["utterances"] == 1)
+    await until(lambda: frames(relay, "utterance"))  # the page counts at send, the relay later
     assert not frames(relay, "audio")  # tier 3: the phone sends no audio at all
     (utt,) = frames(relay, "utterance")
     payload = rc.frame_payload(utt)
@@ -394,6 +396,7 @@ async def test_tier1_kadem_on_sends_text_beside_the_audio(relay: FakeRelay) -> N
     await until(lambda: page.last["last_kind"] == "intro")
     await speak(edge)
     await until(lambda: page.last["utterances"] == 1)
+    await until(lambda: frames(relay, "utterance"))
     assert frames(relay, "audio") and all(f["tier"] == 1 for f in frames(relay, "audio"))
     assert frames(relay, "utterance")[0]["seq"] > frames(relay, "audio")[-1]["seq"]
     await edge.close()
