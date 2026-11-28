@@ -1,0 +1,232 @@
+"""Receiving gateway leg (contract 8.4): one inbound relay leg played into a phone leg.
+
+Frames from the relay go through `Reorder` (seq order) to one decode worker, which keeps the
+decoders' state in call order:
+- tier 1 audio -> Opus, tier 2 audio -> Mimi (a model of its own from the `MimiPool`), both at
+  24 kHz, with silence for lost audio frames (`edge.listener.concealment`), then one stream
+  resampler to 8 kHz;
+- tier 3 utterances -> Piper, paced by the packet's prosody, resampled to 8 kHz as TTS speech.
+  Tier 1/2 utterances are not spoken (the audio carries them) unless this leg has no Mimi model,
+  in which case tier 2 is spoken like tier 3;
+- the decoded PCM goes into a `Playout`, and `run` writes one 20 ms frame to the phone leg every
+  20 ms, comfort noise when there is nothing to play.
+
+While TTS speech is written to the leg, the echo gate (shared with the sending leg of the same
+phone) is told, so the far side's words are not cut and sent back. Logs carry sizes, never text.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections.abc import Callable
+from typing import Any, Protocol
+
+from kadem.codecs import anlam
+from kadem.codecs.anlam import Prosody
+from kadem.codecs.audio import SAMPLE_RATE, resample, to_float, to_int16
+from kadem.codecs.opus import OpusDecoder
+from kadem.codecs.telephony import StreamResampler
+from kadem.edge import relay_client as rc
+from kadem.edge.listener import concealment
+from kadem.gateway.leg import SAMPLE_RATE as PHONE_RATE
+from kadem.gateway.leg import PhoneLeg
+from kadem.gateway.mimi_pool import MimiPool
+from kadem.gateway.playout import FRAME_S, Frame, Playout, Reorder
+from kadem.gateway.segmenter import EchoGate
+
+log = logging.getLogger(__name__)
+
+LEAD_FRAMES = 2  # written ahead at start, so a leg with its own 20 ms clock never runs dry
+
+
+class Voice(Protocol):
+    def speak(self, text: str, prosody: Prosody | None = None) -> bytes:
+        """PCM s16le mono 24 kHz (`codecs.tts.Speaker`)."""
+        ...
+
+
+class Receiver:
+    """Decodes one inbound leg and plays it into `leg` at a steady 20 ms pace."""
+
+    def __init__(
+        self,
+        leg: PhoneLeg,
+        *,
+        call_id: str = "",
+        gate: EchoGate | None = None,
+        speaker: Voice | None = None,
+        mimi: MimiPool | None = None,
+        playout: Playout | None = None,
+        reorder: Reorder | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.leg = leg
+        self.call_id = call_id or leg.leg_id
+        self.gate = gate
+        self.speaker = speaker
+        self.mimi = mimi
+        self.playout = playout if playout is not None else Playout()
+        self.reorder = reorder if reorder is not None else Reorder()
+        self.clock = clock
+        self._opus = OpusDecoder()
+        self._down = StreamResampler(SAMPLE_RATE, PHONE_RATE)
+        self._prev_audio: tuple[int, str, int, int] | None = None
+        self._mimi_model: Any = None
+        self._mimi_decoder: Any = None
+        self._mimi_failed = False
+        self._queue: asyncio.Queue[Frame] = asyncio.Queue()
+        self._worker: asyncio.Task[None] | None = None
+        self._closed = False
+        self.frames_in = 0
+        self.concealed_s = 0.0
+        self.spoken = 0
+
+    async def handle(self, msg: dict[str, Any]) -> None:
+        """Take one relay message for this leg; only `frame` messages matter here."""
+        if msg.get("type") != "frame" or self._closed:
+            return
+        try:
+            frame = Frame(
+                seq=int(msg.get("seq", 0)),
+                kind=str(msg.get("kind")),
+                tier=int(msg.get("tier", 1)),
+                t_send_ms=int(msg.get("t_send_ms", 0)),
+                payload=rc.frame_payload(msg),
+            )
+        except (TypeError, ValueError) as exc:
+            log.warning("[%s] bad frame message: %s", self.call_id, exc)
+            return
+        self.frames_in += 1
+        self._submit(self.reorder.push(frame, self.clock()))
+
+    async def tick(self, now: float) -> None:
+        """One 20 ms step: release frames that waited long enough, write one frame to the leg."""
+        self._submit(self.reorder.pop(now))
+        pcm, speech = self.playout.pull(now)
+        if speech and self.gate is not None:
+            self.gate.played(now, FRAME_S)
+        await self.leg.play(pcm)
+
+    async def run(self) -> None:
+        """Play into the leg every 20 ms until `close`."""
+        loop = asyncio.get_running_loop()
+        for _ in range(LEAD_FRAMES):
+            await self.tick(self.clock())
+        due = loop.time()
+        while not self._closed:
+            await self.tick(self.clock())
+            due += FRAME_S
+            if due < loop.time() - 10 * FRAME_S:  # stalled (laptop asleep): restart, no burst
+                due = loop.time()
+            await asyncio.sleep(max(0.0, due - loop.time()))
+
+    async def drain(self) -> None:
+        """Wait until every released frame is decoded (tests, and before a clean close)."""
+        await self._queue.join()
+
+    async def close(self) -> None:
+        """Stop playing and decoding; give the Mimi model back. Does not hang up the leg."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._worker is not None:
+            self._worker.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._worker
+        self.playout.clear()
+        if self._mimi_model is not None and self.mimi is not None:
+            self.mimi.release(self._mimi_model)
+            self._mimi_model = self._mimi_decoder = None
+
+    def _submit(self, frames: list[Frame]) -> None:
+        if not frames or self._closed:
+            return
+        if self._worker is None:
+            self._worker = asyncio.create_task(self._work())
+        for frame in frames:
+            self._queue.put_nowait(frame)
+
+    async def _work(self) -> None:
+        while True:
+            frame = await self._queue.get()
+            try:
+                await self._decode(frame)
+            except Exception as exc:  # one bad frame must not stop the leg
+                log.warning(
+                    "[%s] bad %s frame (tier %d, %d B): %s",
+                    self.call_id,
+                    frame.kind,
+                    frame.tier,
+                    len(frame.payload),
+                    exc,
+                )
+            finally:
+                self._queue.task_done()
+
+    async def _decode(self, frame: Frame) -> None:
+        if frame.kind == "audio":
+            await self._audio(frame)
+        elif frame.kind == "utterance":
+            fields = anlam.decode(frame.payload)
+            spoken = frame.tier == 3 or (frame.tier == 2 and await self._decoder() is None)
+            log.info(
+                "[%s] utterance %d B (tier %d)%s",
+                self.call_id,
+                len(frame.payload),
+                frame.tier,
+                ", spoken" if spoken else "",
+            )
+            if spoken and fields.text:
+                await self._speak(fields.text, fields.prosody)
+
+    async def _audio(self, frame: Frame) -> None:
+        gap = concealment(self._prev_audio, frame.seq, frame.tier, frame.t_send_ms)
+        self._prev_audio = (frame.seq, "audio", frame.tier, frame.t_send_ms)
+        if frame.tier == 1:
+            pcm = self._opus.decode_frame(frame.payload)
+        elif frame.tier == 2:
+            decoder = await self._decoder()
+            if decoder is None:
+                return
+            pcm = await asyncio.to_thread(decoder.decode_frame, frame.payload)
+        else:
+            return
+        self.concealed_s += len(gap) / 2 / SAMPLE_RATE
+        out = to_int16(self._down.process(gap + pcm)).tobytes()
+        self.playout.add(out, self.clock())
+
+    async def _decoder(self) -> Any:
+        """This leg's Mimi decoder, made on first need; None when no model can be had."""
+        if self._mimi_decoder is None and not self._mimi_failed:
+            if self.mimi is None:
+                self._mimi_failed = True
+            else:
+                try:
+                    self._mimi_model = await asyncio.to_thread(self.mimi.acquire)
+                    if self._mimi_model is None:
+                        raise RuntimeError("every Mimi model is in use")
+                    self._mimi_decoder = await asyncio.to_thread(_mimi_decoder, self._mimi_model)
+                except Exception as exc:
+                    log.warning("[%s] no Mimi, tier 2 is spoken from text: %s", self.call_id, exc)
+                    if self._mimi_model is not None:
+                        self.mimi.release(self._mimi_model)
+                        self._mimi_model = None
+                    self._mimi_failed = True
+        return self._mimi_decoder
+
+    async def _speak(self, text: str, prosody: Prosody | None) -> None:
+        if self.speaker is None:
+            return
+        pcm = await asyncio.to_thread(self.speaker.speak, text, prosody)
+        audio = resample(to_float(pcm), SAMPLE_RATE, PHONE_RATE)
+        self.playout.add(to_int16(audio).tobytes(), self.clock(), speech=True)
+        self.spoken += 1
+
+
+def _mimi_decoder(model: Any) -> Any:
+    from kadem.codecs.neural import MimiDecoder
+
+    return MimiDecoder(model=model)
