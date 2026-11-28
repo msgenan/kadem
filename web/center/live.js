@@ -16,6 +16,29 @@
   let seen = new Set(); // `${received_ms}|${text}` of packets already shown
   let audio = null; // {ctx, next}
   const unavailable = new Map(); // tier -> reason
+  const SLOW_MS = 15000;
+  K.icons(document);
+
+  // Kademe merdiveni: the current tier is the lit step, tiers this call already used are marked.
+  const tiersSeen = new Set();
+  function renderTier(tier, active) {
+    const stair = $("tier");
+    stair.dataset.t = tier ?? "";
+    stair.classList.toggle("idle", !active);
+    if (active && tier) tiersSeen.add(tier);
+    stair.querySelectorAll(".step").forEach((el) => {
+      const t = Number(el.dataset.t);
+      el.classList.toggle("now", !!active && t === tier);
+      el.classList.toggle("was", !!active && t !== tier && tiersSeen.has(t));
+    });
+    stair.setAttribute("aria-label", active && tier ? `${K.TIERS[tier] || `Kademe ${tier}`}, şu an` : "Kademe: arama yok");
+  }
+
+  function setField(id, value) {
+    const el = $(id);
+    el.textContent = value;
+    el.classList.toggle("unset", value === "—");
+  }
 
   // --- state snapshot (call, fields, incident) ----------------------------------------------
 
@@ -26,13 +49,14 @@
 
   function renderState(state) {
     gotState = true;
-    K.setPill($("relay"), state.relay?.connected, state.relay?.connected ? "Aktarıcı bağlı" : "Aktarıcı bağlı değil");
+    K.setPill($("relay"), !!state.relay?.connected, state.relay?.connected ? "Aktarıcı bağlı" : "Aktarıcı bağlı değil");
+    showBanner(state.relay?.connected ? "" : "Aktarıcıya (relay) bağlı değil: yeni arama gelmez. Merkez yeniden bağlanmayı deniyor.");
     const r = liveReport(state);
     if (!r) {
       $("who").textContent = "Canlı arama bekleniyor";
-      $("tier").hidden = true;
+      renderTier(null, false);
       $("live-chip").hidden = true;
-      if (!utterances.length) showEmpty("Henüz canlı arama yok. Mac'teki arayan 112'yi aradığında yazı burada akar.");
+      if (!utterances.length) showEmpty("Henüz canlı arama yok", "Mac'teki arayan 112'yi aradığında yazı burada akar", "phone");
       return;
     }
     if (r.call_id !== current) {
@@ -41,22 +65,25 @@
       seededUntil = r.text ? r.received_ms : null;
       seen = new Set();
       unavailable.clear();
+      tiersSeen.clear();
       renderTranscript();
     }
     $("who").textContent = `${r.label || r.caller_id || r.call_id}${r.ended ? " · kapandı" : ""}`;
     $("live-chip").hidden = r.ended;
-    $("tier").hidden = false;
-    $("tier").dataset.t = r.tier;
-    $("tier").textContent = K.TIERS[r.tier] || `Kademe ${r.tier}`;
-    $("f-loc").textContent = r.lat == null ? "—" : `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
-    $("f-people").textContent = r.people == null ? "—" : K.count(r.people);
-    $("f-trapped").textContent = r.trapped == null ? "—" : K.count(r.trapped);
-    $("f-injured").textContent = r.injured == null ? "—" : K.count(r.injured);
+    renderTier(r.tier, !r.ended);
+    const nf5 = (v) => v.toLocaleString("tr-TR", { minimumFractionDigits: 5, maximumFractionDigits: 5 });
+    setField("f-loc", r.lat == null ? "—" : `${nf5(r.lat)}, ${nf5(r.lon)}`);
+    setField("f-people", r.people == null ? "—" : K.count(r.people));
+    setField("f-trapped", r.trapped == null ? "—" : K.count(r.trapped));
+    setField("f-injured", r.injured == null ? "—" : K.count(r.injured));
     const hz = K.hazardNames(r.hazards);
-    $("f-hazards").textContent = hz.length ? hz.join(", ") : "—";
-    $("f-first").textContent = r.t_first_info_ms == null ? "—" : `${K.seconds(r.t_first_info_ms - r.t_call_ms)} sn`;
+    setField("f-hazards", hz.length ? hz.join(", ") : "—");
+    setField("f-first", r.t_first_info_ms == null ? "—" : `${K.seconds(r.t_first_info_ms - r.t_call_ms)} sn`);
     renderIncident(state, r);
-    if (!utterances.length) showEmpty(r.kadem ? "Arayan konuşunca yazı burada akar." : "Kadem kapalı: bu aramada yazı yok, yalnız ses.");
+    if (!utterances.length) {
+      if (r.kadem) showEmpty("Arayan konuşunca yazı burada akar", "Her konuşma telefonda yazıya çevrilip sesin yanında gelir", "mic");
+      else showEmpty("Kadem kapalı: bu aramada yazı yok", "Bilgi yalnız seste; sesi açıp dinleyin", "volume");
+    }
   }
 
   function renderIncident(state, r) {
@@ -74,21 +101,21 @@
     el.className = "incident";
     el.style.setProperty("--pc", K.BAND_COLOR[K.band(inc.priority)]);
     const others = inc.reports - 1;
-    el.innerHTML = `<b class="big num">${Math.round(inc.priority)}</b> puan · sırada <b>${idx + 1}.</b><br>` +
-      (others > 0 ? `${others} başka arayanla aynı olayda (${inc.reports} kişi aynı binayı bildiriyor)` : "Bu konumdan ilk bildirim");
+    el.innerHTML = `<b class="big num">${Math.round(inc.priority)}</b><div class="tx"><b>Sırada ${idx + 1}., ${K.esc(K.BAND_NAME[K.band(inc.priority)])}</b>puan, ` +
+      (others > 0 ? `${inc.reports} kişi aynı binayı bildiriyor` : "bu konumdan ilk bildirim") + "</div>";
   }
 
   // --- transcript ---------------------------------------------------------------------------
 
-  function showEmpty(text) {
-    $("transcript").innerHTML = `<div class="empty">${K.esc(text)}</div>`;
+  function showEmpty(text, sub, ic) {
+    $("transcript").innerHTML = `<div class="empty">${ic ? icon(ic, 32) : ""}${K.esc(text)}${sub ? `<small>${K.esc(sub)}</small>` : ""}</div>`;
   }
 
   function renderTranscript() {
     const el = $("transcript");
     const items = utterances.filter((u) => u.text);
     if (!items.length) return;
-    el.innerHTML = items.map((u) => `<div class="utt"><small>${u.kind === "intro" ? "ilk bilgi" : K.esc(K.TIERS[u.tier] || "")}</small>${K.esc(u.text)}</div>`).join("");
+    el.innerHTML = items.map((u) => `<div class="utt"><small>${u.kind === "intro" ? "İlk bilgi" : K.esc(K.TIERS[u.tier] || "")}</small><p>${K.esc(u.text)}</p></div>`).join("");
     el.scrollTop = el.scrollHeight;
   }
 
@@ -133,27 +160,34 @@
     if (audio) {
       await audio.ctx.close();
       audio = null;
-      $("audio-btn").textContent = "Sesi aç";
+      $("audio-label").textContent = "Sesi aç";
       return;
     }
     const ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
     audio = { ctx, next: 0 };
-    $("audio-btn").textContent = "Sesi kapat";
+    $("audio-label").textContent = "Sesi kapat";
     $("audio-note").textContent = unavailable.size ? $("audio-note").textContent : "Kademe 1 (Opus) sesi merkezde çözülüp çalınıyor.";
   });
 
+  function showBanner(text) {
+    const b = $("banner");
+    b.hidden = !text;
+    b.innerHTML = text ? `${icon("unplug", 22)}<span>${K.esc(text)}</span>` : "";
+  }
+
   // --- wiring --------------------------------------------------------------------------------
 
+  showEmpty("Merkeze bağlanılıyor", "", "loader");
+  setTimeout(() => { if (!gotState) showEmpty("Merkezden yanıt yok", "Merkez çalışıyor mu? Sayfa yeniden bağlanmayı deniyor.", "alert"); }, SLOW_MS);
+
   K.socket("/ws/panel", {
-    onOpen() { K.setPill($("ws"), true, "Durum canlı"); $("banner").hidden = true; },
+    onOpen() { K.setPill($("ws"), true, "Durum canlı"); showBanner(""); },
     onMessage(ev) { try { renderState(JSON.parse(ev.data)); } catch (err) { console.error(err); } },
     onClose() {
       K.setPill($("ws"), false, "Durum: bağlantı koptu");
-      $("relay").className = "pill";
-      $("relay").textContent = "Aktarıcı: bilinmiyor";
-      $("banner").hidden = false;
-      $("banner").textContent = "Merkez bağlantısı koptu; yeniden bağlanılıyor…";
-      if (!gotState) showEmpty("Merkeze bağlanılamıyor…");
+      K.setPill($("relay"), null, "Aktarıcı: bilinmiyor");
+      showBanner("Merkez bağlantısı koptu; yeniden bağlanılıyor.");
+      if (!gotState) showEmpty("Merkeze bağlanılamıyor", "Merkez çalışıyor mu? Sayfa yeniden bağlanmayı deniyor.", "alert");
     },
   });
 

@@ -4,8 +4,8 @@
 (() => {
   const K = Kadem;
   const SIDE_TEXT = {
-    off: { title: "Kadem <b>KAPALI</b>", sub: "Simüle hat, bugünkü gibi: yalnız normal ses, hat dolunca meşgul" },
-    on: { title: "Kadem <b>AÇIK</b>", sub: "Ses → yapay zekâ codec'i → anlam paketi" },
+    off: { state: "kapalı", sub: "Simüle hat: yalnız normal ses, hat dolunca meşgul" },
+    on: { state: "açık", sub: "Simüle hat: hat daraldıkça ses, codec, anlam paketi" },
   };
   const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
   const ATTRIBUTION = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> katkıcıları';
@@ -14,6 +14,7 @@
   // box, saved as vendor/avcilar-osm.png. Used only when tiles fail; never bulk-download tiles.
   const OFFLINE_IMAGE = "/static/vendor/avcilar-osm.png";
   const OFFLINE_BOUNDS = [[40.9735, 28.7195], [40.9862, 28.737]];
+  const SLOW_MS = 15000; // "taking longer than expected" on the first connection
 
   const sidesEl = document.getElementById("sides");
   const tpl = document.getElementById("side-tpl");
@@ -21,35 +22,35 @@
   const wsPill = document.getElementById("ws");
   const banner = document.getElementById("banner");
   let gotState = false;
+  let slow = false;
+  K.icons(document.querySelector("header.top"));
 
   const sides = {};
   for (const name of ["off", "on"]) {
     const node = tpl.content.firstElementChild.cloneNode(true);
     node.classList.add(name);
-    node.querySelector("h2").innerHTML = SIDE_TEXT[name].title;
+    node.querySelector(".state").textContent = SIDE_TEXT[name].state;
     node.querySelector(".side-head p").textContent = SIDE_TEXT[name].sub;
     sidesEl.appendChild(node);
     const f = (key) => node.querySelector(`[data-f="${key}"]`);
-    sides[name] = { name, node, f, map: null, markers: new Map(), selected: null, fitted: 0, userMoved: false };
+    sides[name] = { name, node, f, map: null, markers: new Map(), selected: null, fitted: 0, userMoved: false, incidents: [] };
   }
 
   // --- map ---------------------------------------------------------------------------------
 
   function initMap(side) {
-    const note = side.f("map-note");
     if (!window.L) {
-      note.textContent = "Harita kütüphanesi yüklenemedi; olay listesi tam çalışıyor.";
+      side.noMap = true;
       return;
     }
     const map = L.map(side.node.querySelector(".map"), { zoomControl: false, attributionControl: true });
     map.setView(...DEFAULT_VIEW);
-    L.control.zoom({ position: "topright" }).addTo(map);
+    L.control.zoom({ position: "topleft" }).addTo(map);
     map.attributionControl.setPrefix(false);
-    L.control.scale({ position: "bottomleft", imperial: false }).addTo(map);
     let loaded = 0;
     let failed = 0;
     const tiles = L.tileLayer(TILE_URL, { maxZoom: 19, attribution: ATTRIBUTION });
-    tiles.on("tileload", () => { loaded++; side.f("tile-note").hidden = true; });
+    tiles.on("tileload", () => { loaded++; if (!side.offline) side.f("tile-note").hidden = true; });
     tiles.on("tileerror", () => { failed++; if (!loaded && failed >= 2) goOffline(side, tiles); });
     tiles.addTo(map);
     side.map = map;
@@ -57,7 +58,7 @@
     // again and refit, otherwise the fit is computed for a 0-px map and shows the whole world.
     new ResizeObserver(() => {
       map.invalidateSize();
-      if (!side.userMoved) { side.fitted = 0; renderMap(side, side.incidents || []); }
+      if (!side.userMoved) { side.fitted = 0; renderMap(side, side.incidents); }
     }).observe(side.node.querySelector(".map"));
     if (!navigator.onLine) goOffline(side, tiles);
     // Any drag or zoom by the operator (wheel, +/- buttons, double click, keys, pinch) stops the
@@ -73,7 +74,7 @@
   }
 
   // Tiles failed: drop them, show the hand-exported image if it is there, else a plain grid.
-  // The incident dots and the list keep working either way.
+  // The incident numbers and the list keep working either way.
   function goOffline(side, tiles) {
     if (side.offline) return;
     side.offline = true;
@@ -90,36 +91,63 @@
     img.src = OFFLINE_IMAGE;
   }
 
-  function radius(reports) {
-    return 9 + 5 * Math.sqrt(reports);
+  const markerSize = (reports) => Math.round(28 + 6 * Math.sqrt(reports));
+
+  function markerIcon(inc, idx, selected) {
+    const size = markerSize(inc.reports);
+    const cls = ["mk", inc.live ? "live" : "", selected ? "sel" : ""].join(" ").trim();
+    return L.divIcon({
+      className: "",
+      iconSize: [size, size],
+      html: `<div class="${cls}" style="--pc:${K.BAND_COLOR[K.band(inc.priority)]};font-size:${Math.round(size * 0.44)}px">${idx + 1}</div>`,
+    });
+  }
+
+  function setMapNote(side, html) {
+    const note = side.f("map-note");
+    note.hidden = !html;
+    if (html) note.innerHTML = html;
   }
 
   function renderMap(side, incidents) {
     side.incidents = incidents;
-    const note = side.f("map-note");
-    if (!side.map) return;
     const located = incidents.filter((i) => i.lat != null && i.lon != null);
+    side.f("legend").hidden = !located.length || !side.map;
+    if (located.length && side.map) {
+      setMapNote(side, "");
+    } else if (incidents.length) {
+      setMapNote(side, side.name === "off"
+        ? `${icon("map-off", 32)}Haritada nokta yok<small>Simüle hatta adres ancak ses dinlenince öğrenilir</small>`
+        : `${icon("map-pin", 32)}Konumlar henüz gelmedi`);
+    } else {
+      setMapNote(side, ""); // loading and empty are told once, in the list
+    }
+    if (side.noMap) {
+      if (located.length) setMapNote(side, `${icon("map-off", 32)}Harita kütüphanesi yüklenemedi<small>Öncelik listesi tam çalışıyor</small>`);
+      return;
+    }
+    if (!side.map) return;
     const seen = new Set();
-    // `idx` is the list rank (all incidents), so the map's #N matches the list.
+    // `idx` is the list rank (all incidents), so the map's number matches the list.
     incidents.forEach((inc, idx) => {
       if (inc.lat == null || inc.lon == null) return;
       seen.add(inc.id);
-      const color = K.BAND_COLOR[K.band(inc.priority)];
-      const style = { radius: radius(inc.reports), color: inc.live ? "#f43f5e" : "#0d1117", weight: inc.live ? 4 : 2, fillColor: color, fillOpacity: 0.85 };
+      const selected = inc.id === side.selected;
       let m = side.markers.get(inc.id);
       if (!m) {
-        m = L.circleMarker([inc.lat, inc.lon], style).addTo(side.map);
-        m.on("click", () => select(side, inc.id, false));
+        m = L.marker([inc.lat, inc.lon], { icon: markerIcon(inc, idx, selected), keyboard: false }).addTo(side.map);
+        m.on("click", () => select(side, m.incId, false));
         side.markers.set(inc.id, m);
       } else {
         m.setLatLng([inc.lat, inc.lon]);
-        m.setStyle(style);
-        m.setRadius(style.radius);
+        m.setIcon(markerIcon(inc, idx, selected));
       }
-      const tip = `<b>#${idx + 1} · ${Math.round(inc.priority)} puan</b><br>${inc.reports} bildirim${inc.live ? " · CANLI" : ""}`;
+      m.incId = inc.id;
+      // higher ranks on top; the selected one above all
+      m.setZIndexOffset(selected ? 10000 : 1000 - idx);
+      const tip = `<b>${idx + 1}. ${K.esc(K.BAND_NAME[K.band(inc.priority)])}, ${Math.round(inc.priority)} puan</b><br>${inc.reports} bildirim${inc.live ? ", canlı" : ""}`;
       if (m.getTooltip()) m.setTooltipContent(tip);
-      else m.bindTooltip(tip, { direction: "top", offset: [0, -6] });
-      if (inc.id === side.selected) m.bringToFront();
+      else m.bindTooltip(tip, { direction: "top", offset: [0, -markerSize(inc.reports) / 2] });
     });
     for (const [id, m] of side.markers) {
       if (!seen.has(id)) { m.remove(); side.markers.delete(id); }
@@ -127,56 +155,47 @@
     const box = side.map.getSize();
     if (located.length && located.length !== side.fitted && !side.userMoved && box.x > 0 && box.y > 0) {
       const bounds = L.latLngBounds(located.map((i) => [i.lat, i.lon]));
-      side.map.fitBounds(bounds.pad(0.35), { maxZoom: 17, animate: side.fitted > 0 });
+      const rail = side.node.querySelector(".rail").offsetWidth;
+      side.map.fitBounds(bounds, { paddingTopLeft: [64, 64], paddingBottomRight: [rail + 64, 64], maxZoom: 17, animate: side.fitted > 0 });
       side.fitted = located.length;
-    }
-    if (located.length) {
-      note.hidden = true;
-    } else if (incidents.length) {
-      note.hidden = false;
-      note.textContent = side.name === "off"
-        ? "Konum yok: Kadem kapalıyken adres ancak ses dinlenince öğrenilir."
-        : "Olayların konumu henüz gelmedi.";
-    } else {
-      note.hidden = false;
-      note.textContent = gotState ? "Henüz olay yok." : "Merkeze bağlanılıyor…";
     }
   }
 
   // --- list --------------------------------------------------------------------------------
 
-  function partsHtml(inc) {
+  function partsText(inc) {
     const p = inc.priority_parts || {};
-    const out = [];
-    const item = (label, value, pts) => `<span>${label} <b>${value}</b>${pts ? ` <em>+${Math.round(pts)}</em>` : ""}</span>`;
-    out.push(item("Enkaz altında", K.count(inc.trapped), p.trapped));
-    out.push(item("Yaralı", K.count(inc.injured), p.injured));
     const hz = K.hazardNames(inc.hazards);
-    out.push(item("Tehlike", hz.length ? K.esc(hz.join(", ")) : "yok", p.hazards));
-    out.push(item("Bildirim", inc.reports, p.reports));
-    return out.join("");
+    const html = `Enkaz altında <b class="num">${K.count(inc.trapped)}</b> · Yaralı <b class="num">${K.count(inc.injured)}</b>` +
+      (hz.length ? ` · <b>${K.esc(hz.join(", "))}</b>` : "");
+    const title = `Puan: enkaz +${Math.round(p.trapped || 0)}, yaralı +${Math.round(p.injured || 0)}, tehlike +${Math.round(p.hazards || 0)}, bildirim +${Math.round(p.reports || 0)}`;
+    return { html, title };
   }
 
   function incidentHtml(inc, idx) {
-    const color = K.BAND_COLOR[K.band(inc.priority)];
-    const chips = [];
-    if (inc.live) chips.push('<span class="chip live">CANLI</span>');
-    if (inc.reports >= 2) chips.push(`<span class="chip">${inc.reports} kişi aynı binayı bildiriyor</span>`);
-    let title;
+    const b = K.band(inc.priority);
+    const color = K.BAND_COLOR[b];
+    const live = inc.live ? '<span class="live-tag">Canlı</span>' : "";
+    const sel = inc.id === sides[inc.side].selected ? " sel" : "";
     if (inc.lat == null) {
-      title = `${K.esc(inc.labels[0] || "Arayan")} <span class="chip warn">konum bilinmiyor · ses dinlenmeli</span>`;
-    } else {
-      title = `${K.esc(K.BAND_NAME[K.band(inc.priority)])} · ${inc.people == null ? "kişi sayısı bilinmiyor" : `${K.count(inc.people)} kişi`}`;
+      const body = inc.text
+        ? `<div class="quote">“${K.esc(inc.text)}”</div>`
+        : '<div class="quote">Bilgi yalnız seste, operatör dinlemeli</div>';
+      return `<li data-id="${K.esc(inc.id)}" class="unknown${sel}" style="--pc:${color}" tabindex="0">
+        <span class="rank num">${idx + 1}</span>
+        <div class="body"><div class="title">${K.esc(inc.labels[0] || "Arayan")}<span class="meta">konum yok</span>${live}</div>${body}</div>
+        <div class="score"><b class="num">${Math.round(inc.priority)}</b><small>puan</small></div></li>`;
     }
-    const parts = inc.lat == null && !inc.text ? '<div class="parts"><span>Anlam paketi yok: bilgi yalnız seste</span></div>' : `<div class="parts">${partsHtml(inc)}</div>`;
-    return `<li data-id="${K.esc(inc.id)}" style="--pc:${color}" class="${inc.id === sides[inc.side].selected ? "sel" : ""}">
-      <div class="rank num">${idx + 1}</div>
-      <div class="score"><b class="num">${Math.round(inc.priority)}</b><small>puan</small></div>
+    const people = inc.people == null ? "kişi bilinmiyor" : `${K.count(inc.people)} kişi`;
+    const parts = partsText(inc);
+    return `<li data-id="${K.esc(inc.id)}" class="${sel.trim()}" style="--pc:${color}" tabindex="0">
+      <span class="rank num">${idx + 1}</span>
       <div class="body">
-        <div class="title">${title}${chips.join("")}</div>
-        ${parts}
-        ${inc.text ? `<div class="text">“${K.esc(inc.text)}”</div>` : ""}
-      </div></li>`;
+        <div class="title">${people}<span class="meta num">${inc.reports > 1 ? `${inc.reports} kişi aynı binayı bildiriyor` : "tek bildirim"}</span>${live}</div>
+        <div class="parts" title="${parts.title}">${parts.html}</div>
+        ${inc.text ? `<div class="quote">“${K.esc(inc.text)}”</div>` : ""}
+      </div>
+      <div class="score"><b class="num">${Math.round(inc.priority)}</b><small>${K.esc(K.BAND_NAME[b])}</small></div></li>`;
   }
 
   function renderList(side, incidents) {
@@ -184,57 +203,113 @@
     const empty = side.f("empty");
     list.innerHTML = incidents.map(incidentHtml).join("");
     const reports = incidents.reduce((n, i) => n + i.reports, 0);
-    side.f("list-s").textContent = incidents.length ? `${reports} bildirim → ${incidents.length} olay` : "";
+    side.f("list-s").textContent = incidents.length ? `${reports} bildirim, ${incidents.length} olay` : "";
     empty.hidden = incidents.length > 0;
     list.hidden = incidents.length === 0;
-    if (!gotState) empty.textContent = "Merkeze bağlanılıyor…";
-    else empty.textContent = side.name === "off"
-      ? "Henüz ulaşan arama yok."
-      : "Henüz bildirim yok. Yük üretici başlayınca olaylar burada belirir.";
+    if (!gotState) {
+      empty.innerHTML = slow
+        ? `${icon("alert", 28)}Merkezden yanıt yok<small>Merkez çalışıyor mu? Yeniden bağlanılıyor.</small>`
+        : `${icon("loader", 28)}Merkeze bağlanılıyor`;
+    } else if (side.name === "off") {
+      empty.innerHTML = `${icon("phone-off", 28)}Henüz ulaşan arama yok<small>Yük üretici <b>--kadem off</b> ile başlayınca ulaşan aramalar burada sıralanır</small>`;
+    } else {
+      empty.innerHTML = `${icon("phone", 28)}Henüz bildirim yok<small>Yük üretici <b>--kadem on</b> ile başlayınca olaylar burada belirir</small>`;
+    }
   }
 
   function select(side, id, fromList) {
     side.selected = side.selected === id ? null : id;
     side.f("list").querySelectorAll("li").forEach((li) => li.classList.toggle("sel", li.dataset.id === side.selected));
+    renderMap(side, side.incidents);
     const m = side.markers.get(id);
     if (side.selected && m && fromList) { side.map.panTo(m.getLatLng()); m.openTooltip(); }
     if (side.selected && !fromList) side.f("list").querySelector(`li[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
   for (const side of Object.values(sides)) {
-    side.f("list").addEventListener("click", (ev) => {
+    const list = side.f("list");
+    list.addEventListener("click", (ev) => {
       const li = ev.target.closest("li[data-id]");
       if (li) select(side, li.dataset.id, true);
     });
+    list.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      const li = ev.target.closest("li[data-id]");
+      if (li) { ev.preventDefault(); select(side, li.dataset.id, true); }
+    });
   }
 
-  // --- counters ----------------------------------------------------------------------------
+  // --- counters and the strip -------------------------------------------------------------
+
+  // Signature: every caller is a dot on a log time axis (call -> first info); the unreached sit in a gutter.
+  function stripSvg(side, c) {
+    const box = side.f("strip");
+    const W = Math.max(box.clientWidth, 400);
+    const H = 88, AX = 66, R = 6, STEP = 13;
+    const G0 = W - 300, X0 = 4, X1 = G0 - 40;
+    const lo = Math.log10(0.05), hi = Math.log10(30);
+    const x = (ms) => X0 + ((Math.log10(Math.max(ms, 50) / 1000) - lo) / (hi - lo)) * (X1 - X0);
+    const times = (c.first_info_ms || []).slice().sort((a, b) => a - b);
+    const color = side.name === "off" ? "var(--off)" : "var(--on)";
+    const placed = [];
+    let dots = "";
+    for (const t of times) {
+      const cx = x(t);
+      let row = 0;
+      while (placed.some((p) => p.row === row && Math.abs(p.cx - cx) < STEP)) row++;
+      if (row > 4) continue; // never happens with 40 callers; keeps the strip inside its box
+      placed.push({ cx, row });
+      dots += `<circle cx="${cx.toFixed(1)}" cy="${AX - R - 2 - row * STEP}" r="${R}" fill="${color}"/>`;
+    }
+    const miss = Math.max(0, (c.callers || 0) - times.length);
+    const perRow = Math.floor((W - G0 - 8) / STEP);
+    const gutterTop = 20; // keep the gutter rows clear of the caption
+    for (let i = 0; i < miss; i++) {
+      const cx = G0 + 8 + (i % perRow) * STEP, cy = AX - R - 2 - Math.floor(i / perRow) * STEP;
+      if (cy < gutterTop) break;
+      dots += `<circle cx="${cx.toFixed(1)}" cy="${cy}" r="${R - 0.5}" fill="none" stroke="var(--muted)" stroke-width="1.5"/>`;
+    }
+    const ticks = [[100, "0,1 sn"], [1000, "1 sn"], [10000, "10 sn"]].map(([ms, l]) =>
+      `<line x1="${x(ms)}" x2="${x(ms)}" y1="${AX}" y2="${AX + 5}" stroke="var(--line-strong)"/><text x="${x(ms)}" y="${AX + 20}" text-anchor="middle">${l}</text>`).join("");
+    const label = `Her nokta bir arayan: aramadan ilk bilgiye geçen süre. ${times.length} arayan bilgi verdi, ${miss} arayan ulaşmadı.`;
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">
+      <text class="cap" x="${W}" y="12" text-anchor="end">Her nokta bir arayan: aramadan ilk bilgiye</text>
+      <line x1="${X0}" x2="${X1}" y1="${AX}" y2="${AX}" stroke="var(--line-strong)"/>${ticks}
+      <line x1="${G0}" x2="${W}" y1="${AX}" y2="${AX}" stroke="var(--line-strong)" stroke-dasharray="3 4"/>
+      <text x="${G0}" y="${AX + 20}">ulaşmadı: ${miss}</text>${dots}</svg>`;
+  }
 
   function renderCounters(side, c) {
     const f = side.f;
-    f("callers").textContent = K.count(c.callers);
-    f("calls-s").textContent = c.calls ? `${c.calls} arama hatta alındı${c.live ? ` · ${c.live} canlı` : ""}` : "";
-    f("reached").textContent = K.count(c.reached);
-    f("reached-bar").style.width = c.callers ? `${(100 * c.reached) / c.callers}%` : "0";
-    f("busy").textContent = K.count(c.busy);
-    // "meşgul yok" only when nothing else to say; both facts go on separate lines (CSS pre-line)
-    const busyLines = [];
-    if (c.busy_signals) busyLines.push(`${c.busy_signals} meşgul sinyali`);
-    if (c.fallbacks) busyLines.push(`${c.fallbacks} kademe düşürme`);
-    f("busy-s").textContent = busyLines.length ? busyLines.join("\n") : "meşgul yok";
+    const known = gotState;
+    f("callers").textContent = known ? K.count(c.callers) : "—";
+    f("reached").textContent = known ? K.count(c.reached) : "—";
     f("first").innerHTML = c.first_info_median_ms == null ? "—" : `${K.seconds(c.first_info_median_ms)}<span class="unit">sn</span>`;
-    f("first-s").textContent = c.first_info_ms?.length ? `ilk aramadan · ${c.first_info_ms.length} arayan` : "ilk aramadan ilk bilgiye";
+    let notes = "";
+    if (known && c.callers) {
+      notes = side.name === "off"
+        ? `<div><b>${K.count(c.busy)}</b> arayan meşgul aldı</div><div>${K.count(c.busy_signals)} meşgul sinyali</div>`
+        // #59: on the Kadem-on side a step-down is not a busy signal; name busy signals only when there are some
+        : `<div><b>${K.count(c.fallbacks)}</b> arayan kademe düşürdü</div>${c.busy_signals ? `<div>${K.count(c.busy_signals)} meşgul sinyali</div>` : ""}`;
+      if (c.live) notes += `<div><span class="live-tag">${c.live} canlı arama</span></div>`;
+    } else if (known) {
+      notes = "<div>Henüz arama yok</div>";
+    }
+    f("notes").innerHTML = notes;
+    side.node.classList.toggle("nodata", !known || !c.callers);
+    if (known && c.callers) stripSvg(side, c); else f("strip").innerHTML = "";
   }
 
-  const EMPTY_COUNTERS = { callers: 0, calls: 0, reached: 0, busy: 0, busy_signals: 0, first_info_ms: [], first_info_median_ms: null, live: 0 };
+  const EMPTY_COUNTERS = { callers: 0, calls: 0, reached: 0, busy: 0, busy_signals: 0, fallbacks: 0, first_info_ms: [], first_info_median_ms: null, live: 0 };
 
   function render(state) {
     gotState = true;
-    K.setPill(relayPill, state.relay?.connected, state.relay?.connected ? "Aktarıcı bağlı" : "Aktarıcı bağlı değil");
+    K.setPill(relayPill, !!state.relay?.connected, state.relay?.connected ? "Aktarıcı bağlı" : "Aktarıcı bağlı değil");
     showBanner(state.relay?.connected ? "" : "Aktarıcıya (relay) bağlı değil: yeni aramalar gelmez. Merkez yeniden bağlanmayı deniyor.");
     for (const side of Object.values(sides)) {
       const incidents = (state.incidents || []).filter((i) => i.side === side.name);
-      renderCounters(side, state.sides?.[side.name] || EMPTY_COUNTERS);
+      side.counters = state.sides?.[side.name] || EMPTY_COUNTERS;
+      renderCounters(side, side.counters);
       renderList(side, incidents);
       renderMap(side, incidents);
     }
@@ -242,13 +317,18 @@
 
   function showBanner(text) {
     banner.hidden = !text;
-    banner.textContent = text;
+    banner.innerHTML = text ? `${icon("unplug", 22)}<span>${K.esc(text)}</span>` : "";
   }
 
   // --- wiring ------------------------------------------------------------------------------
 
   for (const side of Object.values(sides)) initMap(side);
-  for (const side of Object.values(sides)) { renderList(side, []); renderMap(side, []); }
+  const paintWaiting = () => {
+    for (const side of Object.values(sides)) { renderCounters(side, EMPTY_COUNTERS); renderList(side, []); renderMap(side, []); }
+  };
+  paintWaiting();
+  setTimeout(() => { if (!gotState) { slow = true; paintWaiting(); } }, SLOW_MS);
+  new ResizeObserver(() => { if (gotState) for (const s of Object.values(sides)) if (s.counters?.callers) stripSvg(s, s.counters); }).observe(sidesEl);
 
   K.socket("/ws/panel", {
     onOpen() {
@@ -260,10 +340,11 @@
     },
     onClose() {
       K.setPill(wsPill, false, "Panel: bağlantı koptu");
-      relayPill.className = "pill";
-      relayPill.textContent = "Aktarıcı: bilinmiyor";
+      K.setPill(relayPill, null, "Aktarıcı: bilinmiyor");
       if (gotState) sidesEl.classList.add("stale");
-      showBanner("Merkez bağlantısı koptu. Son görülen durum soluk gösteriliyor; yeniden bağlanılıyor…");
+      showBanner(gotState
+        ? "Merkez bağlantısı koptu. Son görülen durum soluk gösteriliyor; yeniden bağlanılıyor."
+        : "Merkeze bağlanılamıyor. Merkez çalışıyor mu? Yeniden deneniyor.");
     },
   });
 

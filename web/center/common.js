@@ -3,7 +3,7 @@
 
 const Kadem = (() => {
   const HAZARDS = [[1, "yangın"], [2, "gaz"], [4, "su"], [8, "elektrik"], [16, "süren çökme"]];
-  const TIERS = { 1: "Kademe 1 · Normal ses", 2: "Kademe 2 · Yapay zekâ codec'i", 3: "Kademe 3 · Anlam modu" };
+  const TIERS = { 1: "Kademe 1 · Normal ses", 2: "Kademe 2 · Yapay zekâ codec'i", 3: "Kademe 3 · Anlam paketi" };
   const nf1 = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
   const nf0 = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
 
@@ -32,7 +32,8 @@ const Kadem = (() => {
     if (score >= 25) return 2;
     return 1;
   }
-  const BAND_COLOR = { 4: "#ef4444", 3: "#f97316", 2: "#eab308", 1: "#64748b" };
+  // Hex twins of --p4..--p1 in tokens.css (Leaflet markers need plain values); keep the two in sync.
+  const BAND_COLOR = { 4: "#ef5b4c", 3: "#ea8a3e", 2: "#d8bd4a", 1: "#8c8c94" };
   const BAND_NAME = { 4: "çok acil", 3: "acil", 2: "öncelikli", 1: "izle" };
 
   // Reconnecting websocket. `handlers`: onOpen(), onMessage(ev), onClose().
@@ -56,10 +57,17 @@ const Kadem = (() => {
     return { get raw() { return ws; } };
   }
 
+  // Status in the header: a coloured dot plus plain text. ok=true green, false red, null grey (unknown).
   function setPill(el, ok, text) {
-    el.className = `pill ${ok ? "ok" : "bad"}`;
+    el.className = `status${ok == null ? "" : ok ? " ok" : " bad"}`;
     el.textContent = text;
   }
 
-  return { esc, hazardNames, seconds, count, band, BAND_COLOR, BAND_NAME, TIERS, socket, setPill };
+  // Replace every <span data-ic="name"> under root with the inline Lucide icon (icons.js).
+  function icons(root = document, size = 18) {
+    if (typeof icon !== "function") return;
+    root.querySelectorAll("[data-ic]").forEach((el) => { el.outerHTML = icon(el.dataset.ic, Number(el.dataset.size) || size); });
+  }
+
+  return { esc, hazardNames, seconds, count, band, BAND_COLOR, BAND_NAME, TIERS, socket, setPill, icons };
 })();
