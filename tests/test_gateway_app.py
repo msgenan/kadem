@@ -20,6 +20,7 @@ from kadem.codecs.anlam import Prosody
 from kadem.codecs.stt import Transcriber, Word
 from kadem.edge.meaning import TextChannel
 from kadem.gateway import app as gateway_app
+from kadem.gateway import frames as binframes
 from kadem.gateway.__main__ import parse_config
 from kadem.gateway.app import Gateway, GatewayConfig, tone
 from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
@@ -105,8 +106,14 @@ class Rig:
 
 
 @contextlib.asynccontextmanager
-async def rig(link_kbps: float | None = None, kadem: bool = True) -> AsyncGenerator[Rig]:
+async def rig(
+    link_kbps: float | None = None, kadem: bool = True, binary: bool = True
+) -> AsyncGenerator[Rig]:
+    """Two gateways on a real relay; `binary=False`: a relay whose `welcome` never says binary."""
     relay = Relay()
+    if not binary:
+        connect = relay.connect
+        relay.connect = lambda name, link, ws, binary=False: connect(name, link, ws)  # type: ignore[method-assign]
     if link_kbps is not None:
         for name in ("a-b", "b-a"):
             relay.link(name).update(relay.clock(), link_kbps=link_kbps)
@@ -252,3 +259,86 @@ async def test_a_relay_drop_mid_call_ends_both_phones_and_reconnects(
         assert not r.a.pairing.pairs and not r.a.inbound and not r.a.senders
         await until(lambda: not r.b.pairing.pairs, timeout=10)
         await until(lambda: r.a.connected.is_set(), timeout=5)  # back for the next call
+
+
+# --- binary frames (contract 4.3) ----------------------------------------------------------------
+
+
+def count_binary(relay: Relay) -> list[int]:
+    """Count the binary frames the relay takes in from either gateway."""
+    seen = [0]
+    handle = relay.handle_binary
+
+    def counted(peer: Any, data: bytes) -> None:
+        seen[0] += 1
+        handle(peer, data)
+
+    relay.handle_binary = counted  # type: ignore[method-assign]
+    return seen
+
+
+@pytest.mark.parametrize("binary", [True, False])
+async def test_frames_are_binary_only_when_welcome_says_so(binary: bool) -> None:
+    async with rig(binary=binary) as r:
+        seen = count_binary(r.relay)
+        assert all(gw._client and gw._client.binary == binary for gw in (r.a, r.b))  # pyright: ignore[reportPrivateUsage]
+        phone_a, phone_b = await meet(r)
+        assert all((c.leg is not None) == binary for c in r.relay.calls.values())
+        assert bool(r.a.legs) == binary and bool(r.b.legs) == binary
+        heard_a, heard_b = len(phone_a.played), len(phone_b.played)
+        phone_a.say(speech(1.5))
+        phone_b.say(speech(1.5))
+        await asyncio.sleep(2.5)
+        assert level_at(bytes(phone_b.played[heard_b:]), 300) > 500
+        assert level_at(bytes(phone_a.played[heard_a:]), 300) > 500
+        assert seen[0] > 50 if binary else seen[0] == 0  # 1.5 s each way is ~75 tier-1 frames
+        await phone_a.hangup()
+        await until(lambda: phone_b.hung_up.is_set(), timeout=3)
+        await until(lambda: not r.relay.calls, timeout=10)
+        assert not r.a.legs and not r.b.legs
+
+
+async def test_tier_3_text_both_ways_as_binary_frames() -> None:
+    async with rig(link_kbps=1) as r:
+        seen = count_binary(r.relay)
+        phone_a, phone_b = await meet(r)
+        assert {c.tier for c in r.relay.calls.values()} == {3}
+        phone_a.say(speech(1.5))
+        await until(lambda: r.speakers["b"].said == [TEXT])
+        phone_b.say(speech(1.5))
+        await until(lambda: r.speakers["a"].said == [TEXT])
+        assert seen[0] >= 2  # one utterance packet each way
+        await phone_b.hangup()
+        await until(lambda: phone_a.hung_up.is_set(), timeout=3)
+
+
+async def test_binary_frame_for_an_unknown_or_bad_leg_is_dropped() -> None:
+    cfg = GatewayConfig("b", "a", Route("b", "meet"), relay_url="ws://127.0.0.1:9")
+    gw = Gateway(cfg, text=TextChannel(sample_rate=SAMPLE_RATE))
+    gw.legs[7] = "x-b-a"
+    gw.sunk["x-b-a"] = 0
+    await gw.on_binary(binframes.encode(7, 1, 3, "utterance", 0, b"p"))
+    await gw.on_binary(binframes.encode(8, 1, 3, "utterance", 0, b"p"))  # no such leg
+    await gw.on_binary(b"\x02" + bytes(8))  # another version
+    assert gw.sunk["x-b-a"] == 1
+    await gw.on_relay({"type": "hangup", "call_id": "x-b-a"})
+    assert not gw.legs and "x-b-a" not in gw.sunk
+
+
+async def test_a_reused_leg_id_routes_to_the_new_call() -> None:
+    # The relay frees a `leg` when its call ends and may give it to the next call (4.2).
+    cfg = GatewayConfig("b", "a", Route("b", "meet"), relay_url="ws://127.0.0.1:9")
+    gw = Gateway(cfg, text=TextChannel(sample_rate=SAMPLE_RATE))
+    frame = binframes.encode(5, 1, 3, "utterance", 0, b"p")
+    await gw.on_relay({"type": "call_incoming", "call_id": "old", "tier": 3, "leg": 5})
+    await gw.on_binary(frame)
+    await gw.on_relay({"type": "hangup", "call_id": "old"})
+    assert not gw.legs
+    await gw.on_binary(frame)  # the freed id, before any new call: dropped
+    await gw.on_relay({"type": "call_incoming", "call_id": "new", "tier": 3, "leg": 5})
+    await gw.on_binary(frame)
+    assert gw.legs == {5: "new"} and gw.sunk == {"new": 1}
+    # A lost hangup: the next call with the same id still takes the frames.
+    await gw.on_relay({"type": "call_incoming", "call_id": "next", "tier": 3, "leg": 5})
+    await gw.on_binary(frame)
+    assert gw.legs == {5: "next"} and gw.sunk == {"new": 1, "next": 1}
