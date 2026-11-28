@@ -1,144 +1,157 @@
 # Ekip kaynakları araştırması (issue #48)
 
 Ekibe verilen dört kaynağın Kadem'e katkısı: ekip sunucusu, SMS API, santral API ve Claude API. Kod ve sözleşme
-değişikliği yok. Erişim bilgileri (sunucu adı/adresi dahil) bu dosyada yok, olmayacak.
+değişikliği yok. Erişim bilgileri (sunucu adı/adresi, belge adresleri, hesaplar) bu dosyada yok, olmayacak; hepsi
+sahibin yerel `.env`'inde.
 
-Durum (28 Kas, yazar-48): erişim bilgileri sahipten henüz gelmedi. Sunucu ölçümü ve sağlayıcı belgeleri boş başlık
-olarak duruyor; geri kalan her şey koddan ölçüldü ya da kaynağa dayanıyor. Solveline (plan.md'deki sponsor) için
-herkese açık API belgesi bulunamadı; web'de yalnız "Solveline Telekom" adında bir firma kaydı var. **SMS ve santral
-belge adresi sahipten gelecek.**
+Durum (28 Kas, yazar-48): sunucu salt okunur incelendi, SMS ve santral belgeleri okundu (API çağrısı yapılmadı,
+SMS gönderilmedi, arama başlatılmadı, ayar değiştirilmedi). Claude ölçümü bekliyor: `.env`'deki anahtar boş.
 
 ## 1. Ekip sunucusu (Ubuntu)
 
+### Ölçüm (28 Kas ~14:30, Mac'in o anki ağından; hotspot ölçülmedi)
+| Ölçüm | Sonuç |
+|---|---|
+| OS | Ubuntu 24.04.4 LTS, çekirdek 6.8 |
+| CPU / RAM / disk | 4 çekirdek Xeon E5-2697 v2 (x86_64), 3,8 GB RAM (3,2 GB boş), 29 GB boş disk |
+| GPU | yok |
+| Python / uv | Python 3.12.3 var, uv yok |
+| Dinleyen portlar | yalnız 22 (SSH); 80, 443, 8800, 8900'de dinleyen yok |
+| Güvenlik duvarı | ufw etkin değil; sağlayıcı tarafında ayrı bir duvar olup olmadığı dinleyici açmadan anlaşılamaz |
+| Saat | NTP etkin ve senkron (UTC); Mac'in NTP ofseti -4 ms; iki saatin kaba karşılaştırması 33 ms'nin altında |
+| Mac → sunucu RTT | 20 ping: en az 19,7, ortalama 28,4, en çok 97,2 ms; kayıp %0 |
+| Sunucu → internet | api.anthropic.com bağlantısı 40 ms, github.com 92 ms, pypi.org 45 ms |
+| Yük | boşta (load 0,08) |
+
 ### Katkı
-- **#3 riskini çözer (beklenti, ölçülmedi).** Bugün Mac ve Windows birbirine doğrudan bağlanmak zorunda; etkinlik
-  wifi'ı istemcileri birbirinden ayırırsa (client isolation) bağlantı kopar. Relay sunucuda koşarsa edge (Mac),
-  merkez ve yük üretici (Windows) yalnız **dışarı doğru** bağlanır (`KADEM_RELAY_URL`); iki dizüstünün birbirini
-  görmesi gerekmez.
+- **#3 riskini çözer.** Relay sunucuda koşarsa edge (Mac), merkez ve yük üretici (Windows) yalnız **dışarı doğru**
+  bağlanır; etkinlik wifi'ı istemcileri birbirinden ayırsa (client isolation) bile iki dizüstünün birbirini görmesi
+  gerekmez. Bugünkü ağda 22 açık ve RTT ~28 ms.
 - **Kod değişikliği gerekmez.** Relay'in bağımlılıkları yalnız `fastapi`, `uvicorn`, `pydantic` (modül başlarına
-  bakıldı); `uv sync` ekstrasız yeter, model ya da GPU gerekmez. Merkez de bugün ağır içe aktarma yapmıyor
-  (`kadem.center` yalnız fastapi + `kadem.codecs.anlam`); Mimi çözme merkeze gelirse bu değişir.
+  bakıldı); sunucudaki Python 3.12 yeter, uv kurulması gerekir (kurulum sahip onayıyla, bu issue'da yapılmadı).
+  Merkez de bugün ağır içe aktarma yapmıyor (`kadem.center` yalnız fastapi + `kadem.codecs.anlam`); Mimi çözme
+  merkeze gelirse GPU'suz 4 çekirdek ve 3,8 GB RAM'de ölçülmeden önerilmez.
 - **Sahne 2 için de geçerli:** yük üretici 40 arayanı aynı relay'den geçirir; tek ortak darboğaz sunucuda olur.
 
-### Bilinen etkiler (koddan)
+### Bilinen etkiler
 - **Saat farkı gecikme ölçümüne girer.** Edge gecikmeyi `t_deliver_ms - t_send_ms` olarak hesaplıyor
   (`src/kadem/edge/measure.py`, PR #49): `t_send_ms` Mac'in saati, `t_deliver_ms` relay'in saati. Relay Mac'teyken
-  ikisi aynı saat; sunucuya taşınınca Mac ile sunucu arasındaki saat farkı doğrudan gecikmeye eklenir (eksi ise
-  `max(0, ...)` ile sıfırlanır). Kademe seçimi 300 ms (iyi) / 600 ms (kötü) eşikleriyle çalışıyor
-  (`tier_select.py`); NTP'li iki makinede fark genelde birkaç ms olur, ama etkinlik ağı NTP'yi engellerse fark
-  saniyeyi bulabilir ve kademe kendiliğinden düşer. **Prova öncesi iki tarafta saat kontrolü şart**
-  (Mac: `sntp -d time.apple.com`, Ubuntu: `timedatectl`).
-- **Gerçek ağ gecikmesi simülasyona eklenir.** Relay'in `latency_ms` değeri artık gerçek yolun üstüne biner;
-  Sahne 1'deki sayılar "simüle edilen + gerçek gidiş" olur. Ölçülen gerçek tek yön gecikme kadar `latency_ms`
-  düşürülebilir.
-- **Kimlik doğrulama yok.** Relay `PUT /api/links/{name}` ve merkez `POST /api/reset` korumasız. Portları internete
-  açmak, jürideki ya da salondaki herhangi birinin şebekeyi değiştirmesine ya da merkezi sıfırlamasına izin verir.
+  ikisi aynı saat; sunucuya taşınınca saat farkı doğrudan gecikmeye eklenir (eksi ise `max(0, ...)` ile sıfırlanır).
+  Kademe seçimi 300 ms (iyi) / 600 ms (kötü) eşikleriyle çalışıyor (`tier_select.py`). Bugün iki saat de senkron ve
+  fark ölçüm hassasiyetinin altında, yani risk düşük; ama etkinlik ağı NTP'yi keserse fark büyür. **Prova öncesi iki
+  tarafta saat kontrolü** (Mac: `sntp time.apple.com`, Ubuntu: `timedatectl`).
+- **Gerçek ağ gecikmesi simülasyona eklenir.** Relay'in `latency_ms` değeri gerçek yolun (~14 ms tek yön) üstüne
+  biner; Sahne 1 sayıları "simüle edilen + gerçek" olur. Ölçülen RTT'nin en çok değeri 97 ms: dalgalanma 300 ms
+  eşiğinin altında.
+- **Kimlik doğrulama yok.** Relay `PUT /api/links/{name}` ve merkez `POST /api/reset` korumasız; ufw kapalı
+  olduğundan sunucuda 8800/8900 açılırsa büyük ihtimalle doğrudan internete açılır. Port açılmamalı.
 
-### Önerilen kurulum (ölçüm sonrası karar)
+### Önerilen kurulum
 SSH tüneli: Mac ve Windows `ssh -N -L 8800:127.0.0.1:8800 <sunucu>` ile bağlanır, relay sunucuda yalnız
-`127.0.0.1:8800`'ü dinler. Böylece `KADEM_RELAY_URL` varsayılan `ws://127.0.0.1:8800` olarak kalır, internete port
-açılmaz, yalnız 22 gerekir (Windows 10/11'de OpenSSH istemcisi yerleşik). Port 22 etkinlik ağında kapalıysa
-yedek: relay'i 443'te dinletip güvenlik duvarında yalnız iki IP'ye izin vermek.
+`127.0.0.1:8800`'ü dinler. `KADEM_RELAY_URL` varsayılan `ws://127.0.0.1:8800` olarak kalır, internete port açılmaz,
+yalnız bugün zaten açık olan 22 gerekir (Windows 10/11'de OpenSSH istemcisi yerleşik). Sunucuda parola ile giriş
+var; tünel için anahtar kurmak daha rahat (sahip kararı).
 
 ### Merkez paneli jüriye açılabilir mi
-Teknik olarak evet (merkez hafif, sunucuda koşabilir), ama **önerilmez**: korumasız `POST /api/reset`, jüri
-telefonlarından gelen trafik ve canlı sahnede yeni bir hata kaynağı. Panel projektörde zaten görünüyor. İstenirse
-salt okunur ayrı bir sayfa ya da ekran görüntüsü QR'ı daha güvenli; bu iş ayrı bir issue olur.
-
-### Ölçülecekler (erişim gelince, salt okunur) — BOŞ
-| Ölçüm | Nasıl | Sonuç |
-|---|---|---|
-| OS, CPU, RAM, disk | `lsb_release -a`, `nproc`, `free -h`, `df -h` | |
-| Python 3.12 / uv var mı | `python3 --version`, `uv --version` | |
-| Açık portlar, güvenlik duvarı | `ss -tlnp`, `sudo -n ufw status` (sudo istemezse) | |
-| Saat senkronu | `timedatectl` | |
-| Etkinlik wifi'ından RTT | Mac'ten `ping -c 20`, ayrıca 22/443/8800 TCP bağlantı denemesi (`nc -vz`) | |
-| Hotspot'tan RTT | aynısı telefon hotspot'unda | |
+Teknik olarak evet (merkez hafif, sunucu internete iyi bağlı), ama **önerilmez**: korumasız `POST /api/reset`, ufw
+kapalı, jüri telefonlarından gelen trafik ve canlı sahnede yeni bir hata kaynağı. Panel projektörde zaten görünüyor.
+İstenirse salt okunur ayrı bir sayfa ya da ekran görüntüsü QR'ı; bu ayrı bir issue olur.
 
 ### İş süresi ve risk
-- İş: ~1 sa (sunucuda `uv sync`, relay'i başlatmak, iki makinede tünel, bir prova). Kurulum sahip onayıyla ayrı iş;
-  bu issue'da sunucuya yalnız bakılır.
-- Risk: etkinlik ağı 22'yi ya da dış bağlantıyı keserse yine hotspot; sunucuya erişim internete bağlı, internetsiz
-  sahnede relay Mac'e geri döner (`KADEM_RELAY_URL` boş bırakmak yeter). Yani sunucu **yedekli bir seçenek**, tek yol
-  değil.
+- İş: ~1 sa (uv kurulumu, `uv sync`, relay'i başlatmak, iki makinede tünel, bir prova). Sahip onayı gerekir.
+- Risk: etkinlik ağı 22'yi keserse hotspot; internetsiz sahnede relay Mac'e geri döner (`KADEM_RELAY_URL` boş
+  bırakmak yeter). Sunucu **yedekli bir seçenek**, tek yol değil. Hotspot'tan RTT prova sırasında ölçülmeli.
 
 ## 2. SMS API ("kademe 4")
 
-### Katkı
-Veri tamamen kesildiğinde anlam paketi SMS ile gider: sözleşmedeki kademe 3 zaten "best-effort like SMS"
-diye tanımlı (bölüm 4.2). Sahnede söylenebilecek ölçülmüş iddia:
-
-**40 senaryo cümlesinin tamamında anlam paketi tek SMS'e sığıyor; aynı cümle düz Türkçe SMS olarak 2 SMS tutuyor.**
+### Belgeden (yalnız okundu)
+| Soru | Belgede |
+|---|---|
+| Kodlama | yalnız üç seçenek: Default (0), Türkçe (1), Unicode (2); ikili / UDH gönderimi yok |
+| Tek SMS sınırı | Default 155, Türkçe 150, Unicode 65 karakter; 2 SMS: 301 / 293 / 129 karakter |
+| Gelen SMS | `GetMO` (`/mo/list-request`): kısa numaraya anahtar kelimeyle gelen mesajları tarih aralığıyla **yoklama**; tarih biçimi dakika çözünürlüğünde (`yyyy-MM-dd HH:mm`). Gelen SMS için webhook görünmüyor |
+| Push | yalnız gönderilen SMS'in teslim raporu (`pushSettings.url`) |
+| Sınırlar | eş zamanlı istek sınırı ve günlük rapor sorgu sınırı hata kodları var; sayı belgede yok |
+| Kota / kredi | `Credit` uç noktası var, çağrılmadı |
+| Teslim süresi | belgede yok; SMS gönderilmediği için ölçülmedi |
+| Sponsor puanı | mentöre sorulacak (plan.md 13:00 maddesi) |
 
 ### Ölçüm (`data/scenario/callers.json`, 40 arayan, `kadem.codecs.anlam.encode`, main df0f4a8)
 | Ne | Sonuç |
 |---|---|
 | intro paketi (konum + sayılar) | 14 bayt (40/40) |
 | utterance paketi (konum + sayılar + tonlama + deflate yazı) | en az 66, ortanca 83, en çok 101 bayt |
-| ≤ 140 bayt (tek ikili SMS) | 40/40 |
-| ≤ 148 bayt (issue'daki hedef) | 40/40 |
-| base64 ile metin SMS'i (GSM-7, 160 karakter) | en çok 136 karakter, 40/40 tek SMS |
-| aynı cümle düz metin, UCS-2 (ş, ğ, ı yüzünden) | 39/40 cümle 2 SMS, 1 cümle 3 SMS |
-| ham UTF-8 yazı | ortanca 116, en çok 147 bayt; en uzun cümle 135 karakter |
+| ≤ 140 bayt (tek ikili SMS, issue'daki hedef ≤ 148) | 40/40 |
+| base64 paket (en çok 136 karakter), Default kodlama | 40/40 tek SMS |
+| aynı yazı düz metin, Türkçe kodlama (en çok 135 karakter) | 40/40 tek SMS |
 
-Tonlama alanları ölçümde sabit değerle dolduruldu (rate/pitch/energy 3 bayt + kelime başına 1 bit vurgu); boyut
-değerden bağımsız, yalnız kelime sayısına bağlı. Senaryo cümleleri 10 sn'den kısa olabilir; 10 sn hedefi için
-gerçek kayıtlarla (Sahne 3, #18) tekrar bakılmalı.
+Uzun konuşmada fark (senaryo cümleleri art arda eklenerek; 40 örnek, sağlayıcının tablolarıyla):
+| Konuşma | Düz metin, Türkçe | Kadem paketi, base64, Default |
+|---|---|---|
+| 1 cümle (ortanca 106 karakter) | 1 SMS | 1 SMS |
+| 2 cümle (ortanca 214 karakter) | 2 SMS | 2 SMS |
+| 3 cümle (ortanca 322 karakter) | 3 SMS | 2 SMS |
 
-SMS sınırları (3GPP TS 23.040 ve TS 23.038): tek SMS 140 oktet kullanıcı verisi = 160 GSM-7 karakteri ya da
-70 UCS-2 karakteri; birleştirilmiş SMS'te her parça 6 baytlık başlık yer, parça başı 134 bayt / 153 / 67 karakter.
-Türkçe ulusal kaydırma tablosu (TS 23.038) ş, ğ, ı'yı GSM-7'de taşıyabilir ama operatör ve API desteği belirsiz;
-hesapta UCS-2 kabul edildi.
+Tonlama alanları ölçümde sabit değerle dolduruldu (3 bayt + kelime başına 1 bit vurgu); boyut değerden bağımsız.
 
-### Tasarım önerisi
-- **Base64 metin SMS'i kullan, ikili SMS'e güvenme.** HTTP SMS API'lerinin ikili (8 bit, UDH) gönderimi destekleyip
-  desteklemediği sağlayıcıya göre değişir; base64'ün alfabesi (A-Z, a-z, 0-9, `+`, `/`, `=`) GSM-7 temel tablosunda
-  olduğundan her metin SMS'i taşır ve 101 baytlık en büyük paket bile tek SMS'e sığar. Paket biçimi değişmez.
-- **Merkez SMS'i nasıl alır:** sağlayıcının gelen SMS webhook'u (HTTP POST) herkese açık bir adres ister; bu,
-  ekip sunucusuyla birleşir (sunucu webhook'u alır, merkeze relay frame'i gibi iletir). Webhook yoksa merkez gelen
-  kutusunu yoklar (polling). **Hangisinin olduğu belgeden doğrulanmalı (sahipten).**
+**Sonuç, dürüst hâliyle:** bu sağlayıcının Türkçe kodlamasıyla kısa bir bildirimde SMS sayısı düz metinle aynı;
+Kadem yalnız uzun konuşmada daha az SMS tutar. Kadem'in SMS'teki asıl katkısı **konumu, sayıları ve tehlikeleri
+merkezin doğrudan okuyacağı biçimde** taşıması: düz metin SMS'te koordinat yok, merkez yazıyı ayrıştırmak
+zorunda kalır, birleştirme ve öncelik buna dayanamaz. Sahnede "tek SMS'e sığıyor ve konumu taşıyor" denebilir;
+"yarı yarıya daha az SMS" denemez.
 
-### Belgeden doğrulanacaklar (Solveline, belge adresi sahipten) — BOŞ
-| Soru | Sonuç |
-|---|---|
-| Gelen SMS: webhook mı, yoklama mı, hiç yok mu | |
-| İkili / UDH gönderimi var mı (base64 ile gerek kalmaz) | |
-| Gönderen numara / başlık, ortak hesapta kota | |
-| Belgede yazan teslim süresi | |
-| Sponsor puanına etkisi | mentöre sorulacak (plan.md 13:00 maddesi) |
+### Kademe 4 canlı yapılabilir mi
+Zor. Kademe 4'ün yönü arayan → merkez, yani telefondan çıkan (MO) SMS. Bu API'de MO yalnız kısa numaraya gelen
+mesajın yoklanması; mesajı gerçek bir telefonun göndermesi gerekir. Edge bir Mac'te, API üzerinden yalnız telefona
+giden (MT) SMS atılabilir. Canlı kademe 4 ya base64 metni telefondan elle göndermeyi ya da telefon uygulaması
+yazmayı ister; ikisi de kapsam dışı. Ortak hesapta kısa numara ve anahtar kelime olup olmadığı da bilinmiyor.
 
-Teslim gecikmesi ölçülmedi: issue kuralı gereği SMS gönderilmedi. SMS teslimi tipik olarak saniyeler sürer, sesli
-görüşme gibi gerçek zamanlı değildir; kademe 4 yalnız yazı ve alanlar taşır, ses taşımaz.
-
-Afette "SMS sesli aramadan önce geçer" iddiası sık anlatılır (FCC ve Ready.gov rehberleri), ancak bu sayfalar
-otomatik erişime kapalı olduğu için burada doğrulanamadı; sahnede kullanılacaksa sahip kaynağı kendisi açıp
-kontrol etmeli.
+Uygulanabilir tek kullanım ters yön: **merkezden arayana teyit SMS'i** (MT; "112: bildiriminiz alındı, olay #3").
+Bu, sponsor API'sini kullanır ve ~1-2 sa sürer, ama ortak hesaptan gerçek SMS göndermek demektir: sahip kararı,
+yalnız ekipten birinin numarasına.
 
 ### İş süresi ve risk
-- **Sıfır iş seçeneği:** yukarıdaki tabloyu Sahne 3'e / sunuma koymak ("tek SMS'e sığıyor"). Ölçüm hazır.
-- **Canlı kademe 4:** edge'de SMS gönderimi (~1-2 sa), merkezde webhook/yoklama ucu ve çözme (~1-2 sa), sözleşmeye
-  yeni taşıma (`ortak` issue, iki hat onayı), prova. Toplam ~4 sa + sözleşme turu.
-- Risk: sahnede gerçek SMS ortak hesaba, kotaya ve internete bağlı; telefon yerine Mac'ten API ile gönderildiği
-  sahnede söylenmeli (bu bir benzetim). Gelen SMS desteği yoksa canlı kademe 4 olmaz.
+- **Sıfır iş:** yukarıdaki ölçümü Sahne 3'e / sunuma koymak.
+- **Teyit SMS'i:** ~1-2 sa (merkezde gönderici, olay birleşince tek SMS, kota kontrolü). Risk: ortak hesap, kredi,
+  internet; sahnede gecikme belirsiz.
+- **Canlı kademe 4:** yapma (yukarıdaki nedenle).
+
+Afette "SMS sesli aramadan önce geçer" iddiası sık anlatılır (FCC ve Ready.gov rehberleri), ancak bu sayfalar
+otomatik erişime kapalı olduğu için doğrulanamadı; sahnede kullanılacaksa sahip kaynağı kendisi kontrol etmeli.
 
 ## 3. Santral API (WebRTC)
 
-### Katkı
-Jüri gerçek bir telefondan arar, çağrı tarayıcıya WebRTC ile düşer: "gerçek hat" izlenimi. Ama **Kadem'in hiçbir
-iddiasını güçlendirmez**: Kadem telefonun içindeki katmandır; gerçek telefon hattı (PSTN) sesi kendi codec'iyle
-taşır, biz bant daraltamayız, kademe indiremeyiz, paket gönderemeyiz. Çağrı ancak "Kadem kapalı" tarafında bir
-örnek olabilir ve o taraf simülatörde zaten var.
+### Belgeden (yalnız okundu; Postman koleksiyonu)
+- Bulut santral yönetim API'si: tüm metotlar POST, token başlıkta. Dahili hat ekle/sil, numara (DID) listesi,
+  kuyruk, IVR, zaman koşulları, arama başlatma (`call/call`), aktarma, kapatma, TTS ile arama (`speech/ttscall`),
+  olay webhook'u (`eventurl`), CDR, ses kaydı ve sesli posta raporları.
+- Dahili hat tanımında `webrtc: yes/no` ve `codecs` (örnek `g729,alaw,ulaw`) var; `.env`'de ayrıca bir WebRTC WSS
+  adresi var. Yani tarayıcıdan SIP/WebRTC ile bir dahiliye kaydolup gerçek numaradan gelen aramayı almak
+  mümkün görünüyor.
+- `INFO` firma bilgisinde dahili limiti, yetkiler ve **TTS ve STT bakiyeleri** var (plan.md'deki "sponsor STT/TTS"
+  büyük ihtimalle bu).
+- **Olay URL'si firma başına yalnız 1 adet** tanımlanabiliyor. Hesap ekipler arasında ortaksa onu değiştirmek diğer
+  ekiplerin olaylarını keser: dokunulmamalı.
 
-### Maliyet, iş, risk (belge görülmeden tahmin)
-- İş: tarayıcı SIP/WebRTC istemcisi ya da sağlayıcı SDK'sı, numara/hat tanımı, gelen sesi merkezin 24 kHz PCM
-  biçimine köprüleme, kayıt ve prova: ~5-8 sa. Sözleşmeye yeni süreç ve ses yolu girer.
-- Maliyet: numara ve dakika ücreti sağlayıcıya bağlı; ortak hesapta ayar değiştirmeden bakılamadı (sahipten).
-- Sahne riski yüksek: WebRTC UDP, STUN/TURN ister; etkinlik ağları bunu sık keser. Ortak hesabı başka ekipler de
-  kullanıyorsa numara ya da kota çakışabilir.
+### Katkı
+- Gerçek telefondan gelen arama "gerçek hat" izlenimi verir, ama **Kadem'in hiçbir iddiasını güçlendirmez**:
+  Kadem telefonun içindeki katmandır; telefon şebekesi sesi kendi kodekiyle taşır, biz bant daraltamayız, kademe
+  indiremeyiz, paket gönderemeyiz.
+- **Sunuma bedava bir karşılaştırma:** santralin kodekleri telefon şebekesinin bugünkü hızlarıdır: G.711 (alaw/ulaw)
+  64 kbps, G.729 8 kbps (ITU-T). Kadem: 6 kbps, 1,1 kbps, ~0,1 kbps.
+- TTS ile arama, merkezin bir ekibi arayıp olay özetini okuması için kullanılabilir (sponsor TTS'i); ama bu, ortak
+  hesaptan gerçek arama başlatmak ve bakiye harcamaktır.
+
+### Maliyet, iş, risk
+- Gelen aramayı tarayıcıya almak: SIP/WebRTC istemcisi, bir dahilinin WebRTC'ye açılması (ortak hesapta ayar
+  değişikliği), gelen sesi merkezin 24 kHz PCM biçimine köprüleme, prova: ~5-8 sa, sözleşmeye yeni süreç.
+- TTS araması: ~1-2 sa; bakiye ve gerçek arama, sahip kararı.
+- Sahne riski yüksek: WebRTC UDP, STUN/TURN ister; etkinlik ağları bunu sık keser. Ortak hesapta dahili, numara,
+  olay URL'si çakışabilir.
 
 ### Öneri
-Yapma. Süre M3-M4 işleriyle yarışır ve demoya kanıt eklemez. Sunumda "gerçek hatta entegrasyon" yol haritası
-cümlesi olarak geçebilir.
+Telefon köprüsünü yapma. Kodek karşılaştırmasını sunuma koy (0 iş). TTS aramasını yalnız M3-M4 işleri bittiyse
+ve sahip isterse düşün.
 
 ## 4. Claude API (yalnız merkezde)
 
@@ -160,10 +173,16 @@ Kaba maliyet: olay başına ~1 500 giriş + ~150 çıkış token. Haiku 5.5 ile 
 ~$0,02; Opus 5.5 ile çağrı başına ~$0,01 (düşünme token'ları hariç), 100 güncelleme ~$1. Hackathon ölçeğinde
 maliyet sorun değil; seçim gecikmeye göre yapılmalı. **Model seçimi sahibin kararı.**
 
-### Gecikme
-Ölçülmedi: ölçüm ücretli API çağrısı ister, sahip onayı gerekiyor. Önerilen ölçüm: senaryodaki 6 olayın her biri
-için seçilen modelle 3 çağrı, ilk token ve toplam süre. Özet zaten olay güncellenince arka planda üretilir; panel
-beklemez, özet gelince yerine oturur.
+### Gecikme — BEKLİYOR
+Ölçüm sahip onaylı, ama `.env`'deki anahtar boş (erişim sayfasında maskeli). Anahtar gelince: senaryodaki 6 olayın
+her biri için seçilen modelle birkaç çağrı, ilk token ve toplam süre. Ekip sunucusundan api.anthropic.com'a
+bağlantı 40 ms, yani özet merkezde ya da sunucuda üretilebilir.
+
+| Model | İlk token | Toplam | Not |
+|---|---|---|---|
+| | | | |
+
+Özet olay güncellenince arka planda üretilir; panel beklemez, özet gelince yerine oturur.
 
 ### İnternetsiz sahne yedeği
 Her olay için **kural tabanlı şablon özet** her zaman üretilir (rapor sayısı, sayılar, tehlikeler, öncelik
@@ -181,22 +200,26 @@ Senaryo yazıları uydurma, kişisel veri yok. Gerçek 112'de çağrı yazılar�
 - Risk: düşük, çünkü yedek her zaman var. API anahtarı yalnız sahibin yerel `.env`'inde durmalı.
 
 ## Öncelik sırası
-1. **Sunucu + SSH tüneli** (~1 sa, ölçümden sonra): #3'ü ağdan bağımsız çözer, kod değişmez, internet yoksa Mac'e
-   geri dönülür. Koşul: ölçüm tablosu dolsun, saat farkı kontrol edilsin.
-2. **"Tek SMS'e sığıyor" ölçümü sunuma** (0 iş): ölçüm hazır, güçlü ve dürüst bir iddia.
-3. **Claude ile olay özeti, şablon yedekli** (~2-3 sa, P2): operatör deneyimine katkı, risksiz; model ve ölçüm için
-   sahip onayı.
-4. **Canlı kademe 4 SMS** (~4 sa + sözleşme): yalnız belgeler gelen SMS'i ve kotayı doğrularsa ve M3 işleri
-   bittiyse.
-5. **Santral:** yapma.
+1. **Sunucu + SSH tüneli** (~1 sa, sahip onayıyla uv kurulumu): #3'ü ağdan bağımsız çözer, kod değişmez, 22 açık,
+   RTT ~28 ms, saatler senkron; internet yoksa Mac'e geri dönülür.
+2. **Sunuma iki ölçüm** (0 iş): "anlam paketi tek SMS'e sığıyor ve konumu taşıyor" ve kodek karşılaştırması
+   (G.711 64 / G.729 8 / Kadem 6 - 1,1 - ~0,1 kbps).
+3. **Claude ile olay özeti, şablon yedekli** (~2-3 sa, P2): operatör deneyimine katkı, risksiz; model seçimi ve
+   gecikme ölçümü anahtar gelince.
+4. **Merkezden teyit SMS'i ya da TTS araması** (~1-2 sa): sponsor API kullanımı; ortak hesaptan gerçek SMS/arama,
+   yalnız sahip isterse ve M3-M4 bittiyse.
+5. **Canlı kademe 4 SMS ve telefon köprüsü:** yapma (MO SMS gerçek telefon ister; telefon şebekesi Kadem'i
+   göstermez, sahne riski yüksek).
 
 ## Açık kalanlar
-- Erişim bilgileri ve Solveline belge adresi (sahipten): sunucu ölçüm tablosu, SMS ve santral belge soruları.
-- Claude gecikme ölçümü (ücretli, sahip onayı).
+- Claude gecikme ölçümü: tam anahtar `.env`'e girince.
+- Hotspot'tan sunucu RTT'si: prova sırasında.
+- Ortak SMS hesabında kısa numara / anahtar kelime ve kota (yalnız teyit SMS'i yapılacaksa).
 - Afette SMS iddiasının kaynağı (sahip doğrulamalı).
 
 ## Ölçümü yeniden üretme
 `uv run python` içinde: `kadem.loadgen.caller.load_scenario` ile 40 arayanı yükle; her biri için
-`anlam.encode(AnlamFields(location=location_of(s), counts=counts_of(s.text), prosody=Prosody(55, 30, 120,
-emphasis), text=s.text))` uzunluğunu al (`emphasis` kelime sayısı kadar bool); base64 uzunluğu
-`4 * ceil(n / 3)`; UCS-2 parça sayısı `1 if len(text) <= 70 else ceil(len(text) / 67)`.
+`anlam.encode(AnlamFields(location=location_of(s), counts=counts_of(text), prosody=Prosody(55, 30, 120,
+emphasis), text=text))` uzunluğunu al (`emphasis` kelime sayısı kadar bool). SMS parça sayısı sağlayıcının
+tablosundan: Default 155/301/454, Türkçe 150/293/442 karakter (1/2/3 SMS); base64 uzunluğu `4 * ceil(n / 3)`.
+Uzun konuşma için ardışık 2 ve 3 senaryo cümlesi boşlukla birleştirildi.
