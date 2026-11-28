@@ -1,6 +1,6 @@
 # Kadem — interface contract (v2)
 
-This file is the contract between the voice lane (caller side, relay) and the center lane (112 center, load generator).
+This file is the contract between the voice lane (caller side, relay) and the center lane (center, load generator).
 Change it only through an issue labelled `ortak`; both lanes must agree before the change is merged.
 
 v2 (#73) adds the **gateway** (section 8): two ordinary phones talk through a PBX, and a pair of Kadem gateways
@@ -13,7 +13,7 @@ name and meaning, and the v1 browser demo (edge, center, load generator) runs un
 |---|---|---|---|---|
 | Edge (caller app) | `kadem.edge` | Mac | 8700 | Browser UI, mic capture, tier encoders, measurement, tier selection |
 | Relay (network simulator) | `kadem.relay` | Team server (Ubuntu), reached over an SSH tunnel; Mac as fallback | 8800 | Shared bottleneck link, admission, delay, loss, acks, control UI |
-| Center (112) | `kadem.center` | Windows | 8900 | Peer `112`: receives calls, decodes, merges reports, panels |
+| Center | `kadem.center` | Windows | 8900 | v1 app demo only. Peer `112`: receives calls, decodes, merges reports, panels |
 | Load generator | `kadem.loadgen` | Windows | — | 40 synthetic callers, Kadem off and on |
 | Gateway | `kadem.gateway` | Mac / Windows (needs the model extras) | AudioSocket 9092, status 8600 (optional) | Phone leg ↔ tiers 1-3 over the relay, one per side (section 8) |
 | PBX (external) | Asterisk with AudioSocket | Team server | SIP, small RTP range | Two extensions; hands each call's audio to its gateway |
@@ -86,7 +86,7 @@ WebSocket `ws://<relay>/ws/peer`. All messages are JSON objects with a `type` fi
   `call_id_in_use`, `bad_tier`, `no_call`. Only `no_capacity` means "line busy"; the others are hard failures.
 - caller → relay `{"type":"tier_change","call_id":"mac-1","tier":2}` → relay answers `tier_accepted` or `tier_busy` (same shape as above); callee receives `tier_changed`.
 - either side → relay `{"type":"hangup","call_id":"mac-1"}` → the other side receives `hangup`.
-- Optional `call_request` fields used by the gateway (section 8.3): `pair`, `dir`, `endpoint`, `dial`. The relay
+- Optional `call_request` fields used by the gateway (section 8.3): `pair`, `dir`, `dial`. The relay
   forwards them unchanged in `call_incoming` and never interprets them; peers that do not know them ignore them.
 
 **Admission.** Tier 1 reserves 6 kbps, tier 2 reserves 1.1 kbps of the link. A call or tier change is accepted only
@@ -124,7 +124,8 @@ frames that would wait longer than `queue_ms_max` are dropped, then random loss 
   "payload_bytes_last", "by_tier": {"1": {...same keys...}, "2": {...}, "3": {...}}}`.
   - `tx_kbps` = wire bytes (payload + `overhead_bytes`) of the frames delivered in the window × 8 / `window_ms`.
   - `frames` = frames that arrived at the relay in the window; `delivered` and `dropped` are their outcomes;
-    `loss_pct` = dropped / (delivered + dropped) × 100 (0 when both are 0).
+    `loss_pct` = dropped / (delivered + dropped) × 100 (0 when both are 0). Frames still queued at the end of the
+    window have no outcome yet, so `delivered + dropped` can be less than `frames`.
   - `delay_ms_p50` = median of (deliver time − arrival at the relay) over delivered frames: queue wait plus
     `latency_ms`; `null` when nothing was delivered.
   - `payload_bytes_avg` / `payload_bytes_last`: `len(payload)` of the frames in the window (no overhead).
@@ -136,8 +137,8 @@ frames that would wait longer than `queue_ms_max` are dropped, then random loss 
   - Tiers 1 and 2 follow admission (4.2): `fits["1"]` tier-1 calls are accepted on an empty link and one more is
     refused. The legacy codecs (G.711 64 kbps, AMR-NB 12.2 kbps, G.729 8 kbps) are plain codec rates.
   - Tier 3 reserves nothing, so `fits["3"]` is an **estimate**: `tier3_kbps` is the measured average rate of the
-    tier-3 calls on this link when there are any, else the default 0.11 kbps (the eval table's 138 bytes per
-    10 s utterance). Payload only, like every number here.
+    tier-3 calls on this link once at least 10 s of tier-3 call time in total has accumulated on it, before that
+    the default 0.11 kbps (the eval table's 138 bytes per 10 s utterance). Payload only, like every number here.
   - Optional `fits_now`: the same keys for the capacity left after current reservations.
 - `peers`: `{"<peer>": <last metrics message of that peer, section 4.5>}`, only for peers that sent one.
 
@@ -199,9 +200,6 @@ everyone else imports it, nobody re-implements the layout.
 - Target: a 10 s utterance ≤ 200 bytes.
 
 ## 6. Center
-
-In v2 the center is one optional **112 endpoint** of the gateway (section 8.5); peer name `112`, everything below
-unchanged. It receives only the leg sent to it and never opens a reverse leg.
 
 ### 6.1 Report and incident
 ```
@@ -331,15 +329,15 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
 - A **pair** is one phone conversation. It is two one-way relay calls (**legs**), each placed by the gateway that
   encodes it: `gw-a` places the `a-b` leg, `gw-b` places the `b-a` leg.
 - `call_request` optional fields (4.2): `pair` (str, the pair id, e.g. `a-153402`), `dir` (`"a-b"` | `"b-a"`,
-  equal to the sender's link), `endpoint` (`"phone"` | `"center"`), `dial` (str, the target extension at the far
+  equal to the sender's link), `dial` (str, the target extension at the far
   gateway; first leg only). Leg `call_id` = `<pair>-<dir>` (e.g. `a-153402-a-b`). A step-down re-request after
   `call_busy` keeps the `call_id`, like the edge.
 - **Meet-me** (both phones dial, the gateways pair them). Each gateway has a route per local extension:
   - `call` (gateway A, extension A): when phone 1 reaches it, A sends `call_request`
-    (`to:"gw-b"`, `pair`, `dir:"a-b"`, `endpoint:"phone"`, `dial:<extension B>`).
+    (`to:"gw-b"`, `pair`, `dir:"a-b"`, `dial:<extension B>`).
   - `meet` (gateway B, extension B): phone 2 dials in and waits (B plays a soft ringback). On `call_incoming` with
     `dial` = that extension, B joins the waiting phone leg to the pair and sends the reverse `call_request`
-    (`to:"gw-a"`, same `pair`, `dir:"b-a"`, `endpoint:"phone"`, same `kadem` and `live`, no `dial`).
+    (`to:"gw-a"`, same `pair`, `dir:"b-a"`, same `kadem` and `live`, no `dial`).
   - Either order works: B keeps a waiting phone leg for up to 60 s and an incoming leg with no phone for up to
     30 s, then hangs that side up. Audio on an incoming leg with no phone yet is dropped.
   - A second incoming leg for a `pair` that is already up, or for an extension that is already paired, gets
@@ -351,6 +349,8 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
 - `live:true` marks the stage pair. A leg with `live:false` or without `pair` (load generator) is counted and
   sunk by the receiving gateway, never rung through to a phone.
 - Admission (4.2) is unchanged and per direction, because each leg reserves on its sender's link.
+- A gateway never sends a phone number to the relay or to its logs; where an id is needed it uses only a masked id
+  (for example the last two digits).
 
 ### 8.4 Media and text in a pair
 - **Tiers 1 and 2 send audio only while the caller speaks** (owner decision K3): a streaming VAD on the phone leg
@@ -362,17 +362,10 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
 - **Text side channel** (section 3): with Kadem on, the sending gateway transcribes its phone leg (8 kHz,
   resampled to 16 kHz) and sends one `utterance` AnlamPacket per VAD-cut utterance in every tier, alongside the
   audio. The same VAD cuts both. Tier 3 sends no audio frames, only the utterance packets.
-- For `endpoint:"phone"` the utterance packet carries prosody and text only (`has_location` and `has_counts`
+- The utterance packet carries prosody and text only (`has_location` and `has_counts`
   clear) and no `intro` is sent. The AnlamPacket layout (section 5) is unchanged.
 - **Receiving gateway**: tier 1 → Opus decode, tier 2 → Mimi decode, both resampled to 8 kHz into a playout
   buffer ordered by `seq` (gaps filled with silence, depth bounded, 20 ms pacing). Tier 3 → Piper reads each
   utterance into the phone leg, paced by its prosody.
 - **Echo gate**: while a gateway plays TTS into a phone leg (and for a short tail after), it does not cut or
   transcribe utterances from that leg, so the far side's text is not sent back.
-
-### 8.5 112 endpoint
-- `endpoint:"center"`: the gateway sends one leg `to:"112"` (`call_id` = `<pair>-center`); the center does not
-  open a reverse leg. `intro` and `utterance` packets as in section 5; the intro's location is the one configured
-  for the calling extension (not GPS, not parsed from speech).
-- `caller.id` and `caller.label` from a gateway are a masked caller id (for example the last two digits), never a
-  full phone number.
