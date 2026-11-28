@@ -23,6 +23,10 @@ The leg does not own the relay connection: the gateway process reads the relay a
 leg the messages with its `call_id` (`handle`); `send` writes one message to the relay. Given
 `send_bytes` (the process said `"binary":true` in `hello`) and a `leg` in `call_accepted`, frames
 go out through it as binary frames (`gateway.frames`, contract 4.3); otherwise as JSON.
+
+Given `seal_key` (the master key from `KADEM_GATEWAY_KEY`), every frame payload is sealed with
+the leg's `LegSeal` (`gateway.seal`, contract 8.4) just before it leaves; the 16-byte tag is part of
+the payload in the leg's byte counts and acks (contract 3). Without it frames leave unsealed.
 """
 
 from __future__ import annotations
@@ -50,6 +54,7 @@ from kadem.edge.measure import LinkMeter
 from kadem.edge.tier_select import BOTTOM, SelectConfig, TierSelector, verdict
 from kadem.gateway import frames
 from kadem.gateway.mimi_pool import MimiPool
+from kadem.gateway.seal import LegSeal
 from kadem.gateway.segmenter import ONSET_S, PAD_S, EchoGate, Segmenter
 from kadem.gateway.segmenter import Utterance as Speech
 
@@ -124,11 +129,13 @@ class SenderLeg:
         select: SelectConfig | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         send_bytes: SendBytes | None = None,
+        seal_key: bytes | None = None,
     ) -> None:
         self._send = send
         self._send_bytes = send_bytes
         self.pair, self.direction, self.to = pair, direction, to
         self.call_id = f"{pair}-{direction}"
+        self._seal = LegSeal(seal_key, self.call_id) if seal_key is not None else None
         self.caller_id, self.label = caller_id, label
         self.kadem, self.live, self.dial = kadem, live, dial
         self._text = text if text is not None else TextChannel(sample_rate=PHONE_SAMPLE_RATE)
@@ -370,6 +377,8 @@ class SenderLeg:
 
     async def _send_frame(self, kind: str, payload: bytes) -> None:
         self._seq += 1
+        if self._seal is not None:  # the tag counts as payload (contract 3)
+            payload = self._seal.seal(self._seq, payload, tier=self.tier, kind=kind)
         now = rc.epoch_ms()
         self._meter.sent(self._seq, now, len(payload))
         self._tx_frames += 1
