@@ -2,11 +2,12 @@
 REPO=/Users/msgenan/projects/kadem
 SURFACES=$REPO/.ai/cards/surfaces.env   # local only, gitignored
 
-# open_card <direction> <target-surface> <dir> <name> <model> <effort|-> <prompt>  -> prints the new surface ref
+# open_card <direction> <target-surface> <dir> <name> <model> <effort|-> <prompt> [extra claude flags]
+#   -> prints the new surface ref
 open_card() {
-  local dir=$1 target=$2 cwd=$3 name=$4 model=$5 effort=$6 prompt=$7 eff="" out surface
+  local dir=$1 target=$2 cwd=$3 name=$4 model=$5 effort=$6 prompt=$7 extra=${8:-} eff="" out surface
   [ "$effort" != "-" ] && eff="--effort $effort"
-  local cmd="cd $cwd && claude --model $model $eff --permission-mode auto -n kadem-$name \"$prompt\"" pane
+  local cmd="cd $cwd && claude --model $model $eff $extra --permission-mode auto -n kadem-$name \"$prompt\"" pane
   out=$(cmux new-split "$dir" --surface "$target" --focus false --command "$cmd" 2>&1) || true
   if grep -q 'no_space' <<<"$out"; then
     # Column is full: open the card as a new tab in the target's pane instead of splitting it.
