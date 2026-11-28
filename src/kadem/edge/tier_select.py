@@ -21,6 +21,14 @@ the relay's admission (contract 4.2) has the last word on going up.
   the new tier has been good for `probe_ms`; stepping down before that means the try was premature
   and doubles `hold_ms` (up to `up_hold_max_ms`), a proven one resets it.
 - Between *good* and *bad* there is a band where nothing happens; it also resets the up timer.
+- **Wide step** (`wide_step`, the gateway's tier 1, contract 8.4): tier 1 has two rates, wide
+  (12 kbps) above its floor (6 kbps, what admission reserves). The call starts wide; a bad link
+  first narrows to the floor and only the next bad verdict asks for tier 2; up from the floor the
+  same hold widens again. These steps never reach the relay: the sender applies the new rate at the
+  next pause between utterances and calls `rate_applied`, and the measurement starts over then.
+  While a narrowing waits for its pause (at most `rate_wait_ms`) the selector does nothing more, so
+  frames still sent at 12 kbps do not count against 6; a pause that never comes lets tier 2 follow
+  after the wait. A widening that waits can still be taken back by a bad verdict at once.
 """
 
 from __future__ import annotations
@@ -52,6 +60,7 @@ class SelectConfig:
     up_hold_max_ms: int = 64000
     probe_ms: int = 10000  # an up-step is proven once the new tier is good this long
     answer_ms: int = 3000  # forget a request the relay never answered
+    rate_wait_ms: int = 4000  # wait this long for a pause to apply a tier-1 rate step
 
 
 def verdict(s: Sample, cfg: SelectConfig) -> Verdict:
@@ -75,9 +84,20 @@ def verdict(s: Sample, cfg: SelectConfig) -> Verdict:
 
 
 class TierSelector:
-    def __init__(self, tier: int = TOP, now_ms: int = 0, cfg: SelectConfig | None = None) -> None:
+    def __init__(
+        self,
+        tier: int = TOP,
+        now_ms: int = 0,
+        cfg: SelectConfig | None = None,
+        *,
+        wide_step: bool = False,
+    ) -> None:
         self.cfg = cfg or SelectConfig()
         self.tier = tier
+        self.wide_step = wide_step
+        # Tier 1 at its wide rate; never without the step.
+        self.wide = wide_step and tier == TOP
+        self._rate_ms: int | None = None  # a rate step not yet applied by the sender, since then
         self.pending: int | None = None
         self.hold_ms = self.cfg.up_hold_ms
         self.changed_ms = now_ms  # measure only frames sent after this
@@ -101,22 +121,51 @@ class TierSelector:
             if now_ms - self._pending_ms < cfg.answer_ms:
                 return None
             self.pending = None
+        narrowing = self._rate_ms is not None and not self.wide
+        if narrowing and now_ms - (self._rate_ms or 0) < cfg.rate_wait_ms:
+            return None  # frames still leave at the wide rate until the sender applies the floor
         v = verdict(s, cfg)
         if v in ("ok", "bad"):
             self._calm_ms = now_ms
         if v == "good" and self._up_ms is not None and now_ms - self._calm_ms >= cfg.probe_ms:
             self.hold_ms, self._up_ms = cfg.up_hold_ms, None  # the last up-step held
         if v == "bad" and self.tier < BOTTOM and now_ms - self.changed_ms >= cfg.settle_ms:
+            if self.wide:
+                self._step_rate(False, now_ms)
+                return None
             return self._ask(self.tier + 1, now_ms)
-        if self.tier > TOP and now_ms - max(self.changed_ms, self._calm_ms) >= self.hold_ms:
+        floor = self.wide_step and self.tier == TOP and not self.wide
+        calm_ms = now_ms - max(self.changed_ms, self._calm_ms)
+        if (self.tier > TOP or floor) and calm_ms >= self.hold_ms:
+            if floor:
+                self._step_rate(True, now_ms)
+                return None
             return self._ask(self.tier - 1, now_ms)
         return None
+
+    def _step_rate(self, wide: bool, now_ms: int) -> None:
+        """Move within tier 1 (no relay message); bookkept like a granted tier change."""
+        if not wide and self._up_ms is not None:
+            self._back_off()  # narrowed again before the last widening was proven
+        self._up_ms = now_ms if wide else None
+        self.wide, self._rate_ms = wide, now_ms
+        self.changed_ms = self._calm_ms = now_ms
+
+    def rate_applied(self, now_ms: int) -> None:
+        """The sender now encodes tier 1 at the rate `wide` names: measure from here."""
+        if self._rate_ms is None:
+            return
+        self._rate_ms = None
+        if self.tier == TOP:
+            self.changed_ms = self._calm_ms = now_ms
 
     def accepted(self, tier: int, now_ms: int) -> None:
         """The relay granted `tier` (also call it for a change made by hand)."""
         if tier > self.tier and self._up_ms is not None:
             self._back_off()  # down again before the last up-step was proven
         self._up_ms = now_ms if tier < self.tier else None
+        if tier != self.tier:  # into tier 1 at the floor rate; the wide step follows a hold
+            self.wide, self._rate_ms = False, None
         self.tier, self.pending = tier, None
         self.changed_ms = self._calm_ms = now_ms
 

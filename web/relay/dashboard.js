@@ -20,10 +20,10 @@ const HISTORY_MS = 60_000;
 const Y_MIN = 0.2, Y_MAX = 80, T1_FLOOR = 6 / 0.9, T2_FLOOR = 1.1 / 0.9;
 const SLIDER_MIN = 0.2, SLIDER_MAX = 128;
 // Network presets, like DevTools throttling but on the relay link (PUT /api/links/{dir}, contract 4.4).
-// Normal keeps the relay's default 80 ms latency, as scripts/stage_link.py does. Kopuk: link_kbps must stay
+// Normal keeps the relay's default 20 ms latency, as scripts/stage_link.py does. Kopuk: link_kbps must stay
 // above 0, so it is the smallest rate with 100 % loss.
 const PRESETS = [
-  { id: "normal", name: "Normal hat", link_kbps: 64, latency_ms: 80, loss_pct: 0 },
+  { id: "normal", name: "Normal hat", link_kbps: 64, latency_ms: 20, loss_pct: 0 },
   { id: "yogun", name: "Yoğun", link_kbps: 8, latency_ms: 150, loss_pct: 1 },
   { id: "daralmis", name: "Daralmış", link_kbps: 1.5, latency_ms: 300, loss_pct: 2 },
   { id: "afet", name: "Afet", link_kbps: 0.4, latency_ms: 600, loss_pct: 5 },

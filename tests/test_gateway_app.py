@@ -185,6 +185,15 @@ def test_cli_defaults_pair_a_and_b() -> None:
         parse_config(["--name", "a", "--peer-to", "a"])
 
 
+def test_cli_tier1_wide_rate_from_flag_or_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("KADEM_OPUS_WIDE_KBPS", raising=False)
+    assert parse_config(["--name", "a", "--peer-to", "b"])[0].opus_wide_kbps == 12
+    monkeypatch.setenv("KADEM_OPUS_WIDE_KBPS", "16")  # a round comparing 12 with 16 (#155)
+    assert parse_config(["--name", "a", "--peer-to", "b"])[0].opus_wide_kbps == 16
+    cfg, _ = parse_config(["--name", "a", "--peer-to", "b", "--opus-wide-kbps", "6"])
+    assert cfg.opus_wide_kbps == 6  # the floor: tier 1 has one rate
+
+
 # --- end to end --------------------------------------------------------------------------------
 
 

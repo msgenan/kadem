@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import threading
 import time
@@ -16,7 +17,7 @@ import pytest
 from kadem.codecs import anlam
 from kadem.codecs.anlam import AnlamFields, Counts, Location, Prosody
 from kadem.codecs.neural import PAYLOAD_BYTES_PCM
-from kadem.codecs.opus import OpusDecoder
+from kadem.codecs.opus import BITRATE, WIDE_BITRATE, OpusDecoder, OpusEncoder
 from kadem.codecs.stt import Transcriber, Word
 from kadem.edge import relay_client as rc
 from kadem.edge.meaning import TextChannel
@@ -158,6 +159,7 @@ async def rig(relay: MemoryRelay, **kw: Any) -> Rig:
         "mimi": pool,
         "mimi_encoder": FakeMimi,
         "select": QUICK,
+        "opus_wide_bps": BITRATE,  # one tier-1 rate; the wide step has its own tests below
     }
     leg = SenderLeg(relay.send, **(args | kw))
     pump = asyncio.create_task(relay.pump(leg))
@@ -774,4 +776,87 @@ async def test_failed_encode_after_far_hangup_still_frees_mimi(relay: MemoryRela
     await asyncio.gather(talking, return_exceptions=True)
     await until(lambda: r.pool.in_use == 0)
     assert r.relay.frames("audio") == []
+    await r.close()
+
+
+# --- tier 1's wide rate (contract 8.4, #155) -----------------------------------------------------
+
+
+def opus_rate(leg: SenderLeg) -> int | None:
+    encoder = leg._encoders.get(1)  # pyright: ignore[reportPrivateUsage]
+    return encoder.bitrate if isinstance(encoder, OpusEncoder) else None
+
+
+def mean_payload(frames: list[dict[str, Any]]) -> float:
+    return sum(len(rc.frame_payload(f)) for f in frames) / len(frames)
+
+
+async def test_tier1_starts_wide_and_narrows_only_in_a_pause(relay: MemoryRelay) -> None:
+    r = await rig(relay, opus_wide_bps=WIDE_BITRATE)
+    await until(lambda: r.leg.state == "connected")
+    assert r.leg.metrics()["opus_kbps"] == 12
+    relay.drop = True
+    await say(r.leg, speech(1.0))  # still talking: no pause yet
+    await until(lambda: not r.leg._selector.wide)  # pyright: ignore[reportPrivateUsage]
+    await asyncio.sleep(0.6)  # a few ticks: the narrowing waits, and nothing else moves
+    assert opus_rate(r.leg) == WIDE_BITRATE and relay.of_type("tier_change") == []
+    wide = list(relay.frames("audio"))
+
+    await say(r.leg, speech(0.3), silence(1.0))  # the utterance ends: the floor starts here
+    await until(lambda: opus_rate(r.leg) == BITRATE)
+    assert r.leg.tier == 1 and relay.of_type("tier_change") == []
+    assert r.leg.metrics()["opus_kbps"] == 6
+    sent = len(relay.frames("audio"))
+    await say(r.leg, speech(1.0), silence(1.0))
+    floor = relay.frames("audio")[sent:]
+    assert floor and mean_payload(floor) < 0.75 * mean_payload(wide)
+    assert {f["tier"] for f in wide + floor} == {1}  # the rate is not signalled
+
+    await say(r.leg, speech(0.6))  # the floor is bad too: now tier 2
+    await until(lambda: r.leg.tier == 2)
+    assert [c["tier"] for c in relay.of_type("tier_change")] == [2]
+    assert r.leg.metrics()["opus_kbps"] is None
+    await r.close()
+
+
+async def test_a_narrowing_without_a_pause_lets_tier2_follow(relay: MemoryRelay) -> None:
+    cfg = dataclasses.replace(QUICK, rate_wait_ms=300)
+    r = await rig(relay, opus_wide_bps=WIDE_BITRATE, select=cfg)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+
+    async def talk() -> None:  # one long utterance that never pauses
+        while r.leg.tier == 1:
+            await say(r.leg, speech(0.2))
+            await asyncio.sleep(0.05)
+
+    talker = asyncio.create_task(talk())
+    await until(lambda: r.leg.tier == 2)
+    await talker
+    assert opus_rate(r.leg) is None  # the floor never started: tier 1's encoder is gone
+    assert [c["tier"] for c in relay.of_type("tier_change")] == [2]
+    await r.close()
+
+
+async def test_up_from_tier2_lands_on_the_floor_then_widens(relay: MemoryRelay) -> None:
+    cfg = SelectConfig(settle_ms=0, min_frames=3, tail_lost_bad=3, up_hold_ms=300)
+    r = await rig(relay, opus_wide_bps=WIDE_BITRATE, select=cfg)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+    await say(r.leg, speech(0.6), silence(1.0))
+    await until(lambda: opus_rate(r.leg) == BITRATE)
+    await say(r.leg, speech(0.6), silence(1.0))
+    await until(lambda: r.leg.tier == 2)
+    relay.drop = False
+    await until(lambda: r.leg.tier == 1)
+    assert opus_rate(r.leg) == BITRATE  # back at the floor, as admission reserved
+    await until(lambda: opus_rate(r.leg) == WIDE_BITRATE)  # silent and good: widen after the hold
+    assert [c["tier"] for c in relay.of_type("tier_change")][:2] == [2, 1]
+    await r.close()
+
+
+async def test_kadem_off_keeps_tier1_at_the_floor(relay: MemoryRelay) -> None:
+    r = await rig(relay, kadem=False, opus_wide_bps=WIDE_BITRATE)
+    await until(lambda: r.leg.state == "connected")
+    assert opus_rate(r.leg) == BITRATE and r.leg.metrics()["opus_kbps"] == 6
     await r.close()
