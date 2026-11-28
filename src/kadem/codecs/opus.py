@@ -20,7 +20,8 @@ def pack_frame(packets: list[bytes]) -> bytes:
     """Pack Opus packets into one contract frame payload: u8 length + packet, repeated."""
     out = bytearray()
     for packet in packets:
-        assert len(packet) < 256, f"opus packet too long for a u8 prefix: {len(packet)}"
+        if len(packet) > 255:
+            raise ValueError(f"opus packet too long for a u8 prefix: {len(packet)}")
         out.append(len(packet))
         out += packet
     return bytes(out)
@@ -33,7 +34,8 @@ def unpack_frame(payload: bytes) -> list[bytes]:
     while pos < len(payload):
         size = payload[pos]
         pos += 1
-        assert pos + size <= len(payload), "truncated opus frame payload"
+        if pos + size > len(payload):
+            raise ValueError("truncated opus frame payload")
         packets.append(payload[pos : pos + size])
         pos += size
     return packets
