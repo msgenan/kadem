@@ -1,0 +1,363 @@
+"""Gateway sender leg on an in-memory relay: VAD-gated audio, text, tiers, Mimi pool, hangup."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import pytest
+
+from kadem.codecs import anlam
+from kadem.codecs.anlam import AnlamFields, Counts, Location, Prosody
+from kadem.codecs.neural import PAYLOAD_BYTES_PCM
+from kadem.codecs.opus import OpusDecoder
+from kadem.codecs.stt import Transcriber, Word
+from kadem.edge import relay_client as rc
+from kadem.edge.meaning import TextChannel
+from kadem.edge.tier_select import SelectConfig
+from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
+from kadem.gateway.mimi_pool import MimiPool
+from kadem.gateway.segmenter import EchoGate
+from kadem.gateway.sender import SenderLeg, is_line_noise, phone_packet
+
+TEXT = "Merhaba, beni duyuyor musun"
+
+
+@dataclass
+class MemoryRelay:
+    """Answers like the relay (contract 4.2-4.3) and hands the replies to the leg in order."""
+
+    full_tiers: tuple[int, ...] = ()  # call_busy no_capacity for these tiers
+    refuse_tiers: tuple[int, ...] = ()  # tier_busy no_capacity for these tiers
+    drop: bool = False  # ack every frame as dropped
+    received: list[dict[str, Any]] = field(default_factory=list)
+    replies: asyncio.Queue[dict[str, Any]] = field(default_factory=asyncio.Queue)
+
+    async def send(self, msg: dict[str, Any]) -> None:
+        self.received.append(msg)
+        cid, kind = msg.get("call_id"), msg["type"]
+        if kind == "call_request":
+            busy = msg["tier"] in self.full_tiers
+            reply = {"type": "call_busy", "reason": "no_capacity"} if busy else {}
+            reply = reply or {"type": "call_accepted"}
+            await self.replies.put({**reply, "call_id": cid, "tier": msg["tier"]})
+        elif kind == "tier_change":
+            refused = msg["tier"] in self.refuse_tiers
+            reply = {"type": "tier_busy", "reason": "no_capacity"} if refused else {}
+            reply = reply or {"type": "tier_accepted"}
+            await self.replies.put({**reply, "call_id": cid, "tier": msg["tier"]})
+        elif kind == "frame":
+            ack = {"type": "ack", "call_id": cid, "seq": msg["seq"], "delivered": not self.drop}
+            await self.replies.put({**ack, "t_deliver_ms": msg["t_send_ms"] + 90})
+
+    async def pump(self, leg: SenderLeg) -> None:
+        while True:
+            await leg.handle(await self.replies.get())
+
+    def of_type(self, kind: str) -> list[dict[str, Any]]:
+        return [m for m in self.received if m["type"] == kind]
+
+    def frames(self, kind: str) -> list[dict[str, Any]]:
+        return [f for f in self.of_type("frame") if f["kind"] == kind]
+
+
+class FakeWhisper:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def transcribe(self, audio16k: np.ndarray) -> tuple[str, list[Word]]:
+        self.calls += 1
+        return TEXT, []
+
+
+class FakeMimi:
+    """Stands in for the tier-2 encoder: one 45-byte payload per 320 ms of 24 kHz PCM."""
+
+    def __init__(self, model: Any) -> None:
+        self.model = model
+        self.buf = 0
+
+    def encode_frames(self, pcm: bytes) -> list[bytes]:
+        self.buf += len(pcm)
+        n, self.buf = divmod(self.buf, PAYLOAD_BYTES_PCM)
+        return [b"\x04" + bytes(44)] * n
+
+
+class FakeModel:
+    def reset_streaming(self) -> None:
+        pass
+
+
+QUICK = SelectConfig(settle_ms=0, min_frames=3, tail_lost_bad=3, up_hold_ms=60_000)
+
+
+@pytest.fixture
+async def relay() -> AsyncIterator[MemoryRelay]:
+    yield MemoryRelay()
+
+
+async def until(cond: Any, timeout: float = 3.0) -> None:
+    async with asyncio.timeout(timeout):
+        while not cond():
+            await asyncio.sleep(0.01)
+
+
+def speech(seconds: float) -> np.ndarray:
+    """A voice-like 8 kHz signal: a 300 Hz tone whose level moves like syllables (4 Hz)."""
+    t = np.arange(int(SAMPLE_RATE * seconds)) / SAMPLE_RATE
+    env = 0.25 + 0.75 * np.abs(np.sin(2 * np.pi * 4 * t))
+    return (8000 * env * np.sin(2 * np.pi * 300 * t)).astype(np.int16)
+
+
+def silence(seconds: float) -> np.ndarray:
+    return np.zeros(int(SAMPLE_RATE * seconds), dtype=np.int16)
+
+
+async def say(leg: SenderLeg, *parts: np.ndarray) -> None:
+    pcm = np.concatenate(parts).tobytes()
+    for i in range(0, len(pcm), FRAME_BYTES):  # 20 ms frames, as a phone leg delivers them
+        await leg.push(pcm[i : i + FRAME_BYTES])
+
+
+@dataclass
+class Rig:
+    relay: MemoryRelay
+    leg: SenderLeg
+    whisper: FakeWhisper
+    pool: MimiPool
+    pump: asyncio.Task[None]
+
+    async def close(self) -> None:
+        await self.leg.close()
+        self.pump.cancel()
+
+
+async def rig(relay: MemoryRelay, **kw: Any) -> Rig:
+    whisper = FakeWhisper()
+    pool = MimiPool(size=1, load=FakeModel)
+    text = TextChannel(Transcriber(backend=whisper, sample_rate=SAMPLE_RATE), SAMPLE_RATE)
+    args: dict[str, Any] = {
+        "pair": "a-153402",
+        "direction": "a-b",
+        "to": "gw-b",
+        "caller_id": "**42",
+        "label": "Telefon A",
+        "dial": "202",
+        "text": text,
+        "mimi": pool,
+        "mimi_encoder": FakeMimi,
+        "select": QUICK,
+    }
+    leg = SenderLeg(relay.send, **(args | kw))
+    pump = asyncio.create_task(relay.pump(leg))
+    await leg.start()
+    return Rig(relay, leg, whisper, pool, pump)
+
+
+# --- pure parts --------------------------------------------------------------------------------
+
+
+def test_call_request_gateway_fields() -> None:
+    plain = rc.call_request("mac-1", 1, True, True, "mac", "Canlı arayan")
+    assert set(plain) == {"type", "call_id", "to", "tier", "kadem", "live", "caller"}
+    req = rc.call_request(
+        "a-1-a-b", 2, True, False, "**42", "A", to="gw-b", pair="a-1", direction="a-b", dial="202"
+    )
+    assert req["to"] == "gw-b" and req["tier"] == 2 and req["live"] is False
+    assert (req["pair"], req["dir"], req["dial"]) == ("a-1", "a-b", "202")
+    reverse = rc.call_request("a-1-b-a", 1, True, True, "**17", "B", to="gw-a", pair="a-1")
+    assert "dial" not in reverse and "dir" not in reverse
+
+
+def test_phone_packet_keeps_only_prosody_and_text() -> None:
+    full = AnlamFields(
+        location=Location(4098100, 2872150),
+        counts=Counts(people=2),
+        prosody=Prosody(rate=120, pitch=90, energy=80, emphasis=(True, False)),
+        text=TEXT,
+    )
+    out = anlam.decode(phone_packet(anlam.encode(full)))
+    assert out.location is None and out.counts is None
+    assert out.prosody == full.prosody and out.text == TEXT
+
+
+def test_line_noise_is_not_speech() -> None:
+    rng = np.random.default_rng(1)
+    hiss = (rng.standard_normal(SAMPLE_RATE * 3) * 0.03).astype(np.float32)  # about -30 dBFS
+    assert is_line_noise(hiss, SAMPLE_RATE)
+    voice = speech(2.0).astype(np.float32) / 32768
+    assert not is_line_noise(voice, SAMPLE_RATE)
+
+
+# --- the leg against the relay ------------------------------------------------------------------
+
+
+async def test_dial_carries_the_pair_fields(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    (req,) = relay.of_type("call_request")
+    assert req["call_id"] == "a-153402-a-b" and req["to"] == "gw-b" and req["tier"] == 1
+    assert (req["pair"], req["dir"], req["dial"], req["kadem"]) == ("a-153402", "a-b", "202", True)
+    assert req["caller"] == {"id": "**42", "label": "Telefon A"}
+    await r.close()
+
+
+async def test_audio_only_while_speaking_and_one_text_packet(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, silence(1.0))
+    assert relay.of_type("frame") == []  # silence sends nothing
+
+    await say(r.leg, speech(1.0), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) == 1)
+    audio = relay.frames("audio")
+    assert audio and all(f["tier"] == 1 for f in audio)
+    assert [f["seq"] for f in relay.of_type("frame")] == list(
+        range(1, len(relay.of_type("frame")) + 1)
+    )
+    decoder = OpusDecoder()
+    played = sum(len(decoder.decode_frame(rc.frame_payload(f))) for f in audio) / 2 / 24_000
+    assert 1.0 <= played <= 1.9  # the speech with its pre-roll and hangover, not the silences
+
+    packet = anlam.decode(rc.frame_payload(relay.frames("utterance")[0]))
+    assert packet.text == TEXT and packet.prosody is not None
+    assert packet.location is None and packet.counts is None
+    assert relay.frames("intro") == []
+    await r.close()
+
+
+async def test_echo_gate_keeps_the_far_side_out(relay: MemoryRelay) -> None:
+    gate = EchoGate()
+    r = await rig(relay, gate=gate, monotonic=lambda: 0.0)
+    await until(lambda: r.leg.state == "connected")
+    gate.played(0.0, 10.0)  # the far side is being played into this phone
+    await say(r.leg, speech(1.0), silence(1.0))
+    await asyncio.sleep(0.05)
+    assert relay.of_type("frame") == [] and r.whisper.calls == 0
+    await r.close()
+
+
+async def test_line_noise_at_call_start_is_not_transcribed(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    rng = np.random.default_rng(2)
+    hiss = (rng.standard_normal(SAMPLE_RATE * 6) * 1000).astype(np.int16)  # about -30 dBFS
+    await say(r.leg, hiss)
+    await asyncio.sleep(0.05)
+    assert r.whisper.calls == 0 and relay.frames("utterance") == []
+    await r.close()
+
+
+async def test_bad_link_steps_down_1_2_3_and_frees_mimi(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+    await say(r.leg, speech(0.6))
+    await until(lambda: r.leg.tier == 2)
+    assert r.pool.in_use == 1 and r.leg.metrics()["verdict"] == "bad"
+
+    await say(r.leg, speech(1.5))
+    await until(lambda: r.leg.tier == 3)
+    assert [c["tier"] for c in relay.of_type("tier_change")] == [2, 3]
+    assert {f["tier"] for f in relay.frames("audio")} == {1, 2}
+    assert r.pool.in_use == 0  # tier 3 gave the model back
+
+    sent = len(relay.frames("audio"))
+    await say(r.leg, speech(1.0), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) >= 1)
+    assert len(relay.frames("audio")) == sent  # tier 3: text only
+    m = r.leg.metrics()
+    assert (m["role"], m["dir"], m["tier"], m["kadem"]) == ("tx", "a-b", 3, True)
+    assert m["tx_frames"] == len(relay.of_type("frame")) and m["loss_pct"] == 100
+    await r.close()
+
+
+async def test_a_good_link_climbs_back(relay: MemoryRelay) -> None:
+    cfg = SelectConfig(settle_ms=0, min_frames=3, tail_lost_bad=3, up_hold_ms=300)
+    r = await rig(relay, select=cfg)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+    await say(r.leg, speech(0.6))
+    await until(lambda: r.leg.tier == 2)
+    relay.drop = False
+    await until(lambda: r.leg.tier == 1)
+    assert [c["tier"] for c in relay.of_type("tier_change")][:2] == [2, 1]
+    assert r.pool.in_use == 0
+    await r.close()
+
+
+async def test_full_line_redials_lower_with_the_same_call_id(relay: MemoryRelay) -> None:
+    relay.full_tiers = (1, 2)
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    reqs = relay.of_type("call_request")
+    assert [q["tier"] for q in reqs] == [1, 2, 3]
+    assert {q["call_id"] for q in reqs} == {"a-153402-a-b"}
+    assert r.leg.tier == 3 and r.pool.in_use == 0
+    await r.close()
+
+
+async def test_no_free_mimi_model_goes_to_tier_3(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    taken = r.pool.acquire()  # the receiver leg holds the only model
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+    await say(r.leg, speech(0.6))
+    await until(lambda: r.leg.tier == 3)
+    assert [c["tier"] for c in relay.of_type("tier_change")] == [3]
+    assert r.leg.metrics()["codec_ready"]["2"] is False
+    r.pool.release(taken)
+    await r.close()
+
+
+async def test_kadem_off_stays_in_tier_1_and_busy_ends(relay: MemoryRelay) -> None:
+    r = await rig(relay, kadem=False)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+    await say(r.leg, speech(1.0), silence(1.0))
+    await until(lambda: r.leg.metrics()["verdict"] == "bad")
+    assert relay.of_type("tier_change") == [] and r.leg.tier == 1
+    assert relay.frames("utterance") == [] and r.whisper.calls == 0  # Kadem off: audio only
+    await r.close()
+
+    busy = MemoryRelay(full_tiers=(1,))
+    r = await rig(busy, kadem=False)
+    await until(lambda: r.leg.done.is_set())
+    assert (r.leg.state, r.leg.reason) == ("busy", "no_capacity")
+    assert len(busy.of_type("call_request")) == 1
+    await r.close()
+
+
+async def test_hangup_sends_the_last_utterance_first(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+    await say(r.leg, speech(0.6))
+    await until(lambda: r.leg.tier == 2)
+    relay.drop = False
+    await say(r.leg, speech(1.0))  # still talking when the phone hangs up
+    await r.leg.close()
+    kinds = [m.get("kind", m["type"]) for m in relay.received if m["type"] in ("frame", "hangup")]
+    assert kinds[-2:] == ["utterance", "hangup"]
+    assert r.leg.state == "ended" and r.pool.in_use == 0
+    r.pump.cancel()
+
+
+async def test_far_hangup_ends_the_leg_and_run_stops(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+
+    async def phone() -> AsyncIterator[bytes]:
+        while True:
+            yield bytes(FRAME_BYTES)
+            await asyncio.sleep(0.02)
+
+    runner = asyncio.create_task(r.leg.run(phone()))
+    await relay.replies.put({"type": "hangup", "call_id": r.leg.call_id})
+    await asyncio.wait_for(runner, 2.0)
+    assert (r.leg.state, r.leg.reason) == ("ended", "far_hangup")
+    assert relay.of_type("hangup") == []  # the far side already ended it
+    r.pump.cancel()

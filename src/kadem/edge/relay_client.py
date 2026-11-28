@@ -44,9 +44,21 @@ def hello(peer: str, link: str) -> dict[str, Any]:
 
 
 def call_request(
-    call_id: str, tier: int, kadem: bool, live: bool, caller_id: str, label: str, to: str = "112"
+    call_id: str,
+    tier: int,
+    kadem: bool,
+    live: bool,
+    caller_id: str,
+    label: str,
+    to: str = "112",
+    *,
+    pair: str | None = None,
+    direction: str | None = None,
+    dial: str | None = None,
 ) -> dict[str, Any]:
-    return {
+    """`pair`, `direction` (sent as `dir`) and `dial` are the gateway's optional fields
+    (contract 8.3); each is added only when given, so the edge's message is unchanged."""
+    msg: dict[str, Any] = {
         "type": "call_request",
         "call_id": call_id,
         "to": to,
@@ -55,6 +67,9 @@ def call_request(
         "live": live,
         "caller": {"id": caller_id, "label": label},
     }
+    extra = {"pair": pair, "dir": direction, "dial": dial}
+    msg.update({k: v for k, v in extra.items() if v is not None})
+    return msg
 
 
 def frame(
