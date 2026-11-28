@@ -88,15 +88,32 @@ def load_mimi(device: str | None = None) -> Any:
     from moshi.models import loaders
 
     torch.set_grad_enabled(False)
+    device = device or default_device()
     model = loaders.get_mimi(
         hf_hub_download(MIMI_REPO, MIMI_WEIGHTS),
-        device=device or default_device(),
+        device=device,
         num_codebooks=NUM_CODEBOOKS,
     )
     if int(model.frame_size) != FRAME_SAMPLES:
         raise RuntimeError(f"unexpected Mimi frame size {model.frame_size}")
+    if torch.device(device).type == "cuda":
+        _disable_cuda_graphs()
     model.streaming_forever(1)
     return model
+
+
+def _disable_cuda_graphs() -> None:
+    """Turn off moshi's CUDA graphs for the whole process (#122).
+
+    Capturing a graph is not thread-safe: two Mimi streams on CUDA (a gateway's encoder and
+    decoder, or two calls) break each other's capture with `cudaErrorStreamCaptureInvalidated`.
+    Without graphs four streams still run at RTF < 0.4 on an RTX 3050. Same effect as
+    `NO_CUDA_GRAPH=1`, without depending on the environment. CPU and Apple Silicon never use
+    CUDA graphs, so their behaviour does not change.
+    """
+    import moshi.utils.compile as moshi_compile
+
+    moshi_compile._disable_cuda_graph = True
 
 
 class MimiEncoder:
