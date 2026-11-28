@@ -283,6 +283,28 @@ async def test_shutdown_lets_the_ending_pair_send_its_last_utterance() -> None:
         await until(lambda: phone_b.hung_up.is_set(), timeout=5)
 
 
+class StuckWhisper(FakeWhisper):
+    def transcribe(self, audio16k: np.ndarray) -> tuple[str, list[Word]]:
+        time.sleep(1.0)  # slower than the shutdown bound below
+        return super().transcribe(audio16k)
+
+
+async def test_shutdown_is_bounded_when_whisper_is_slower(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gateway_app, "SHUTDOWN_S", 0.3)
+    async with rig(link_kbps=1, whisper=StuckWhisper) as r:
+        phone_a, phone_b = await meet(r)
+        phone_a.say(speech(1.5))
+        await asyncio.sleep(1.6)  # still mid-utterance for the segmenter
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        r.tasks[0].cancel()
+        await asyncio.gather(r.tasks[0], return_exceptions=True)
+        assert loop.time() - started < 0.3 + 0.5
+        assert not r.a._tasks and not r.a._ending  # pyright: ignore[reportPrivateUsage]
+        assert phone_a.hung_up.is_set()
+        await until(lambda: phone_b.hung_up.is_set(), timeout=5)  # the relay ends the far side
+
+
 # --- binary frames (contract 4.3) ----------------------------------------------------------------
 
 
