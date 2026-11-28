@@ -121,6 +121,31 @@ def test_failed_load_frees_the_slot() -> None:
     assert pool.acquire() is not None
 
 
+def test_failed_reset_returns_the_model_to_the_pool() -> None:
+    class BrokenOnce(FakeMimi):
+        fail = True
+
+        def reset_streaming(self) -> None:
+            if BrokenOnce.fail:
+                BrokenOnce.fail = False
+                raise RuntimeError("reset failed")
+            super().reset_streaming()
+
+    loaded: list[BrokenOnce] = []
+
+    def load() -> BrokenOnce:
+        loaded.append(BrokenOnce())
+        return loaded[-1]
+
+    pool = MimiPool(1, load=load)
+    with pytest.raises(RuntimeError):
+        pool.acquire()
+    assert pool.in_use == 0
+    again = pool.acquire()  # the slot is not lost and the model is not loaded twice
+    assert again is loaded[0]
+    assert len(loaded) == 1
+
+
 def test_release_rejects_unknown_or_double_release() -> None:
     pool = MimiPool(1, load=Loader())
     with pytest.raises(ValueError):
