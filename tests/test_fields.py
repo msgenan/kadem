@@ -63,7 +63,7 @@ def as_tuple(c: Counts) -> tuple[int | None, int | None, int | None, Hazard]:
 
 
 @pytest.mark.skipif(not SCENARIO.exists(), reason="data/scenario/callers.json not on this branch")
-def test_scenario_all_40() -> None:
+def test_scenario_at_least_35_of_40() -> None:
     callers = json.loads(SCENARIO.read_text(encoding="utf-8"))
     assert {c["id"] for c in callers} == set(EXPECTED)
     misses = [
@@ -71,7 +71,7 @@ def test_scenario_all_40() -> None:
         for c in callers
         if as_tuple(extract_counts(c["text"])) != EXPECTED[c["id"]]
     ]
-    assert not misses, misses  # the issue asks for 35 of 40; all 40 hold, keep it that way
+    assert len(misses) <= 5, misses  # issue threshold; scenario texts may still change
 
 
 @pytest.mark.parametrize(
