@@ -134,6 +134,21 @@ def test_audio_after_queued_speech_waits_and_does_not_cut_it() -> None:
     assert p.pull(0.0) == (tone(0.02, 2), False)
 
 
+def test_audio_bound_trims_a_half_played_chunk_around_queued_speech() -> None:
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.2, max_s=30.0, comfort_db=None)
+    p.add(tone(0.1, 1), 0.0)
+    p.pull(0.0)  # 20 ms of the first audio chunk played, 80 ms left
+    p.add(tone(1.0, 2), 0.0, speech=True)
+    p.add(tone(0.2, 3), 0.0)  # audio is now 0.28 s: the oldest 80 ms go, the speech stays
+    assert p.queued_s == pytest.approx(1.2)
+    assert p.dropped_bytes == round(0.08 * 8000) * 2
+    for _ in range(50):
+        assert p.pull(0.0) == (tone(0.02, 2), True)
+    for _ in range(10):
+        assert p.pull(0.0) == (tone(0.02, 3), False)
+    assert p.queued_s == 0.0
+
+
 def test_speech_is_marked_and_bounded_by_max_s_only() -> None:
     p = Playout(prebuffer_s=0.0, max_audio_s=0.2, max_s=5.0, comfort_db=None)
     p.add(tone(2.0), 0.0, speech=True)
