@@ -34,7 +34,7 @@ uvx pre-commit install                 # commit öncesi kontroller (gitleaks kur
 **Windows notları** (RTX dizüstünde denendi, [#35](https://github.com/msgenan/kadem/issues/35)):
 - `--extra cuda` tek başına yetmez, `--extra models` de gerekir: faster-whisper cuBLAS/cuDNN'i torch'un
   `torch/lib` klasöründen alır ve torch yoksa açık bir hata verir.
-- Kullanıcı klasörü Türkçe karakterliyse (`C:\Users\salih adıgüzzel`) Piper'ın espeak-ng verisi 8.3 kısa yol
+- Kullanıcı klasörü Türkçe karakterliyse (`C:\Users\çağrı`) Piper'ın espeak-ng verisi 8.3 kısa yol
   ile açılır. Birimde 8.3 adları kapalıysa çalışmaz (günlükte uyarı çıkar); projeyi ASCII bir yola kur.
 - Kullanıcı klasörü adında Türkçe ya da başka ASCII dışı karakter varsa uv'nin Python kurulumu "Missing expected
   target directory for Python minor version link" hatasıyla bozulur: `UV_PYTHON_INSTALL_DIR`'ı ASCII bir yola
