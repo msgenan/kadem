@@ -201,7 +201,14 @@
   function renderList(side, incidents) {
     const list = side.f("list");
     const empty = side.f("empty");
-    list.innerHTML = incidents.map(incidentHtml).join("");
+    // Re-render only when something changed, and give keyboard focus back to the same incident.
+    const html = incidents.map(incidentHtml).join("");
+    if (html !== side.listHtml) {
+      const focusedId = list.contains(document.activeElement) ? document.activeElement.closest("li[data-id]")?.dataset.id : null;
+      list.innerHTML = html;
+      side.listHtml = html;
+      if (focusedId) list.querySelector(`li[data-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
+    }
     const reports = incidents.reduce((n, i) => n + i.reports, 0);
     side.f("list-s").textContent = incidents.length ? `${reports} bildirim, ${incidents.length} olay` : "";
     empty.hidden = incidents.length > 0;
@@ -242,37 +249,63 @@
   // --- counters and the strip -------------------------------------------------------------
 
   // Signature: every caller is a dot on a log time axis (call -> first info); the unreached sit in a gutter.
+  // Every caller is drawn: a dot that finds its column full moves to the nearest column with room, and when
+  // the strip has no room at all the dots get smaller and pack tighter. Nothing is ever dropped.
+  const STRIP_STEPS = [13, 11, 9.5, 8, 7, 6, 5, 4];
+
+  function packTimes(xs, x0, x1, step, rows) {
+    const lo = Math.ceil(x0 / step), hi = Math.floor(x1 / step);
+    const used = new Map();
+    const out = [];
+    for (const cx of xs) {
+      const want = Math.min(hi, Math.max(lo, Math.round(cx / step)));
+      let col = null;
+      for (let d = 0; d <= hi - lo && col == null; d++) {
+        for (const c of d ? [want + d, want - d] : [want]) {
+          if (c >= lo && c <= hi && (used.get(c) || 0) < rows) { col = c; break; }
+        }
+      }
+      if (col == null) return null;
+      const row = used.get(col) || 0;
+      used.set(col, row + 1);
+      out.push({ cx: col * step, row });
+    }
+    return out;
+  }
+
   function stripSvg(side, c) {
     const box = side.f("strip");
     const W = Math.max(box.clientWidth, 400);
-    const H = 88, AX = 66, R = 6, STEP = 13;
-    const G0 = W - 300, X0 = 4, X1 = G0 - 40;
+    const H = 88, AX = 66, TOP = 2, GUTTER_TOP = 20; // gutter rows stay clear of the caption above them
+    const G0 = W - 300, X0 = 8, X1 = G0 - 40;
     const lo = Math.log10(0.05), hi = Math.log10(30);
     const x = (ms) => X0 + ((Math.log10(Math.max(ms, 50) / 1000) - lo) / (hi - lo)) * (X1 - X0);
     const times = (c.first_info_ms || []).slice().sort((a, b) => a - b);
     const color = side.name === "off" ? "var(--off)" : "var(--on)";
-    const placed = [];
-    let dots = "";
-    for (const t of times) {
-      const cx = x(t);
-      let row = 0;
-      while (placed.some((p) => p.row === row && Math.abs(p.cx - cx) < STEP)) row++;
-      if (row > 4) continue; // never happens with 40 callers; keeps the strip inside its box
-      placed.push({ cx, row });
-      dots += `<circle cx="${cx.toFixed(1)}" cy="${AX - R - 2 - row * STEP}" r="${R}" fill="${color}"/>`;
+    const xs = times.map(x);
+    let step = STRIP_STEPS.at(-1), placed = null;
+    for (const s of STRIP_STEPS) {
+      placed = packTimes(xs, X0, X1, s, Math.floor((AX - TOP) / s));
+      if (placed) { step = s; break; }
     }
+    if (!placed) placed = packTimes(xs, X0, X1, step, Infinity); // cannot happen with 40 callers; still draws all
+    const r = step * 0.45;
+    let dots = placed.map((p) => `<circle cx="${p.cx.toFixed(1)}" cy="${(AX - r - 2 - p.row * step).toFixed(1)}" r="${r.toFixed(1)}" fill="${color}"/>`).join("");
     const miss = Math.max(0, (c.callers || 0) - times.length);
-    const perRow = Math.floor((W - G0 - 8) / STEP);
-    const gutterTop = 20; // keep the gutter rows clear of the caption
+    let gstep = STRIP_STEPS.at(-1);
+    for (const s of STRIP_STEPS) {
+      const perRow = Math.floor((W - G0 - 8) / s);
+      if (perRow * Math.floor((AX - GUTTER_TOP) / s) >= miss) { gstep = s; break; }
+    }
+    const perRow = Math.max(1, Math.floor((W - G0 - 8) / gstep)), gr = gstep * 0.42;
     for (let i = 0; i < miss; i++) {
-      const cx = G0 + 8 + (i % perRow) * STEP, cy = AX - R - 2 - Math.floor(i / perRow) * STEP;
-      if (cy < gutterTop) break;
-      dots += `<circle cx="${cx.toFixed(1)}" cy="${cy}" r="${R - 0.5}" fill="none" stroke="var(--muted)" stroke-width="1.5"/>`;
+      const cx = G0 + 8 + gr + (i % perRow) * gstep, cy = AX - gr - 2 - Math.floor(i / perRow) * gstep;
+      dots += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${gr.toFixed(1)}" fill="none" stroke="var(--muted)" stroke-width="1.5"/>`;
     }
     const ticks = [[100, "0,1 sn"], [1000, "1 sn"], [10000, "10 sn"]].map(([ms, l]) =>
       `<line x1="${x(ms)}" x2="${x(ms)}" y1="${AX}" y2="${AX + 5}" stroke="var(--line-strong)"/><text x="${x(ms)}" y="${AX + 20}" text-anchor="middle">${l}</text>`).join("");
     const label = `Her nokta bir arayan: aramadan ilk bilgiye geçen süre. ${times.length} arayan bilgi verdi, ${miss} arayan ulaşmadı.`;
-    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}" data-reached="${times.length}" data-missed="${miss}">
       <text class="cap" x="${W}" y="12" text-anchor="end">Her nokta bir arayan: aramadan ilk bilgiye</text>
       <line x1="${X0}" x2="${X1}" y1="${AX}" y2="${AX}" stroke="var(--line-strong)"/>${ticks}
       <line x1="${G0}" x2="${W}" y1="${AX}" y2="${AX}" stroke="var(--line-strong)" stroke-dasharray="3 4"/>
@@ -330,8 +363,10 @@
   setTimeout(() => { if (!gotState) { slow = true; paintWaiting(); } }, SLOW_MS);
   new ResizeObserver(() => { if (gotState) for (const s of Object.values(sides)) if (s.counters?.callers) stripSvg(s, s.counters); }).observe(sidesEl);
 
+  let opened = false;
   K.socket("/ws/panel", {
     onOpen() {
+      opened = true;
       K.setPill(wsPill, true, "Panel canlı");
       sidesEl.classList.remove("stale");
     },
@@ -339,7 +374,8 @@
       try { render(JSON.parse(ev.data)); } catch (err) { console.error("bad state", err); }
     },
     onClose() {
-      K.setPill(wsPill, false, "Panel: bağlantı koptu");
+      if (opened) K.setPill(wsPill, false, "Panel: bağlantı koptu");
+      else K.setPill(wsPill, null, "Panel: bağlanıyor");
       K.setPill(relayPill, null, "Aktarıcı: bilinmiyor");
       if (gotState) sidesEl.classList.add("stale");
       showBanner(gotState

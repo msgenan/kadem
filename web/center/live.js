@@ -180,23 +180,29 @@
   showEmpty("Merkeze bağlanılıyor", "", "loader");
   setTimeout(() => { if (!gotState) showEmpty("Merkezden yanıt yok", "Merkez çalışıyor mu? Sayfa yeniden bağlanmayı deniyor.", "alert"); }, SLOW_MS);
 
+  // Before the first connection the pills say "bağlanıyor"; "koptu" only after a connection was lost.
+  let statusOpened = false, audioOpened = false;
   K.socket("/ws/panel", {
-    onOpen() { K.setPill($("ws"), true, "Durum canlı"); showBanner(""); },
+    onOpen() { statusOpened = true; K.setPill($("ws"), true, "Durum canlı"); showBanner(""); },
     onMessage(ev) { try { renderState(JSON.parse(ev.data)); } catch (err) { console.error(err); } },
     onClose() {
-      K.setPill($("ws"), false, "Durum: bağlantı koptu");
+      if (statusOpened) K.setPill($("ws"), false, "Durum: bağlantı koptu");
+      else K.setPill($("ws"), null, "Durum: bağlanıyor");
       K.setPill($("relay"), null, "Aktarıcı: bilinmiyor");
-      showBanner("Merkez bağlantısı koptu; yeniden bağlanılıyor.");
+      showBanner(statusOpened ? "Merkez bağlantısı koptu; yeniden bağlanılıyor." : "Merkeze bağlanılamıyor; yeniden deneniyor.");
       if (!gotState) showEmpty("Merkeze bağlanılamıyor", "Merkez çalışıyor mu? Sayfa yeniden bağlanmayı deniyor.", "alert");
     },
   });
 
   K.socket("/ws/live", {
-    onOpen() { K.setPill($("wsl"), true, "Ses akışı bağlı"); },
+    onOpen() { audioOpened = true; K.setPill($("wsl"), true, "Ses akışı bağlı"); },
     onMessage(ev) {
       if (typeof ev.data === "string") { try { onText(JSON.parse(ev.data)); } catch (err) { console.error(err); } }
       else onPcm(ev.data);
     },
-    onClose() { K.setPill($("wsl"), false, "Ses akışı koptu"); },
+    onClose() {
+      if (audioOpened) K.setPill($("wsl"), false, "Ses akışı koptu");
+      else K.setPill($("wsl"), null, "Ses akışı: bağlanıyor");
+    },
   }, "arraybuffer");
 })();
