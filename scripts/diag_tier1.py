@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -127,6 +129,36 @@ def voiced_s(x: np.ndarray) -> float:
     return float((db > VOICED_DB).sum() * 0.02)
 
 
+class Lines(logging.Handler):
+    """Keeps the gateway's end-of-call counter lines (sizes and counts only)."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = record.getMessage()
+        if "call down" in msg or "played:" in msg:
+            self.lines.append(msg)
+
+
+def chain(args: argparse.Namespace, src: np.ndarray) -> None:
+    """One variant of the receiving chain, heard on phone B, with load and the counter lines."""
+    lines = Lines()
+    for name in ("kadem.gateway.audiosocket", "kadem.gateway.receiver"):
+        logging.getLogger(name).addHandler(lines)
+        logging.getLogger(name).setLevel(logging.INFO)
+    load_before = os.getloadavg()[0]
+    heard, counters = gateway(args, src, args.bitrate)
+    load_after = os.getloadavg()[0]
+    write_wav_8k(args.out / f"{args.chain}.wav", pcm16(heard))
+    extra = ", ".join(f"{k} {v}" for k, v in counters.items())
+    print(f"{args.chain}: yük {load_before:.1f} -> {load_after:.1f}; sesli {voiced_s(heard):.1f} s")
+    print(f"  {extra}")
+    for line in lines.lines:
+        print(f"  {line}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     bench.knobs(p)
@@ -138,10 +170,14 @@ def main() -> None:
     p.add_argument("--kadem", action="store_true", help="Whisper runs on gateway A, as on stage")
     p.add_argument("--wer", action="store_true", help="word error rate per stage (loads Whisper)")
     p.add_argument("--out", type=Path, default=Path("recordings/diag-144"))
+    p.add_argument("--chain", help="one gateway run with the knobs given: write only <CHAIN>.wav")
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
     src, text = source(args)
+    if args.chain:
+        chain(args, src)
+        return
     rates = [int(r) * 1000 for r in args.rates.split(",")]
     stages: dict[str, np.ndarray] = {
         "0-g711": src,
