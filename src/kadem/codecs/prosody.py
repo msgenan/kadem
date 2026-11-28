@@ -20,7 +20,12 @@ F0_MIN, F0_MAX = 70.0, 400.0
 PITCH_FRAME_S = 0.04
 PITCH_REF_HZ = 40.0
 ENERGY_FLOOR_DB = -60.0
-EMPHASIS_DB = 3.0  # a word this much louder than the utterance's median word is stressed
+# A word is stressed if its level (90th percentile of 10 ms frames) is this much above the
+# utterance's median word. Flat Piper speech has its onset word up to ~5.5 dB above the median;
+# a word spoken 8 dB louder lands at ~10 dB. At most one word in MAX_STRESS_SHARE is stressed
+# (the loudest ones), so a noisy level estimate cannot chop the listener's speech into many runs.
+EMPHASIS_DB = 6.0
+MAX_STRESS_SHARE = 6
 MAX_WORDS = 255  # n_words is a u8
 
 NORMAL_RATE = 55  # syllables per second × 10 for calm Turkish speech
@@ -83,9 +88,15 @@ def emphasis(
     for start, end in _word_spans(words, timings, audio.size / sr):
         seg = audio[int(start * sr) : max(int(end * sr), int(start * sr) + 1)]
         db = frame_db(seg, sr, 0.01)
-        levels.append(float(db.max()) if db.size else ENERGY_FLOOR_DB)
+        levels.append(float(np.percentile(db, 90)) if db.size else ENERGY_FLOOR_DB)
     median = float(np.median(levels))
-    return tuple(level >= median + EMPHASIS_DB for level in levels)
+    loud = [i for i, level in enumerate(levels) if level >= median + EMPHASIS_DB]
+    keep = set(sorted(loud, key=lambda i: levels[i], reverse=True)[: _max_stressed(len(words))])
+    return tuple(i in keep for i in range(len(words)))
+
+
+def _max_stressed(n_words: int) -> int:
+    return max(1, -(-n_words // MAX_STRESS_SHARE))
 
 
 def analyze(

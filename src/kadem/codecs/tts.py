@@ -13,11 +13,13 @@ from typing import Any
 import numpy as np
 
 from kadem.codecs.anlam import Prosody
-from kadem.codecs.audio import SAMPLE_RATE, resample, to_int16
+from kadem.codecs.audio import SAMPLE_RATE, resample, to_int16, trim_silence
 from kadem.codecs.prosody import tts_segments
 
 PIPER_REPO = "rhasspy/piper-voices"
 DEFAULT_VOICE = "tr_TR-dfki-medium"
+EDGE_PAD_S = 0.03  # silence kept at each edge of a run of words
+RUN_GAP_S = 0.06  # pause between runs (Piper adds 0.2-0.3 s of its own at every call)
 
 
 def voice_files(voice: str) -> tuple[str, str]:
@@ -58,6 +60,18 @@ class Speaker:
 
     def speak(self, text: str, prosody: Prosody | None = None) -> bytes:
         """The utterance as PCM s16le at 24 kHz, paced and stressed like the caller spoke."""
-        parts = [self.synthesize(seg, scale) for seg, scale in tts_segments(text, prosody)]
-        audio = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
-        return to_int16(audio).tobytes()
+        runs = [self.synthesize(seg, scale) for seg, scale in tts_segments(text, prosody)]
+        return to_int16(join_runs(runs)).tobytes()
+
+
+def join_runs(runs: list[np.ndarray], sr: int = SAMPLE_RATE) -> np.ndarray:
+    """Concatenate Piper outputs; with several runs, cut each one's edge silence to a short gap."""
+    if len(runs) == 1:
+        return runs[0]
+    gap = np.zeros(int(sr * RUN_GAP_S), dtype=np.float32)
+    parts: list[np.ndarray] = []
+    for run in runs:
+        cut = trim_silence(run, sr, pad_s=EDGE_PAD_S)
+        if cut.size:
+            parts += [gap, cut] if parts else [cut]
+    return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)

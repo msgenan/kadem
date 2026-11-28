@@ -75,6 +75,10 @@ def frame_payload(msg: dict[str, Any]) -> bytes:
     return base64.b64decode(msg.get("payload_b64", ""))
 
 
+def tier_change(call_id: str, tier: int) -> dict[str, Any]:
+    return {"type": "tier_change", "call_id": call_id, "tier": tier}
+
+
 def hangup(call_id: str) -> dict[str, Any]:
     return {"type": "hangup", "call_id": call_id}
 
