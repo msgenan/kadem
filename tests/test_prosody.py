@@ -172,3 +172,28 @@ def test_transcriber_feeds_whisper_trimmed_16k_speech() -> None:
     assert result.audio is not None and result.audio.size / SR < 1.5
     (fed,) = backend.calls
     assert fed.size == round(result.audio.size * WHISPER_SR / SR)
+
+
+# --- edge cases (tester) ---------------------------------------------------------------------
+
+
+def test_transcriber_empty_or_click_never_reaches_whisper() -> None:
+    backend = FakeBackend("merhaba")
+    click = to_int16(np.concatenate([silence(1.0), voice(0.1), silence(1.0)])).tobytes()
+    assert Transcriber(backend).transcribe(b"") is None
+    assert Transcriber(backend).transcribe(click) is None
+    assert backend.calls == []
+
+
+def test_analyze_empty_audio_does_not_crash() -> None:
+    p = analyze(np.zeros(0, dtype=np.float32), SR, "bina çöktü yardım edin")
+    assert (p.rate, p.pitch) == (0, 0)
+    assert p.emphasis == (False,) * 4
+
+
+def test_analyze_long_text_still_encodes() -> None:
+    text = " ".join(["yardım"] * 300)
+    p = analyze(voice(3.0), SR, text)
+    assert len(p.emphasis) == 255
+    fields = anlam.decode(anlam.encode(anlam.AnlamFields(prosody=p, text=text)))
+    assert fields.prosody == p

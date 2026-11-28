@@ -119,9 +119,11 @@ class Transcriber:
 
     def transcribe(self, pcm: bytes | np.ndarray) -> Transcript | None:
         """None when there is no speech or Whisper only hallucinated."""
-        speech = trim_silence(to_float(pcm), self.sample_rate)
-        if speech.size < MIN_SPEECH_S * self.sample_rate:
+        audio = to_float(pcm)
+        # Measure speech without the VAD padding, or a 20 ms click would pass as 0.32 s.
+        if trim_silence(audio, self.sample_rate, pad_s=0).size < MIN_SPEECH_S * self.sample_rate:
             return None
+        speech = trim_silence(audio, self.sample_rate)
         text, words = self.backend.transcribe(resample(speech, self.sample_rate, WHISPER_SR))
         if is_hallucination(text):
             return None
