@@ -67,8 +67,9 @@ def _eager() -> Iterator[None]:
 
     with _eager_lock:
         if _eager_users == 0:
-            _eager_cm = no_compile()
-            _eager_cm.__enter__()
+            cm: AbstractContextManager[Any] = no_compile()
+            cm.__enter__()
+            _eager_cm = cm
         _eager_users += 1
     try:
         yield
