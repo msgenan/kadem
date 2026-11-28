@@ -1,0 +1,66 @@
+/* Kadem design tokens: one dark palette for the 112 center pages (and copied into web/caller/tokens.css,
+   since the edge app serves its own folder). Sized for a 1080p projector. Change values here, nowhere else. */
+:root {
+  color-scheme: dark;
+
+  /* neutral ramp, graphite lifted for a projector (no true black) */
+  --bg: #141517;
+  --surface: #1c1d20;
+  --raised: #26272b;
+  --sunken: #101113;
+  --line: rgba(243, 243, 241, 0.10);
+  --line-strong: rgba(243, 243, 241, 0.22);
+  --scrim: rgba(20, 21, 23, 0.72);
+  --plate: rgba(28, 29, 32, 0.96);
+
+  /* text roles */
+  --text: #f3f3f1;
+  --text-2: #c2c2c6;
+  --muted: #9a9aa1;
+  --ink-on-color: #141517;
+
+  /* the two sides of the comparison; "on" is also the one accent */
+  --off: #f06b5d;
+  --on: #5ab8c6;
+  --on-soft: rgba(90, 184, 198, 0.16);
+  --accent: var(--on);
+
+  /* semantic */
+  --ok: #4cc38a;
+  --warn: #e9a23b;
+  --danger: #f06b5d;
+  --danger-soft: rgba(240, 107, 93, 0.14);
+
+  /* priority bands, warm sequence (4 most urgent); kept in sync with BAND_COLOR in common.js */
+  --p4: #ef5b4c;
+  --p3: #ea8a3e;
+  --p2: #d8bd4a;
+  --p1: #8c8c94;
+
+  /* type: one family; Segoe UI Variable on Windows, SF Pro on macOS */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-fig: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  --t-xs: 14px;
+  --t-sm: 16px;
+  --t-md: 20px;
+  --t-lg: 24px;
+  --t-xl: 30px;
+  --t-2xl: 40px;
+  --t-3xl: 56px;
+  --t-hero: 104px;
+
+  /* 4px grid */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px; --s12: 48px;
+
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 16px;
+  --r-full: 999px;
+  --hi: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --float: 0 8px 24px rgba(0, 0, 0, 0.35);
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --d-fast: 150ms;
+  --d-mid: 200ms;
+  --d-enter: 400ms;
+}
