@@ -1,0 +1,63 @@
+[project]
+name = "kadem"
+version = "0.1.0"
+description = "Kademeli ses: a call layer that steps down from voice to an AI codec to meaning packets as the link narrows."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "websockets>=13",
+    "numpy>=2.0",
+    "av>=13",
+    "soundfile>=0.12",
+    "huggingface-hub>=0.26",
+]
+
+[project.optional-dependencies]
+# Model stacks. CI installs none of these; model code imports them lazily inside functions.
+mac = ["mlx-whisper>=0.4; sys_platform == 'darwin'"]
+cuda = ["faster-whisper>=1.1"]
+models = ["moshi>=0.2", "piper-tts>=1.2", "torch>=2.4"]
+eval = ["jiwer>=3.0"]
+
+[dependency-groups]
+dev = ["ruff>=0.8", "pyright>=1.1.390", "pytest>=8", "pytest-asyncio>=0.24", "httpx>=0.27"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kadem"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+# Windows gets CUDA torch; macOS uses the default (MPS) wheels.
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'win32'" }]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.pyright]
+include = ["src", "tests", "scripts"]
+typeCheckingMode = "standard"
+reportMissingImports = "error"
+reportMissingTypeStubs = "none"
+reportUnknownParameterType = "none"
+reportUnknownArgumentType = "none"

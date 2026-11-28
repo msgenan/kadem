@@ -1,0 +1,137 @@
+# Kadem — interface contract (v1)
+
+This file is the contract between the voice lane (caller side, relay) and the center lane (112 center, load generator).
+Change it only through an issue labelled `ortak`; both lanes must agree before the change is merged.
+
+## 1. Processes and ports
+
+| Process | Module | Runs on | Port | Role |
+|---|---|---|---|---|
+| Edge (caller app) | `kadem.edge` | Mac | 8700 | Browser UI, mic capture, tier encoders, measurement, tier selection |
+| Relay (network simulator) | `kadem.relay` | Mac | 8800 | Shared bottleneck link, admission, delay, loss, acks, control UI |
+| Center (112) | `kadem.center` | Windows | 8900 | Peer `112`: receives calls, decodes, merges reports, panels |
+| Load generator | `kadem.loadgen` | Windows | — | 40 synthetic callers, Kadem off and on |
+
+Addresses come from environment variables: `KADEM_RELAY_URL` (default `ws://127.0.0.1:8800`),
+`KADEM_CENTER_URL` (default `http://127.0.0.1:8900`). Nothing is hard-coded to an IP.
+
+## 2. Audio format
+
+- Browser ↔ edge: PCM signed 16-bit little-endian, mono, **24 000 Hz**, 20 ms chunks (480 samples), WebSocket binary.
+- Mimi works at 24 kHz natively. Whisper input is resampled to 16 kHz inside the edge.
+
+## 3. Tiers
+
+| Tier | Name | Codec | Target rate | Payload of one `frame` |
+|---|---|---|---|---|
+| 1 | Normal ses | Opus, 24 kHz mono, 6 kbps, 20 ms packets | 6 kbps | 3 Opus packets (60 ms), each prefixed by its length (u8) |
+| 2 | Yapay zekâ codec'i | Mimi, 8 codebooks × 11 bit per 80 ms | 1.1 kbps | `u8 n_frames` + bit-packed codes of `n_frames` Mimi frames (default 4 = 320 ms) |
+| 3 | Anlam modu | Text + prosody + key fields (section 5) | ~0.1-0.15 kbps | One `AnlamPacket` |
+
+Bandwidth accounting everywhere counts **payload bytes only** (`len(payload)`), plus the relay's configurable
+`overhead_bytes` per frame (default 0). The deck numbers are codec data rates; we say so on stage.
+
+## 4. Relay protocol
+
+WebSocket `ws://<relay>/ws/peer`. All messages are JSON objects with a `type` field. Binary payloads are base64 in
+`payload_b64`. Times are milliseconds since the Unix epoch (`int`).
+
+### 4.1 Session
+- peer → relay `{"type":"hello","peer":"mac","link":"main"}` — `peer` is unique; the center uses `"112"`.
+  `link` selects a named link (section 4.4); the load generator uses `"kapali"` and `"acik"`.
+- relay → peer `{"type":"welcome","peer":"mac","link":"main"}`
+
+### 4.2 Calls
+- caller → relay `{"type":"call_request","call_id":"mac-1","to":"112","tier":1,"kadem":true,"live":true,"caller":{"id":"mac","label":"Canlı arayan"}}`
+  - `live:true` marks the stage call; the center plays it. Synthetic calls send `live:false`.
+- relay → caller `{"type":"call_accepted","call_id":"mac-1","tier":1}` or `{"type":"call_busy","call_id":"mac-1","tier":1,"reason":"no_capacity"}`
+- relay → callee `{"type":"call_incoming", ...same fields as call_request..., "t_ms":...}` (only after acceptance)
+- caller → relay `{"type":"tier_change","call_id":"mac-1","tier":2}` → relay answers `tier_accepted` or `tier_busy` (same shape as above); callee receives `tier_changed`.
+- either side → relay `{"type":"hangup","call_id":"mac-1"}` → the other side receives `hangup`.
+
+**Admission.** Tier 1 reserves 6 kbps, tier 2 reserves 1.1 kbps of the link. A call or tier change is accepted only
+if the sum of reservations stays ≤ 90 % of `link_kbps`; otherwise `busy`. Tier 3 reserves nothing: its packets are
+queued best-effort like SMS. With `kadem:false` a caller only ever asks for tier 1 (today's behaviour).
+When `link_kbps` is lowered under existing reservations, calls stay up but frames queue and drop — that is
+what the edge's measurement must detect.
+
+### 4.3 Frames and acks
+- caller → relay `{"type":"frame","call_id":"mac-1","seq":17,"tier":3,"kind":"utterance","t_send_ms":...,"payload_b64":"..."}`
+  - `kind`: `"audio"` (tier 1/2), `"intro"` or `"utterance"` (tier 3, section 5).
+- relay → callee the same object plus `"t_recv_ms"`.
+- relay → caller `{"type":"ack","call_id":"mac-1","seq":17,"delivered":true,"t_deliver_ms":...}`
+  (`delivered:false` when dropped by loss or queue overflow; `t_deliver_ms` is then the drop time).
+  The edge computes goodput, loss and RTT from acks; this is the only measurement input.
+
+### 4.4 Link model and control
+Each named link is one shared bottleneck toward the callee: token bucket of `link_kbps`, FIFO queue,
+frames that would wait longer than `queue_ms_max` are dropped, then random loss `loss_pct`, then fixed `latency_ms`.
+
+- `GET /api/links` → `{"main":{"link_kbps":64,"latency_ms":80,"loss_pct":0,"queue_ms_max":1500,"overhead_bytes":0}, ...}`
+- `PUT /api/links/{name}` with any subset of those fields → updated link. Unknown links are created with defaults.
+- `GET /api/stats` → per link: reserved kbps, queued bytes, per call: tier, bytes sent, delivered, dropped.
+- `WS /ws/monitor` → the same stats pushed 4 times per second (relay control page and edge graph use it).
+
+## 5. AnlamPacket (tier 3 payload)
+
+Binary, big-endian. Key fields come first so that location, people and injuries travel before text.
+
+| Offset | Size | Field | Notes |
+|---|---|---|---|
+| 0 | 1 | `version` | 1 |
+| 1 | 1 | `flags` | bit0 has_location, bit1 has_counts, bit2 has_prosody, bit3 has_text |
+| 2 | 4 | `lat_e5` | int32, degrees × 100 000 (if has_location) |
+| 6 | 4 | `lon_e5` | int32 (if has_location) |
+| +0 | 1 | `people` | 0-254, 255 = unknown (if has_counts) |
+| +1 | 1 | `injured` | same |
+| +2 | 1 | `trapped` | under debris, same |
+| +3 | 1 | `hazards` | bitmask: 1 fire, 2 gas, 4 water, 8 electricity, 16 ongoing collapse |
+| +0 | 1 | `rate` | syllables per second × 10 (if has_prosody) |
+| +1 | 1 | `pitch` | mean pitch, semitones above 40 Hz |
+| +2 | 1 | `energy` | 0-255 |
+| +3 | 1 | `n_words` | words in text |
+| +4 | ⌈n_words/8⌉ | `emphasis` | one bit per word, 1 = stressed |
+| +0 | 1 | `text_codec` | 0 = UTF-8, 1 = raw deflate with the v1 Turkish preset dictionary (if has_text) |
+| +1 | rest | `text` | |
+
+Absent sections are skipped (offsets shift). `kadem.codecs.anlam` owns `encode()`/`decode()` and the round-trip tests;
+everyone else imports it, nobody re-implements the layout.
+
+- **intro** packet: sent the moment a tier-3 call starts, location + counts only (no text). This is the
+  "ilk bilgi" the center measures.
+- **utterance** packet: one per spoken utterance (VAD-cut), all sections.
+- Target: a 10 s utterance ≤ 200 bytes.
+
+## 6. Center
+
+### 6.1 Report and incident
+```
+Report:   call_id, caller_id, link, kadem, live, tier, t_call_ms, t_first_info_ms,
+          lat, lon, people, injured, trapped, hazards, text, received_ms
+Incident: id, lat, lon, report_ids, people, injured, trapped, hazards, priority, updated_ms
+```
+- **First info** (`t_first_info_ms`): Kadem on → delivery time of the intro packet. Kadem off → delivery time of the
+  last audio frame of the caller's first utterance (the operator only knows the address once it was heard).
+- **Reached**: Kadem on → intro packet delivered. Kadem off → call accepted and ≥ 3 s of audio delivered.
+- **Merge**: reports within 60 m and 10 min of each other join one incident (text similarity as tie-breaker).
+- **Priority**: derived from trapped, injured, hazards and report count; the formula lives in `kadem.center.priority`
+  with tests. The operator decides; the panel only sorts.
+
+### 6.2 HTTP / WebSocket
+- `GET /panel` comparison panel (Kadem off | Kadem on, counters, map); `GET /live` live call view (text + audio).
+- `GET /api/state` → `{"links":{"kapali":{...counters...},"acik":{...}},"incidents":[...],"reports":[...]}`
+- `WS /ws/panel` pushes state changes; `WS /ws/live` pushes the live call's decoded PCM (same format as section 2) and text.
+- `POST /api/reset` clears runs (used between rehearsals).
+
+## 7. Load generator
+
+Scenario file `data/scenario/callers.json`:
+```
+[{"id":"c01","label":"...","lat":40.99,"lon":28.72,"text":"...","audio":"data/scenario/audio/c01.wav","incident":"bina-3"}]
+```
+- 40 callers, about 6 true incidents, real coordinates in one Istanbul neighbourhood, Turkish text, 24 kHz mono WAV.
+- `uv run python -m kadem.loadgen --link kapali --kadem off` and `--link acik --kadem on`, both runnable at once.
+- Kadem off: request tier 1; on `busy` redial every 5 s (max 6 tries), counting each busy.
+- Kadem on: try tier 1, then 2, then 3. On tier 3 send intro, then the utterance packet built from the
+  pre-computed transcript (we say on stage that each phone would transcribe in parallel).
+- `expected incident` is ground truth for checking the merge, never sent over the wire.
