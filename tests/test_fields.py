@@ -1,0 +1,132 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from kadem.codecs.anlam import Counts, Hazard
+from kadem.codecs.fields import extract_counts, extract_hazards
+
+SCENARIO = Path(__file__).resolve().parents[1] / "data" / "scenario" / "callers.json"
+
+N = None
+F, G, W, E = Hazard.FIRE, Hazard.GAS, Hazard.WATER, Hazard.ELECTRICITY
+Z = Hazard.NONE
+
+# Hand-labelled (people, injured, trapped, hazards) for the 40 scenario texts. Counts are what the
+# caller said as a number or by naming people; "mahsur kalanlar var" without a number is unknown.
+EXPECTED: dict[str, tuple[int | None, int | None, int | None, Hazard]] = {
+    "c01": (8, N, 8, G),
+    "c02": (3, N, 3, Z),
+    "c03": (8, 2, N, G),
+    "c04": (4, N, N, Z),
+    "c05": (2, 1, 2, Z),
+    "c06": (8, N, N, Z),
+    "c07": (5, N, 5, Z),
+    "c08": (N, N, N, Z),
+    "c09": (1, N, 1, Z),
+    "c10": (5, N, 5, Z),
+    "c11": (3, N, N, Z),
+    "c12": (2, 2, N, F),
+    "c13": (3, N, 3, Z),
+    "c14": (2, 1, 2, Z),
+    "c15": (3, N, 3, F),
+    "c16": (N, N, N, Z),
+    "c17": (4, N, 4, Z),
+    "c18": (N, N, N, Z),
+    "c19": (N, N, N, Z),
+    "c20": (1, N, N, Z),
+    "c21": (N, N, N, Z),
+    "c22": (2, 2, N, Z),
+    "c23": (3, N, 3, Z),
+    "c24": (3, 3, N, Z),
+    "c25": (N, N, N, Z),
+    "c26": (4, N, 4, Z),
+    "c27": (N, N, N, Z),
+    "c28": (2, N, N, Z),
+    "c29": (1, N, 1, W),
+    "c30": (4, 1, N, Z),
+    "c31": (3, 2, 3, Z),
+    "c32": (1, N, N, Z),
+    "c33": (1, N, 1, Z),
+    "c34": (N, N, N, E),
+    "c35": (N, N, N, G | F),
+    "c36": (N, N, N, Z),
+    "c37": (1, N, N, Z),
+    "c38": (8, 1, N, Z),
+    "c39": (2, 0, 2, E),
+    "c40": (1, N, 1, Z),
+}
+
+
+def as_tuple(c: Counts) -> tuple[int | None, int | None, int | None, Hazard]:
+    return (c.people, c.injured, c.trapped, c.hazards)
+
+
+@pytest.mark.skipif(not SCENARIO.exists(), reason="data/scenario/callers.json not on this branch")
+def test_scenario_at_least_35_of_40() -> None:
+    callers = json.loads(SCENARIO.read_text(encoding="utf-8"))
+    assert {c["id"] for c in callers} == set(EXPECTED)
+    misses = [
+        (c["id"], as_tuple(extract_counts(c["text"])), EXPECTED[c["id"]])
+        for c in callers
+        if as_tuple(extract_counts(c["text"])) != EXPECTED[c["id"]]
+    ]
+    assert len(misses) <= 5, misses
+
+
+@pytest.mark.parametrize(
+    ("text", "people", "injured", "trapped"),
+    [
+        ("Enkaz altında üç kişi var.", 3, None, 3),
+        ("3 kişi enkaz altında.", 3, None, 3),
+        ("İki kişi yaralı.", 2, 2, None),
+        ("Bina çöktü, içeride on dört kişi var.", 14, None, None),
+        ("İçeride yedi sekiz kişi var.", 8, None, None),
+        ("Annem ve babam enkaz altında.", 2, None, 2),
+        ("Anne baba ve iki çocuk içeride.", 4, None, None),
+        ("Babam nefes alamıyor.", 1, 1, None),
+        ("Mahsur kalan bir aile var, üç kişi.", 3, None, 3),
+        ("Üç kişi enkaz altında, ikisi yaralı.", 3, 2, 3),
+        ("Asansörde iki kişi kaldı, yaralı yok.", 2, 0, 2),
+        ("Yaralı var, enkaz altında mahsur kalanlar var.", None, None, None),
+        ("Kaç kişi bilmiyorum.", None, None, None),
+        ("Üç yaralı var, biri ağır, bilinci kapalı.", 3, 3, None),
+        ("Komşumuz sıkıştı, bacağı kırık.", 1, 1, 1),
+    ],
+)
+def test_counts(text: str, people: int | None, injured: int | None, trapped: int | None) -> None:
+    c = extract_counts(text)
+    assert (c.people, c.injured, c.trapped) == (people, injured, trapped)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Yelkovan Sokak on dört numara çöktü.",
+        "On katlı bina yıkıldı.",
+        "Üçüncü kattaydık, dördüncü kattan çıktım.",
+        "Kumru Sokak 7, bina hasarlı.",
+    ],
+)
+def test_addresses_and_floors_are_not_counts(text: str) -> None:
+    c = extract_counts(text)
+    assert (c.people, c.injured, c.trapped) == (None, None, None)
+
+
+@pytest.mark.parametrize(
+    ("text", "hazards"),
+    [
+        ("Gaz kokusu var.", Hazard.GAS),
+        ("Alt katta yangın çıktı.", Hazard.FIRE),
+        ("Bodrumu su bastı, borular patladı.", Hazard.WATER),
+        ("Elektrik telleri yere düştü.", Hazard.ELECTRICITY),
+        ("Kıvılcım çıkıyor.", Hazard.ELECTRICITY),
+        ("Bina çökmek üzere.", Hazard.COLLAPSE),
+        ("Gaz kokusu ve yangın var.", Hazard.GAS | Hazard.FIRE),
+        ("Toz duman her yer.", Hazard.NONE),
+        ("Elektrik kesildi.", Hazard.NONE),
+        ("Bina çöktü.", Hazard.NONE),
+    ],
+)
+def test_hazards(text: str, hazards: Hazard) -> None:
+    assert extract_hazards(text) == hazards
