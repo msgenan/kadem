@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kadem aktarıcı</title>
+<style>
+  :root {
+    --bg: #f5f4f0; --panel: #ffffff; --ink: #1c1b19; --muted: #6b6860; --line: #e3e0d8;
+    --accent: #c2410c; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --track: #ebe8e1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413; --panel: #1d1c1a; --ink: #ecebe6; --muted: #9a978e; --line: #2e2c29;
+      --accent: #f97316; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --track: #2a2926;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .num { font-variant-numeric: tabular-nums; font-family: ui-monospace, "SF Mono", Consolas, monospace; }
+  header { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; letter-spacing: -0.01em; }
+  header .sub { color: var(--muted); }
+  #conn { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+  #conn i { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); display: inline-block; }
+  #conn.on i { background: var(--ok); }
+  main { display: grid; grid-template-columns: 340px 1fr; gap: 16px; padding: 16px 24px; max-width: 1280px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 16px; } header { padding: 12px 16px; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  h2 .name { text-transform: none; letter-spacing: 0; color: var(--ink); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  .tabs button, .presets button, .newlink button {
+    border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 6px;
+    padding: 5px 10px; font: inherit; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .tabs button:focus-visible, .presets button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ctl { margin-bottom: 14px; }
+  .ctl label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+  .ctl label span:last-child { color: var(--muted); }
+  .ctl label b { color: var(--ink); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 16px; }
+  .presets button { font-size: 12px; padding: 3px 8px; color: var(--muted); }
+  .newlink { display: flex; gap: 6px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .newlink input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;
+    background: transparent; color: var(--ink); font: inherit; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  @media (max-width: 560px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi .v { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+  .kpi .v small { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 2px; }
+  .kpi .k { font-size: 12px; color: var(--muted); }
+  .bar { position: relative; height: 10px; background: var(--track); border-radius: 5px; overflow: hidden; margin: 4px 0 18px; }
+  .bar > div { height: 100%; background: var(--ok); }
+  .bar .cap { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); opacity: .5; left: 90%; }
+  .barlabel { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  canvas { width: 100%; height: 120px; display: block; margin-bottom: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th.r, td.r { text-align: right; }
+  .tier { display: inline-block; min-width: 22px; text-align: center; border-radius: 4px; padding: 0 6px; font-size: 12px; font-weight: 600; }
+  .tier.t1 { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .tier.t2 { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+  .tier.t3 { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+  .empty { color: var(--muted); padding: 16px 8px; text-align: center; }
+  .tablewrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Kadem aktarıcı</h1>
+  <span class="sub">şebeke simülatörü</span>
+  <div id="conn" role="status"><i></i><span>bağlı değil</span></div>
+</header>
+<main>
+  <section aria-labelledby="h-ctl">
+    <h2 id="h-ctl">Link</h2>
+    <div class="tabs" id="tabs" role="group" aria-label="Linkler"></div>
+
+    <div class="ctl">
+      <label for="link_kbps"><span>Bant genişliği</span><span><b class="num" id="v-link_kbps"></b> kbps</span></label>
+      <input type="range" id="link_kbps" min="0" max="100" step="1">
+    </div>
+    <div class="presets" aria-label="Hazır bantlar">
+      <button data-kbps="64">64</button><button data-kbps="16">16</button>
+      <button data-kbps="8">8</button><button data-kbps="4">4</button>
+      <button data-kbps="2">2</button><button data-kbps="1">1</button>
+    </div>
+    <div class="ctl">
+      <label for="latency_ms"><span>Gecikme</span><span><b class="num" id="v-latency_ms"></b> ms</span></label>
+      <input type="range" id="latency_ms" min="0" max="1000" step="10">
+    </div>
+    <div class="ctl">
+      <label for="loss_pct"><span>Kayıp</span><span>%<b class="num" id="v-loss_pct"></b></span></label>
+      <input type="range" id="loss_pct" min="0" max="50" step="1">
+    </div>
+    <div class="ctl">
+      <label for="queue_ms_max"><span>Kuyruk sınırı</span><span><b class="num" id="v-queue_ms_max"></b> ms</span></label>
+      <input type="range" id="queue_ms_max" min="100" max="5000" step="100">
+    </div>
+    <div class="ctl">
+      <label for="overhead_bytes"><span>Frame başına ek bayt</span><span><b class="num" id="v-overhead_bytes"></b> B</span></label>
+      <input type="range" id="overhead_bytes" min="0" max="60" step="1">
+    </div>
+    <form class="newlink" id="newlink">
+      <input id="newname" placeholder="yeni link adı" aria-label="Yeni link adı" autocomplete="off">
+      <button type="submit">Ekle</button>
+    </form>
+  </section>
+
+  <section aria-labelledby="h-stats">
+    <h2 id="h-stats">Durum · <span id="cur-name" class="name"></span></h2>
+    <div class="kpis">
+      <div class="kpi"><div class="v num" id="k-res">0</div><div class="k">ayrılmış kbps</div></div>
+      <div class="kpi"><div class="v num" id="k-q">0</div><div class="k">kuyruk bayt</div></div>
+      <div class="kpi"><div class="v num" id="k-qms">0<small>ms</small></div><div class="k">kuyruk süresi</div></div>
+      <div class="kpi"><div class="v num" id="k-calls">0</div><div class="k">arama</div></div>
+    </div>
+    <div class="barlabel"><span>Rezervasyon / bant</span><span class="num" id="bar-text"></span></div>
+    <div class="bar"><div id="bar-fill" style="width:0"></div><span class="cap" title="%90 kabul sınırı"></span></div>
+    <div class="barlabel"><span>Kuyruk süresi, son 60 sn</span><span class="num" id="chart-max"></span></div>
+    <canvas id="chart" aria-label="Kuyruk süresi grafiği" role="img"></canvas>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Arama</th><th>Arayan → aranan</th><th>Kademe</th>
+          <th class="r">Bayt</th><th class="r">Ulaşan</th><th class="r">Düşen</th><th class="r">Kayıp</th></tr></thead>
+        <tbody id="calls"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+const FIELDS = ["link_kbps", "latency_ms", "loss_pct", "queue_ms_max", "overhead_bytes"];
+// Bandwidth slider is logarithmic: 0..100 maps to 0.5..128 kbps.
+const KBPS_MIN = 0.5, KBPS_MAX = 128;
+const kbpsFromPos = p => {
+  const v = KBPS_MIN * Math.pow(KBPS_MAX / KBPS_MIN, p / 100);
+  return v < 10 ? Math.round(v * 10) / 10 : Math.round(v);
+};
+const posFromKbps = k => 100 * Math.log(k / KBPS_MIN) / Math.log(KBPS_MAX / KBPS_MIN);
+const $ = id => document.getElementById(id);
+
+let current = "main";
+let last = null;
+const dragging = new Set();
+const queueHistory = {};  // link -> [[t_ms, queue_ms], ...]
+
+function fmt(n) { return Number(n).toLocaleString("tr-TR", { maximumFractionDigits: 1 }); }
+
+function sliderValue(field) {
+  const raw = Number($(field).value);
+  return field === "link_kbps" ? kbpsFromPos(raw) : raw;
+}
+
+function setSlider(field, value) {
+  if (dragging.has(field)) return;
+  $(field).value = field === "link_kbps" ? posFromKbps(value) : value;
+  $("v-" + field).textContent = fmt(value);
+}
+
+const pending = {};
+let putTimer = null;
+function queuePut(fields) {
+  Object.assign(pending, fields);
+  clearTimeout(putTimer);
+  putTimer = setTimeout(async () => {
+    const body = { ...pending };
+    for (const k of Object.keys(pending)) delete pending[k];
+    try {
+      const r = await fetch("/api/links/" + encodeURIComponent(current), {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      if (!r.ok) console.warn("PUT failed", r.status, await r.text());
+    } catch (e) { console.warn("PUT failed", e); }
+  }, 80);
+}
+
+for (const f of FIELDS) {
+  const el = $(f);
+  el.addEventListener("pointerdown", () => dragging.add(f));
+  el.addEventListener("pointerup", () => dragging.delete(f));
+  el.addEventListener("blur", () => dragging.delete(f));
+  el.addEventListener("input", () => {
+    const v = sliderValue(f);
+    $("v-" + f).textContent = fmt(v);
+    queuePut({ [f]: v });
+  });
+}
+document.querySelectorAll(".presets button").forEach(b => b.addEventListener("click", () => {
+  const v = Number(b.dataset.kbps);
+  setSlider("link_kbps", v);
+  queuePut({ link_kbps: v });
+}));
+$("newlink").addEventListener("submit", async e => {
+  e.preventDefault();
+  const name = $("newname").value.trim();
+  if (!name) return;
+  await fetch("/api/links/" + encodeURIComponent(name), {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: "{}",
+  });
+  $("newname").value = "";
+  current = name;
+});
+
+function renderTabs(names) {
+  const tabs = $("tabs");
+  if (tabs.dataset.names === names.join("\u0000")) {
+    for (const b of tabs.children) b.setAttribute("aria-pressed", String(b.textContent === current));
+    return;
+  }
+  tabs.dataset.names = names.join("\u0000");
+  tabs.replaceChildren(...names.map(n => {
+    const b = document.createElement("button");
+    b.textContent = n;
+    b.setAttribute("aria-pressed", String(n === current));
+    b.addEventListener("click", () => { current = n; if (last) render(last); });
+    return b;
+  }));
+}
+
+function cell(text, cls) {
+  const td = document.createElement("td");
+  if (cls) td.className = cls;
+  td.textContent = text;
+  return td;
+}
+
+function renderCalls(calls) {
+  const ids = Object.keys(calls).sort();
+  const body = $("calls");
+  if (!ids.length) {
+    const td = cell("Bu linkte arama yok", "empty");
+    td.colSpan = 7;
+    const tr = document.createElement("tr");
+    tr.append(td);
+    body.replaceChildren(tr);
+    return;
+  }
+  body.replaceChildren(...ids.map(id => {
+    const c = calls[id];
+    const tr = document.createElement("tr");
+    const tierTd = document.createElement("td");
+    const tag = document.createElement("span");
+    tag.className = "tier t" + c.tier;
+    tag.textContent = c.tier;
+    tierTd.append(tag);
+    const total = c.delivered + c.dropped;
+    tr.append(
+      cell(id, "num"), cell(c.caller + " → " + c.callee), tierTd,
+      cell(fmt(c.bytes_sent), "r num"), cell(fmt(c.delivered), "r num"), cell(fmt(c.dropped), "r num"),
+      cell(total ? "%" + fmt(100 * c.dropped / total) : "–", "r num"),
+    );
+    return tr;
+  }));
+}
+
+function drawChart(points) {
+  const cv = $("chart");
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const css = getComputedStyle(document.documentElement);
+  ctx.strokeStyle = css.getPropertyValue("--line").trim();
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, h - 0.5); ctx.lineTo(w, h - 0.5); ctx.stroke();
+  if (points.length < 2) return;
+  const tEnd = points[points.length - 1][0], tStart = tEnd - 60000;
+  const maxV = Math.max(200, ...points.map(p => p[1]));
+  $("chart-max").textContent = "en çok " + fmt(Math.max(...points.map(p => p[1]))) + " ms";
+  ctx.strokeStyle = css.getPropertyValue("--accent").trim();
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  points.forEach(([t, v], i) => {
+    const x = (t - tStart) / 60000 * w, y = h - 4 - (v / maxV) * (h - 8);
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.stroke();
+}
+
+function render(stats) {
+  const names = Object.keys(stats.links);
+  if (!names.includes(current)) current = names.includes("main") ? "main" : names[0];
+  renderTabs(names);
+  const L = stats.links[current];
+  if (!L) return;
+  $("cur-name").textContent = current;
+  for (const f of FIELDS) setSlider(f, L[f]);
+  const qms = L.queued_bytes * 8 / L.link_kbps;
+  $("k-res").textContent = fmt(L.reserved_kbps);
+  $("k-q").textContent = fmt(L.queued_bytes);
+  $("k-qms").innerHTML = fmt(Math.round(qms)) + "<small>ms</small>";
+  $("k-calls").textContent = Object.keys(L.calls).length;
+  const share = L.reserved_kbps / L.link_kbps;
+  const fill = $("bar-fill");
+  fill.style.width = Math.min(100, share * 100) + "%";
+  fill.style.background = share > 1 ? "var(--bad)" : share > 0.9 ? "var(--warn)" : "var(--ok)";
+  $("bar-text").textContent = fmt(L.reserved_kbps) + " / " + fmt(L.link_kbps) + " kbps";
+  renderCalls(L.calls);
+  drawChart(queueHistory[current] || []);
+}
+
+function record(stats) {
+  for (const [name, L] of Object.entries(stats.links)) {
+    const h = queueHistory[name] || (queueHistory[name] = []);
+    h.push([stats.t_ms, L.queued_bytes * 8 / L.link_kbps]);
+    while (h.length && h[0][0] < stats.t_ms - 60000) h.shift();
+  }
+}
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(proto + "//" + location.host + "/ws/monitor");
+  ws.onopen = () => { $("conn").classList.add("on"); $("conn").lastChild.textContent = "canlı"; };
+  ws.onmessage = e => { last = JSON.parse(e.data); record(last); render(last); };
+  ws.onclose = () => {
+    $("conn").classList.remove("on"); $("conn").lastChild.textContent = "bağlı değil, yeniden deneniyor";
+    setTimeout(connect, 1000);
+  };
+}
+connect();
+</script>
+</body>
+</html>

@@ -26,7 +26,15 @@ Addresses come from environment variables: `KADEM_RELAY_URL` (default `ws://127.
 |---|---|---|---|---|
 | 1 | Normal ses | Opus, 24 kHz mono, 6 kbps, 20 ms packets | 6 kbps | 3 Opus packets (60 ms), each prefixed by its length (u8) |
 | 2 | Yapay zekâ codec'i | Mimi, 8 codebooks × 11 bit per 80 ms | 1.1 kbps | `u8 n_frames` + bit-packed codes of `n_frames` Mimi frames (default 4 = 320 ms) |
-| 3 | Anlam modu | Text + prosody + key fields (section 5) | ~0.1-0.15 kbps | One `AnlamPacket` |
+| 3 | Anlam modu | No audio: text + prosody + key fields only (section 5) | ~0.1-0.15 kbps | One `AnlamPacket` |
+
+Tier-2 bit packing (`kadem.codecs.bitpack`): codes are written MSB first, frame by frame, and within a frame
+codebook by codebook (8 × 11 bit, 4 frames = 45 bytes with the header). `n_frames` 0 is invalid.
+
+**Text side channel.** With Kadem on, the caller's edge transcribes the clean microphone signal locally in
+**every** tier and sends `intro`/`utterance` AnlamPackets (section 5) alongside the audio frames. The listener
+hears the audio and reads the exact text, so names and addresses survive even when tier-2 audio blurs them.
+Tier 3 simply stops the audio frames; the text packets continue. With Kadem off only tier-1 audio is sent.
 
 Bandwidth accounting everywhere counts **payload bytes only** (`len(payload)`), plus the relay's configurable
 `overhead_bytes` per frame (default 0). The deck numbers are codec data rates; we say so on stage.
@@ -40,12 +48,16 @@ WebSocket `ws://<relay>/ws/peer`. All messages are JSON objects with a `type` fi
 - peer → relay `{"type":"hello","peer":"mac","link":"main"}` — `peer` is unique; the center uses `"112"`.
   `link` selects a named link (section 4.4); the load generator uses `"kapali"` and `"acik"`.
 - relay → peer `{"type":"welcome","peer":"mac","link":"main"}`
+- A second `hello` with a peer name that is still connected is closed with WebSocket code 1008 `peer_in_use`;
+  the peer reconnects after a short back-off (the relay may not have noticed the old socket yet).
 
 ### 4.2 Calls
 - caller → relay `{"type":"call_request","call_id":"mac-1","to":"112","tier":1,"kadem":true,"live":true,"caller":{"id":"mac","label":"Canlı arayan"}}`
   - `live:true` marks the stage call; the center plays it. Synthetic calls send `live:false`.
 - relay → caller `{"type":"call_accepted","call_id":"mac-1","tier":1}` or `{"type":"call_busy","call_id":"mac-1","tier":1,"reason":"no_capacity"}`
 - relay → callee `{"type":"call_incoming", ...same fields as call_request..., "t_ms":...}` (only after acceptance)
+- `reason` in `call_busy` / `tier_busy` is one of `no_capacity` (admission said no), `callee_offline`,
+  `call_id_in_use`, `bad_tier`, `no_call`. Only `no_capacity` means "line busy"; the others are hard failures.
 - caller → relay `{"type":"tier_change","call_id":"mac-1","tier":2}` → relay answers `tier_accepted` or `tier_busy` (same shape as above); callee receives `tier_changed`.
 - either side → relay `{"type":"hangup","call_id":"mac-1"}` → the other side receives `hangup`.
 
@@ -57,11 +69,15 @@ what the edge's measurement must detect.
 
 ### 4.3 Frames and acks
 - caller → relay `{"type":"frame","call_id":"mac-1","seq":17,"tier":3,"kind":"utterance","t_send_ms":...,"payload_b64":"..."}`
-  - `kind`: `"audio"` (tier 1/2), `"intro"` or `"utterance"` (tier 3, section 5).
+  - `kind`: `"audio"` (tier 1/2), `"intro"` or `"utterance"` (any tier with Kadem on, section 5).
+  - Text frames (`intro`, `utterance`) never reserve capacity in any tier; they are queued best-effort.
 - relay → callee the same object plus `"t_recv_ms"`.
 - relay → caller `{"type":"ack","call_id":"mac-1","seq":17,"delivered":true,"t_deliver_ms":...}`
   (`delivered:false` when dropped by loss or queue overflow; `t_deliver_ms` is then the drop time).
-  The edge computes goodput, loss and RTT from acks; this is the only measurement input.
+  The edge computes goodput, loss and delay from acks; this is the only measurement input.
+  Acks are one-way: there is no simulated return path, so the delay is `t_deliver_ms - t_send_ms`
+  (queue wait included), not a round trip. A frame with no ack after a timeout counts as lost.
+  Receivers order frames by `seq`.
 
 ### 4.4 Link model and control
 Each named link is one shared bottleneck toward the callee: token bucket of `link_kbps`, FIFO queue,
@@ -69,7 +85,9 @@ frames that would wait longer than `queue_ms_max` are dropped, then random loss 
 
 - `GET /api/links` → `{"main":{"link_kbps":64,"latency_ms":80,"loss_pct":0,"queue_ms_max":1500,"overhead_bytes":0}, ...}`
 - `PUT /api/links/{name}` with any subset of those fields → updated link. Unknown links are created with defaults.
-- `GET /api/stats` → per link: reserved kbps, queued bytes, per call: tier, bytes sent, delivered, dropped.
+- `GET /api/stats` → `{"t_ms", "links": {name: {...link config, "reserved_kbps", "queued_bytes",
+  "calls": {call_id: {"tier", "caller", "callee", "bytes_sent", "delivered", "dropped"}}}}}`.
+  `bytes_sent` is payload + `overhead_bytes`; `delivered` and `dropped` are frame counts.
 - `WS /ws/monitor` → the same stats pushed 4 times per second (relay control page and edge graph use it).
 
 ## 5. AnlamPacket (tier 3 payload)
@@ -89,17 +107,24 @@ Binary, big-endian. Key fields come first so that location, people and injuries 
 | +0 | 1 | `rate` | syllables per second × 10 (if has_prosody) |
 | +1 | 1 | `pitch` | mean pitch, semitones above 40 Hz |
 | +2 | 1 | `energy` | 0-255 |
-| +3 | 1 | `n_words` | words in text |
-| +4 | ⌈n_words/8⌉ | `emphasis` | one bit per word, 1 = stressed |
+| +3 | 1 | `n_words` | words in text = number of emphasis bits |
+| +4 | ⌈n_words/8⌉ | `emphasis` | one bit per word, 1 = stressed, MSB first (word 0 = bit 7 of the first byte) |
 | +0 | 1 | `text_codec` | 0 = UTF-8, 1 = raw deflate with the v1 Turkish preset dictionary (if has_text) |
 | +1 | rest | `text` | |
 
 Absent sections are skipped (offsets shift). `kadem.codecs.anlam` owns `encode()`/`decode()` and the round-trip tests;
 everyone else imports it, nobody re-implements the layout.
 
-- **intro** packet: sent the moment a tier-3 call starts, location + counts only (no text). This is the
-  "ilk bilgi" the center measures.
-- **utterance** packet: one per spoken utterance (VAD-cut), all sections.
+- **Counts are lower bounds.** A count with no number ("mahsur kalanlar var") is at least 1; a field the caller
+  never mentions is 255; "yaralı yok" is 0. `people` is the largest count the caller gave (not a sum, so nobody is
+  counted twice) and at least `injured` and `trapped`.
+- The `text_codec` 1 preset dictionary is frozen as v1; a new dictionary gets a new codec number.
+
+- **intro** packet: sent the moment a Kadem call is accepted (any tier), location + counts only (no text).
+  This is the "ilk bilgi" the center measures.
+- **utterance** packet: one per spoken utterance (VAD-cut), all sections, in every tier while Kadem is on.
+- Whisper only ever sees VAD-cut speech: on leading silence it invents text ("Altyazı M.K."); outputs that
+  start with "Altyazı" are dropped.
 - Target: a 10 s utterance ≤ 200 bytes.
 
 ## 6. Center
@@ -127,11 +152,12 @@ Incident: id, lat, lon, report_ids, people, injured, trapped, hazards, priority,
 
 Scenario file `data/scenario/callers.json`:
 ```
-[{"id":"c01","label":"...","lat":40.99,"lon":28.72,"text":"...","audio":"data/scenario/audio/c01.wav","incident":"bina-3"}]
+[{"id":"c01","label":"...","lat":40.99,"lon":28.72,"text":"...","audio":"recordings/scenario/c01.wav","incident":"bina-3"}]
 ```
 - 40 callers, about 6 true incidents, real coordinates in one Istanbul neighbourhood, Turkish text, 24 kHz mono WAV.
 - `uv run python -m kadem.loadgen --link kapali --kadem off` and `--link acik --kadem on`, both runnable at once.
 - Kadem off: request tier 1; on `busy` redial every 5 s (max 6 tries), counting each busy.
-- Kadem on: try tier 1, then 2, then 3. On tier 3 send intro, then the utterance packet built from the
-  pre-computed transcript (we say on stage that each phone would transcribe in parallel).
+- Kadem on: try tier 1, then 2, then 3. In whichever tier is accepted, send intro, then the utterance packet
+  built from the pre-computed transcript (we say on stage that each phone transcribes locally in parallel);
+  in tiers 1 and 2 the audio is streamed as well.
 - `expected incident` is ground truth for checking the merge, never sent over the wire.

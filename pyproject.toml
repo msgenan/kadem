@@ -18,7 +18,7 @@ dependencies = [
 # Model stacks. CI installs none of these; model code imports them lazily inside functions.
 mac = ["mlx-whisper>=0.4; sys_platform == 'darwin'"]
 cuda = ["faster-whisper>=1.1"]
-models = ["moshi>=0.2", "piper-tts>=1.2", "torch>=2.4"]
+models = ["moshi>=0.2", "piper-tts>=1.2", "torch>=2.4", "transformers>=4.46"]
 eval = ["jiwer>=3.0"]
 
 [dependency-groups]
@@ -53,6 +53,8 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+# Turkish text (ı, ş, ğ) is intentional in strings, docstrings and comments.
+ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.pyright]
 include = ["src", "tests", "scripts"]

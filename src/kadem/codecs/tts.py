@@ -1,0 +1,63 @@
+# pyright: reportMissingImports=false
+"""Listener-side speech for tier 3: Piper Turkish reads the utterance text aloud.
+
+The caller's prosody sets Piper's `length_scale` per run of words (`prosody.tts_segments`).
+Output is PCM s16le, mono, 24 kHz like every other audio in Kadem (contract section 2).
+Piper is imported lazily; the voice comes from the Hugging Face cache (`scripts/fetch_models.py`).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from kadem.codecs.anlam import Prosody
+from kadem.codecs.audio import SAMPLE_RATE, resample, to_int16
+from kadem.codecs.prosody import tts_segments
+
+PIPER_REPO = "rhasspy/piper-voices"
+DEFAULT_VOICE = "tr_TR-dfki-medium"
+
+
+def voice_files(voice: str) -> tuple[str, str]:
+    """The voice's .onnx and .onnx.json in the Hugging Face cache (downloaded if missing)."""
+    from huggingface_hub import hf_hub_download
+
+    speaker, quality = voice.split("-")[1:3]
+    base = f"{voice[:2]}/{voice.split('-')[0]}/{speaker}/{quality}/{voice}.onnx"
+    return hf_hub_download(PIPER_REPO, base), hf_hub_download(PIPER_REPO, base + ".json")
+
+
+class Speaker:
+    """Piper voice, loaded on first use."""
+
+    def __init__(self, voice: str = DEFAULT_VOICE) -> None:
+        self.voice_name = voice
+        self._voice: Any = None
+
+    @property
+    def voice(self) -> Any:
+        if self._voice is None:
+            from piper import PiperVoice
+
+            model, config = voice_files(self.voice_name)
+            self._voice = PiperVoice.load(model, config_path=config)
+        return self._voice
+
+    def synthesize(self, text: str, length_scale: float = 1.0) -> np.ndarray:
+        """Float audio at 24 kHz."""
+        from piper import SynthesisConfig
+
+        config = SynthesisConfig(length_scale=length_scale)
+        chunks = [c.audio_float_array for c in self.voice.synthesize(text, syn_config=config)]
+        if not chunks:
+            return np.zeros(0, dtype=np.float32)
+        audio = np.concatenate(chunks).astype(np.float32)
+        return resample(audio, int(self.voice.config.sample_rate), SAMPLE_RATE)
+
+    def speak(self, text: str, prosody: Prosody | None = None) -> bytes:
+        """The utterance as PCM s16le at 24 kHz, paced and stressed like the caller spoke."""
+        parts = [self.synthesize(seg, scale) for seg, scale in tts_segments(text, prosody)]
+        audio = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
+        return to_int16(audio).tobytes()
