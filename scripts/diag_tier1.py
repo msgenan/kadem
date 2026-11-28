@@ -62,9 +62,9 @@ def source(args: argparse.Namespace) -> tuple[np.ndarray, str]:
         phone, _ = to_phone(load_speech(Path(args.wav)), SAMPLE_RATE)
         return phone, ""
     sentences = load_sentences()
-    voices = find_recordings(RECORDINGS, sentences)
+    voices = find_recordings(args.root, sentences)
     if not voices:
-        raise SystemExit(f"no recordings in {RECORDINGS}: run `python -m kadem.eval --synth`")
+        raise SystemExit(f"no recordings in {args.root}: run `python -m kadem.eval --synth`")
     voice = args.voice or sorted(voices)[0]
     ids = sorted(voices[voice])[: args.count]
     parts, text = [], []
@@ -131,6 +131,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     bench.knobs(p)
     p.add_argument("--wav", help="one recording instead of the eval sentences")
+    p.add_argument("--root", type=Path, default=RECORDINGS, help="eval recordings folder")
     p.add_argument("--voice", help="eval voice folder (default: the first)")
     p.add_argument("--count", type=int, default=8, help="eval sentences in a row")
     p.add_argument("--rates", default="6", help="Opus kbps, comma separated")
