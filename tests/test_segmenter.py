@@ -232,3 +232,40 @@ def test_empty_pushes_change_nothing(sr: int) -> None:
     last = seg.flush()
     got += [last] if last else []
     assert [(u.start_s, u.end_s) for u in got] == [(u.start_s, u.end_s) for u in want]
+
+
+def feed(seg: Segmenter, audio: np.ndarray) -> list[Utterance]:
+    """Push in 20 ms frames without closing the stream (unlike `run`)."""
+    step = seg.sample_rate // 50
+    return [u for i in range(0, audio.size, step) for u in seg.push(audio[i : i + step])]
+
+
+def test_split_cuts_at_the_quietest_recent_frame_and_speech_goes_on() -> None:
+    sr = 8_000
+    seg = Segmenter(sr)
+    assert seg.split() is None and not seg.pause  # nothing open
+    feed(seg, cat(tone(sr, 1.0), tone(sr, 0.06, amp=0.05), tone(sr, 0.1)))
+    assert seg.speaking and not seg.pause
+    head = seg.split(lookback_s=0.3)
+    assert head is not None and head.cut and seg.speaking
+    assert 1.0 < head.end_s <= 1.06  # inside the quiet dip at 1.00-1.06 s, not at the end
+    tail = feed(seg, cat(tone(sr, 0.5), silence(sr, 1.0)))
+    assert len(tail) == 1 and tail[0].start_s == pytest.approx(head.end_s)  # no gap, no overlap
+
+
+def test_split_keeps_a_head_too_short_to_transcribe() -> None:
+    sr = 8_000
+    seg = Segmenter(sr)
+    feed(seg, tone(sr, 0.15))
+    assert seg.speaking and seg.split() is None  # under MIN_SPEECH_S: not cut off
+    out = feed(seg, cat(tone(sr, 1.0), silence(sr, 1.0)))
+    assert len(out) == 1 and out[0].voiced_s >= 1.1  # still one utterance with the head
+
+
+def test_pause_is_an_unvoiced_frame_inside_an_utterance() -> None:
+    sr = 8_000
+    seg = Segmenter(sr)
+    feed(seg, tone(sr, 0.5))
+    assert not seg.pause
+    feed(seg, silence(sr, 0.04))
+    assert seg.pause and seg.speaking

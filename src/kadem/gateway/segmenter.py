@@ -94,6 +94,11 @@ class Segmenter:
     def speaking(self) -> bool:
         return self._speaking
 
+    @property
+    def pause(self) -> bool:
+        """Inside an utterance and the last frame was unvoiced: a gap between words."""
+        return self._speaking and self._silent > 0
+
     def push(self, pcm: bytes | np.ndarray, *, muted: bool = False) -> list[Utterance]:
         """s16le bytes, int16 or float samples in; utterances that ended during this audio out.
 
@@ -109,6 +114,20 @@ class Segmenter:
             if done is not None:
                 out.append(done)
         return out
+
+    def split(self, lookback_s: float = 0.0) -> Utterance | None:
+        """Cut the open utterance now and go on speaking (a tier change, #151).
+
+        The cut is after the quietest frame of the last `lookback_s` (0: right here). Returns the
+        part before it; None, and nothing cut, when that part is too short to be an utterance.
+        """
+        if not self._speaking or not self._frames:
+            return None
+        lo = max(0, len(self._frames) - self._frames_of(lookback_s))
+        keep = lo + int(np.argmin(self._db[lo:])) + 1 if lookback_s > 0 else len(self._frames)
+        if self._utterance(keep, cut=True) is None:
+            return None
+        return self._split_at(keep)
 
     def flush(self) -> Utterance | None:
         """End of the stream (hangup): close the open utterance, drop the last partial frame."""
@@ -162,7 +181,10 @@ class Segmenter:
 
     def _cut(self) -> Utterance | None:
         lo = len(self._frames) - self._search
-        keep = lo + int(np.argmin(self._db[lo:])) + 1
+        return self._split_at(lo + int(np.argmin(self._db[lo:])) + 1)
+
+    def _split_at(self, keep: int) -> Utterance | None:
+        """End an utterance after its first `keep` frames; the rest goes on as the next one."""
         done = self._utterance(keep, cut=True)
         self._start += keep
         self._frames = self._frames[keep:]
