@@ -106,7 +106,14 @@ INSIDE_PREFIXES = (
     "bodrum",
     "merdiven",
     "banyo",
-    "odada",
+    "oda",
+    "göçük",
+    "binada",
+    "dairede",
+    "evde",
+    "evinde",
+    "evimizde",
+    "içinde",
 )
 TRAPPED_PREFIXES = ("sıkış", "kımıldayamıyor")
 INJURY_PREFIXES = ("yaralı", "kanıyor", "kanama", "kırık", "baygın", "bayıldı")
@@ -215,6 +222,11 @@ class _Clause:
         )
 
     @property
+    def no_trapped(self) -> bool:
+        """ "mahsur kalan yok", "enkaz altında kimse yok", "kimse mahsur değil"."""
+        return bool(re.search(r"\b(mahsur|sıkış\w*|enkaz altında)( \w+)? (yok|değil)\b", self.text))
+
+    @property
     def injury_cue(self) -> bool:
         if any(p in self.text for p in INJURY_PHRASES):
             return True
@@ -256,7 +268,10 @@ def extract_hazards(text: str) -> Hazard:
     t = _lower(text)
     hazards = Hazard.NONE
     # "yanıyor" alone is not fire ("ışıklar yanıyor"); a burning place is.
-    burning = r"\b(bina|ev|daire|kat|çatı|apartman|mutfak|oda|her yer)\w* yanıyor"
+    burning = (
+        r"\b(bina|ev|daire|kat|çatı|apartman|mutfak|oda|her yer|her taraf|araba|dükkan|kablo"
+        r"|trafo)\w* yanıyor"
+    )
     if re.search(r"\b(yangın|alev)|\bateş\b|" + burning, t):
         hazards |= Hazard.FIRE
     if re.search(r"\b(gaz|gazı|doğalgaz\w*)\b", t):
@@ -267,7 +282,9 @@ def extract_hazards(text: str) -> Hazard:
         hazards |= Hazard.ELECTRICITY
     # A loose cable is a hazard; "telefon kablosu" or a cable merely mentioned is not.
     if re.search(
-        r"(?<!telefon )(?<!internet )\b(kablo|tel)\w* (kop|düş|yer|açık|sark|kıvılcım)", t
+        r"(?<!telefon )(?<!internet )\b(kablo\w*|tel|tell\w*|teli\w*)"
+        r" (kop|düş|yer|açık|sark|kıvılcım)",
+        t,
     ):
         hazards |= Hazard.ELECTRICITY
     if re.search(r"\b(çökmek üzere|çökecek|çöküyor|yıkılmak üzere|yıkılacak|yıkılıyor)", t):
@@ -290,8 +307,11 @@ def extract_counts(text: str) -> Counts:
         cue_from = prev if clause.count_only and prev is not None else clause
         count = clause.count
         people = _max(people, count)
-        if clause.trapped_cue or (cue_from is not clause and cue_from.trapped_cue):
-            trapped = _max(trapped, count)
+        if clause.no_trapped:
+            trapped = _max(trapped, 0)
+        elif clause.trapped_cue or (cue_from is not clause and cue_from.trapped_cue):
+            # "beş kişi var, ikisi mahsur": the partitive is the trapped share.
+            trapped = _max(trapped, clause.partitive if clause.partitive is not None else count)
             any_trapped = True
         if clause.injury_cue:
             any_injury = True

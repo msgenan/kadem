@@ -106,6 +106,15 @@ def test_scenario_all_40() -> None:
         ("Kardeşim beşinci katta kaldı.", 1, None, 1),
         ("Asansörde iki kişi kaldı.", 2, None, 2),
         ("Yukarıda komşularım kaldı, en az beş kişi.", 5, None, 5),
+        ("Mahsur kalan yok.", None, None, 0),
+        ("Enkaz altında kimse yok.", None, None, 0),
+        ("Yaralılar var ama mahsur yok.", 1, 1, 0),
+        ("Enkaz altında kalanlardan haber yok.", 1, None, 1),
+        ("Beş kişi var, ikisi mahsur.", 5, None, 2),
+        ("5 kişi, 2'si enkaz altında.", 5, None, 2),
+        ("İki kişi göçükte kaldı.", 2, None, 2),
+        ("Annem evde kaldı.", 1, None, 1),
+        ("Kızım odasında kaldı.", 1, None, 1),
     ],
 )
 def test_counts(text: str, people: int | None, injured: int | None, trapped: int | None) -> None:
@@ -145,6 +154,10 @@ def test_addresses_and_floors_are_not_counts(text: str) -> None:
         ("Telefon kablosu koptu, ulaşamıyorum.", Hazard.NONE),
         ("Kablolar yerde.", Hazard.ELECTRICITY),
         ("Kablo kopmuş, sarkıyor.", Hazard.ELECTRICITY),
+        ("Telefon yerde kaldı.", Hazard.NONE),
+        ("Elektrik telleri yere düştü.", Hazard.ELECTRICITY),
+        ("Arabalar yanıyor.", Hazard.FIRE),
+        ("Kablo yanıyor.", Hazard.FIRE),
     ],
 )
 def test_hazards(text: str, hazards: Hazard) -> None:
