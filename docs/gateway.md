@@ -19,6 +19,7 @@ telefon ─ santral ─SIP/RTP G.711─ Asterisk (ekip sunucusu) ─AudioSocket 
 | `<santral-ağı>` | santralin SIP ve RTP gönderdiği adres aralığı (CIDR, ör. `/24`) | görevliler ya da `getent hosts` |
 | `<kullanici-a>`, `<parola-a>` | geçit A dahilisinin SIP kullanıcı adı ve parolası | görevliler |
 | `<kullanici-b>`, `<parola-b>` | geçit B dahilisi için aynısı | görevliler |
+| `<telefon-a>`, `<telefon-b>` | dışarı aranacak iki telefon (sahip, Salih), santralin beklediği biçimde | sahip, Salih (7. bölüm) |
 
 Gerçek değerler yalnız sunucudaki `/etc/asterisk/` dosyalarında ve sahibin yerel `.env`'inde durur; repoya,
 issue'ya, PR'a ya da sohbete yazılmaz.
@@ -26,19 +27,21 @@ issue'ya, PR'a ya da sohbete yazılmaz.
 Kural: **sunucudaki her kurulum ve port adımı uygulanmadan önce sahibe gösterilir** (issue #85). `docs/server.md`
 "port açılmaz" der; K1 bunun tek istisnasıdır: SIP ve küçük bir RTP aralığı, yalnız santralin adresine. `ufw`
 yine açılmaz (SSH'yi kesme riski); süzme Asterisk'in kendi erişim listesi ve aşağıdaki iki `iptables` kuralıyla
-yapılır. Dışarı arama yapılandırmada hiç yoktur.
+yapılır. Dışarı arama yalnız `[kadem-out]` bağlamındadır: iki sabit numara, yalnız sunucuda `root`'un komutuyla
+başlar; santralden gelen hiçbir arama ona ulaşamaz (7. bölüm).
 
 ## 0. Görevlilerden istenecekler (Asterisk'ten önce, 15 dk)
 
-1. Ekibe ayrılmış iki dahili (geçit A, geçit B), SIP kullanıcı adı ve güçlü parola.
+1. Ekibe ayrılmış iki dahili (201 geçit A, 202 geçit B), SIP kullanıcı adı ve güçlü parola.
 2. Dahililerde kodek: `alaw,ulaw` (Ubuntu'nun Asterisk'inde G.729 yok).
 3. Kayıt adresi, portu ve taşıma (UDP 5060 mı, TCP mi?).
 4. Santralin SIP ve ses (RTP) için kullandığı adres aralığı.
-5. Dışarıdan bir cep telefonu bu dahililere nasıl ulaşır (ortak numara + IVR'da dahili tuşlama?).
+5. 201 ve 202 dışarı, cep telefonuna arayabilir mi (`callpermission` 3: yerel + sabit + GSM), numara hangi
+   biçimde çevrilir (`05..`, `+90..`), arayan numara hangi DID olur, ortak bakiyeden harcamamıza izin var mı.
 6. Dahililerde aynı anda ikinci arama (`callwaiting`) açık mı (yük denemesi için, şart değil).
 
-Dışarı arama istemiyoruz (K2: iki telefon da arar). Santral hesabının olay adresine (event URL) dokunulmaz;
-hesap ortaktır.
+Gelen arama kullanılmaz: ortak DID başka bir ekibin sesli asistanına gider ve o kurala dokunulmaz (K2, 22:10).
+Santral hesabının olay adresine (event URL) dokunulmaz; hesap ortaktır.
 
 ## 1. Asterisk kurulumu (sunucu, bir kez, ~30 dk)
 
@@ -152,8 +155,8 @@ denenmedi: `pjsip set logger on` REGISTER'ın hâlâ UDP'den çıktığını gö
 
 ### `/etc/asterisk/extensions.conf`
 
-Önce **yankı testi** sürümü (2. bölüm), sonra **AudioSocket** sürümü (3. bölüm). Bağlamda `Dial` yoktur: bu
-sunucudan dışarı arama çıkamaz.
+Önce **yankı testi** sürümü (2. bölüm), sonra **AudioSocket** sürümü (3. bölüm). `kadem-in` bağlamında `Dial` yoktur:
+santralden gelen bir arama dışarı arama başlatamaz. Dışarı arama bağlamı (`kadem-out`) 7. bölümdedir.
 
 ```ini
 [general]
@@ -226,8 +229,14 @@ Asterisk 5070 dışında bir port dinliyorsa (ör. `:5060` chan_sip, `:4520` DUN
 
 ## 2. Yankı testi (5 dk, Python'suz)
 
-Bir cep telefonundan santrale arayın ve geçit A'nın dahilisine ulaşın (0. bölüm, madde 5). Bip sesinden sonra
-söylediğinizi yarım saniyeden kısa gecikmeyle duymalısınız. Aynısını geçit B için yapın. Bu tek test kaydı, SIP,
+7. bölümdeki `kadem-out` bağlamı ve numara dosyası yüklüyken telefonu sunucudan aratın ve `Echo`'ya bağlayın:
+
+```sh
+asterisk -rx "channel originate Local/a@kadem-out application Echo"   # sahibin telefonu, 201 üzerinden
+asterisk -rx "channel originate Local/b@kadem-out application Echo"   # Salih'in telefonu, 202 üzerinden
+```
+
+Açınca söylediğinizi yarım saniyeden kısa gecikmeyle duymalısınız. Bu tek test kaydı, SIP,
 iki yönlü RTP, kodeği ve NAT'ı birlikte doğrular.
 
 ## 3. Tüneller ve AudioSocket
@@ -267,7 +276,8 @@ ssh -N -L 8800:127.0.0.1:8800 -R 127.0.0.1:9093:127.0.0.1:9092 -o ServerAliveInt
 uv run python scripts/fake_phone.py serve          # 127.0.0.1:9092'de yankı sunucusu
 ```
 
-Telefondan dahiliyi arayın; kendi sesinizi duymalısınız. Log her saniye `call <uuid>: ~50.0 frames/s` yazmalı
+A bacağını aratın (`asterisk -rx "channel originate Local/a@kadem-out extension a-ses@kadem-out"`,
+7. bölüm); açınca kendi sesinizi duymalısınız. Log her saniye `call <uuid>: ~50.0 frames/s` yazmalı
 (20 ms kareler). "ignoring message type 0x.." uyarısı Asterisk'in 8 kHz dışı ses yolladığını gösterir: sözleşme 8.2'ye
 bakın. Bağlantı gelmiyorsa tünel kapalı ya da sunucu tarafı port yanlıştır.
 
@@ -299,6 +309,9 @@ Port `KADEM_GATEWAY_AUDIO_PORT` (öntanımlı 9092) ya da `--port` ile verilir. 
 | AudioSocket bağlanmıyor | tünel kapalı, port yanlış, geçit dinlemiyor | sunucuda `ss -ltn \| grep 9092`; tüneli yeniden açın |
 | Tünel yeniden açılmıyor: `remote port forwarding failed` | ağ kopunca sunucudaki eski `sshd` oturumu 9092/9093'ü hâlâ tutuyor (`ServerAlive*` yalnız istemci tarafını keser) | sunucuda `ss -ltnp \| grep -E '9092\|9093'` ile eski `sshd` sürecini bulup kapatın (sahip onayıyla) |
 | Ses bozuk ya da hızlı/yavaş | bayt sırası ya da kare temposu | `scripts/fake_phone.py serve` ile kare/sn'ye bakın |
+| Dışarı arama `403` / `Forbidden` (INVITE'a) | dahilinin `callpermission`'ı GSM'e izin vermiyor ya da bakiye yok | görevlilere sorun (0. bölüm, madde 5) |
+| Dışarı arama `404` / `484` | numara biçimi santralin beklediği gibi değil | `kadem_numbers.conf`'ta biçimi değiştirin (`05..` / `+90..`), `dialplan reload` |
+| B açıyor, ses yok, birkaç saniyede kapanıyor | B, A açıldıktan 30 sn sonra açtı; geçit B bacağı reddetti (`WAIT_LEG_S`) | tetikleyiciyi yeniden çalıştırın; B hızlı açsın (7. bölüm, zamanlama) |
 
 ## 6. Kapatma (hackathon sonu)
 
@@ -308,6 +321,130 @@ iptables -D INPUT -p udp --dport 5070 -s <santral-ağı> -j ACCEPT
 iptables -D INPUT -p udp --dport 5070 -j DROP
 iptables -D INPUT -p udp --dport 10000:10099 -s <santral-ağı> -j ACCEPT
 iptables -D INPUT -p udp --dport 10000:10099 -j DROP
+rm /etc/asterisk/kadem_numbers.conf      # iki telefon numarası
 ```
 
-Görevlilere dahililerin bırakıldığını söyleyin. Windows anahtarındaki `permitlisten` eklentisini geri alın.
+Görevlilere dahililerin bırakıldığını söyleyin; dahililerin dışarı arama iznini geri almalarını isteyin. Windows
+anahtarındaki `permitlisten` eklentisini geri alın.
+
+## 7. Dışarı arama (K2: sistem arar)
+
+Karar (sahip, 28 Kas 22:10, `.ai/plan-gateway.md` K2): ortak DID başka bir ekibin sesli asistanına gidiyor ve o
+kurala dokunulmaz, bu yüzden telefonlar santrali aramaz; **sunucudaki Asterisk iki telefonu arar**. Önce sahibi 201
+(`gw-a`) üzerinden, o açınca Salih'i 202 (`gw-b`) üzerinden. Açılan her bacak kendi geçidine gider: A sunucuda
+`127.0.0.1:9092` (tünel, Mac), B `127.0.0.1:9093` (tünel, Windows). Bu bölüm tasarım notudur; Asterisk 20.6'da
+henüz denenmedi.
+
+```
+root: channel originate
+  └─ Local/a ─Dial 201─► telefon A açar ─► a-up ─AudioSocket :9092─► geçit A (call)
+                                            └─ Originate (asenkron)
+                                                 └─ Local/b ─Dial 202─► telefon B açar ─► b-up ─AudioSocket :9093─► geçit B (meet)
+```
+
+### Akış
+
+1. Sunucuda tek komut (tetikleyici) A bacağını başlatır. `Local/a@kadem-out` telefonu A'yı 201 üzerinden arar
+   (`Dial`); numara komutta değil, dialplan değişkenindedir.
+2. A açınca kanal `a-up`'a geçer: önce `Originate` B bacağını **asenkron** başlatır (`a` seçeneği; beklemeden
+   devam eder), sonra `AudioSocket` sesi geçit A'ya verir.
+3. Geçit A (`call`) telefon bacağı gelir gelmez `a-b` çağrısını `dial:<B dahilisi>` ile açar (sözleşme 8.3).
+   Geçit B (`meet`) gelen bacağı bekletir.
+4. Telefon B açınca `b-up` sesi geçit B'ye verir. Geçit B bekleyen bacakla eşleştirir ve `b-a`'yı açar.
+   Geçit kodu ve eşleştirme değişmez: A `call`, B `meet`, ikisi de AudioSocket'ten gelen bacağı "telefon geldi"
+   sayar, aramanın yönünü bilmez.
+5. Kapanış aynı: bir telefon kapatınca geçitler çifti bitirir, karşı geçit kendi AudioSocket'ini kapatır,
+   Asterisk o telefonu da kapatır (sözleşme 8.3, Hangup).
+
+### Zamanlama: B'nin bekleme süresi ve çalma süresi
+
+- Geçit B, telefonsuz gelen bacağı `WAIT_LEG_S` = **30 sn** bekletir (`src/kadem/gateway/pairing.py`), sonra
+  reddeder; reddedilen çift A'yı da kapatır. Sayaç, A açılıp geçit A `a-b`'yi açtığında başlar (bir saniyeden az).
+- B bu yüzden A açıldıktan sonra **30 sn içinde** açmalı: şebekenin aramayı kurması (3-8 sn) + çalma + açma.
+  `Dial` zaman aşımı B için **25 sn**; geç açılan bir B bacağı hiç oluşmaz, yarım çift kalmaz.
+- Tersi daha bağışlayıcıdır: önce açan B olsaydı geçit B telefonu `WAIT_PHONE_S` = 60 sn bekletirdi. Sıra
+  issue'daki gibi A önce; 30 sn dar gelirse sıra değiştirilir (Salih önce) ya da `WAIT_LEG_S` ayrı bir issue'yla
+  büyütülür. Açık soru 2.
+- A'nın `Dial` zaman aşımı 40 sn; A açmazsa B hiç aranmaz.
+
+### Numaralar (yalnız sunucuda)
+
+Numaralar repoda, issue'da, PR'da, sohbette yoktur. Sunucuda ayrı bir dosyada, yalnız `root` ve `asterisk` okur:
+
+```sh
+cat > /etc/asterisk/kadem_numbers.conf <<'EOF'
+[globals]
+KADEM_TEL_A=<telefon-a>
+KADEM_TEL_B=<telefon-b>
+EOF
+chown root:asterisk /etc/asterisk/kadem_numbers.conf && chmod 640 /etc/asterisk/kadem_numbers.conf
+```
+
+`extensions.conf`'un sonuna `#include kadem_numbers.conf` ve aşağıdaki bağlam eklenir, sonra
+`asterisk -rx "dialplan reload"`. Numara biçimi (`05..` mı `+90..` mı) santrale göre (0. bölüm, madde 5).
+
+### `extensions.conf`: `kadem-out`
+
+```ini
+[kadem-out]
+; Yalnız root'un "channel originate" komutuyla girilir. Santralden gelen aramalar kadem-in'e düşer
+; ve oradan buraya yol (Goto, Dial) yoktur; numaralar sabittir, dışarıdan numara alınmaz.
+exten => a,1,Dial(PJSIP/${KADEM_TEL_A}@gw-a,40)       ; 201 üzerinden sahibi arar
+ same => n,Hangup()
+exten => b,1,Dial(PJSIP/${KADEM_TEL_B}@gw-b,25)       ; 202 üzerinden Salih'i arar
+ same => n,Hangup()
+
+exten => a-up,1,Originate(Local/b@kadem-out,exten,kadem-out,b-up,1,30,a)   ; B'yi beklemeden başlat
+ same => n,AudioSocket(${UUID()},127.0.0.1:9092)                          ; geçit A
+ same => n,Hangup()
+exten => b-up,1,AudioSocket(${UUID()},127.0.0.1:9093)                     ; geçit B
+ same => n,Hangup()
+
+exten => a-ses,1,AudioSocket(${UUID()},127.0.0.1:9092)   ; yalnız A, B'siz (3. bölüm döngü testi)
+ same => n,Hangup()
+```
+
+- `Local/a` açılınca (yani telefon A açınca) `originate` komutunun öbür ucu `a-up`'a bağlanır; ses telefon A ile
+  AudioSocket arasında `Local` kanalı üzerinden akar.
+- `Dial(PJSIP/<numara>@gw-a)` aramayı 201'in kaydıyla santrale verir; santralin 401 sorusuna `gw-a`
+  sihirbazının `outbound_auth`'u (`sends_auth=yes`) cevap verir. `pjsip.conf` değişmez.
+- `Originate`'in `a` seçeneği Asterisk 20'de vardır diye biliyoruz; yoksa `a-up` B'yi başlatamaz (AudioSocket
+  bitene kadar bekler). O durumda B'yi ikinci bir `channel originate` komutuyla elle, A açılır açılmaz başlatın.
+
+### Tetikleyici
+
+- **Sunucuda tek komut** (öntanımlı): sahne başında sahip ya da sunucuya `root` ile bağlı kişi çalıştırır:
+
+  ```sh
+  asterisk -rx "channel originate Local/a@kadem-out extension a-up@kadem-out"
+  ```
+
+  Komutta numara yoktur (kabuk geçmişine düşmez). Durdurmak: `asterisk -rx "channel request hangup all"`
+  (sunucuda başka arama yoktur).
+- **Dialplan içinden `Originate`**: B zaten böyle başlar (`a-up`). A'yı da dialplan'dan başlatmak için bir
+  gelen arama gerekir (ör. bir dahiliye arayınca `Originate(Local/a@kadem-out,exten,kadem-out,a-up,1,,a)`);
+  ortak DID bize gelmediği için bu yol bugün yoktur.
+- AMI/HTTP (`manager.conf`, `http.conf`) kapalı kalır; tetikleyici yalnız sunucu kabuğundadır.
+
+### Koşullar: izin ve bakiye
+
+- **`callpermission`**: santral dahilinin dışarı arama yetkisini uygular. 201 ve 202 cep telefonu arayabilmek için
+  `3` (yerel + sabit + GSM) olmalı. Bunu görevliler açar; yoksa `Dial` `403` alır (5. bölüm).
+- **Bakiye**: dışarı arama ortak hesabın dakikasını harcar. Görevli izni olmadan, prova dahil, dışarı arama
+  yapılmaz; prova sayısı ve süresi kısa tutulur.
+- **Arayan numara**: santral arayanı şirketin DID'lerinden biri yapar; telefonda o numara görünür.
+- **KVKK**: geçitler numarayı görmez (AudioSocket yalnız UUID ve ses taşır). Asterisk `verbose` logu çevrilen
+  numarayı yazar; 1. bölümdeki `logger.conf` ayarı (`messages => notice,warning,error`, `full` kapalı) bunu
+  dosyaya düşürmez. Sunucu kabuğunda `asterisk -rvvv` ekranı numarayı gösterir; ekran kaydında açık tutulmaz.
+
+### Sahibe açık sorular
+
+1. **Salih'in numarası sunucuya nasıl girer?** Asterisk aramayı sunucudan yaptığı için numara
+   `kadem_numbers.conf`'ta olmalı; Salih'in yalnız kısıtlı tünel anahtarı var, sunucuya yazamaz. Seçenek: Salih
+   numarayı sahibe özel kanaldan verir, sahip dosyaya yazar. Sohbete, issue'ya, ortak kanala yazılmaz.
+2. **Sıra ve zaman aşımı**: A (sahip) önce, B (Salih) A açınca; B 30 sn içinde açmalı (`Dial` 25 sn). Uygun mu,
+   yoksa Salih önce mi (60 sn pay)? Sahnede A'yı kim açar, B açana kadar A ne duyar (geçit sessizlik/hafif
+   konfor gürültüsü verir)?
+3. **Görevli izni ve bakiye**: 201/202'de `callpermission` 3 açılıyor mu, ortak bakiyeden kaç dakika
+   harcayabiliriz, numara biçimi ve görünen arayan numara ne?
+4. **201 = `gw-a`, 202 = `gw-b` eşlemesi** doğru mu (`pjsip.conf`'taki `<kullanici-a>` / `<kullanici-b>`)?

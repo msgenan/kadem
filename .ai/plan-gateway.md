@@ -57,14 +57,19 @@ paralel başlar. Santral yetişmezse: iki sahte telefon + panel. Geçit yetişme
 ## Sahip kararları (28 Kas 19:40)
 - K1 telefon bacağı: **Asterisk sunucuda** (Ubuntu paketi, AudioSocket); santrale SIP ile iki dahili olarak kaydolur,
   ses `ssh -R` ile dizüstülerdeki geçitlere gider. Sunucuda SIP ve küçük bir RTP aralığı açılır, **yalnız santralin
-  IP'sine** (erişim listesi); dışarı arama kapalı, dahili şifreleri güçlü. JsSIP yolu yedek.
-- K2 ikinci telefon: **ikisi de arar**, geçit iki aramayı eşleştirir; dış arama yok.
+  IP'sine** (erişim listesi); dışarı arama yalnız iki sabit numaraya (K2, 22:10), dahili şifreleri güçlü.
+  JsSIP yolu yedek.
+- K2 iki telefon (28 Kas 22:10'da değişti): **sistem arar**. Sunucudaki Asterisk santraldeki 201 / 202
+  dahilileri üzerinden önce sahibi (bacak A, 9092), sonra Salih'i (bacak B, 9093) dışarı arar; geçit eşleştirmesi
+  aynı (A `call`, B `meet`). Akış: `docs/gateway.md` bölüm 7. Eski hâli: "ikisi de arar, dış arama yok".
 - K3 kademe 1-2 sesi: **yalnız konuşurken** (VAD), karşıda hafif arka plan sesi.
 - K4 kartlar: **lider + yönetici yeniden açılır**, yazar ve testçiler Opus (akşam kararıyla güncellendi); Salih G13 ve G9.
 
 ## Sahip kararları (28 Kas, akşam)
 - Geçit B Salih'in Windows'u. G9 panel Salih'te.
 - 112 yeni demodan ve geçit kodundan çıktı (19:56); merkez/112 paneli ve olay özeti yalnız yedek uygulama demosunda.
+- K2 (22:10): ortak DID başka bir ekibin sesli asistanına gidiyor ve o kurala dokunulmaz; telefonlara dışarı
+  aramayla ulaşılır (#139). Numaralar yalnız sunucuda; dahililerin dışarı arama izni ve bakiye görevlilere sorulur.
 - Kota: kritik yol (G6, G7, G8) ve görsel iş Opus; testçiler ve mekanik işler Sonnet; aynı anda en çok 3 kart.
 
 ## Sahne planı
@@ -73,7 +78,7 @@ paralel başlar. Santral yetişmezse: iki sahte telefon + panel. Geçit yetişme
 3. **Ölçüm tablosu**: 8 kHz, bayt + WER (G12, #83).
 
 ## Riskler
-- Santral ortak: dahili, SIP bilgisi, dış aramanın dahiliye ulaşması görevlilere bağlı.
+- Santral ortak: dahili, SIP bilgisi, dahililerin dışarı arama izni (`callpermission`) ve bakiye görevlilere bağlı.
 - 8 kHz telefon sesi Whisper ve Mimi kalitesini düşürür: ölçmeden sayı söylenmez (G12).
 - Kademe 3 sırayla konuşma gibi çalışır (1,5-2,5 sn); yankı kapısı şart.
 - 2 kbps altında başlıklar sesten pahalı: hat üstü gerçek bayt gösterilir, toplama (trunk) üretim hikâyesi.
