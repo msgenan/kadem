@@ -31,6 +31,11 @@ DEFAULT_TRANSCRIPTS = Path("data/scenario/transcripts.json")
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="python -m kadem.loadgen", description=__doc__)
     p.add_argument("--link", required=True, help="relay link name, e.g. kapali or acik")
+    p.add_argument(
+        "--to",
+        default="112",
+        help="callee peer, e.g. gw-b with --link a-b to load the gateway (default: %(default)s)",
+    )
     p.add_argument("--kadem", required=True, choices=("on", "off"))
     p.add_argument("--scenario", type=Path, default=DEFAULT_SCENARIO)
     p.add_argument(
@@ -57,6 +62,7 @@ async def run(args: argparse.Namespace) -> str:
     cfg = RunConfig(
         relay_url=args.relay or relay_url(),
         link=args.link,
+        to=args.to,
         kadem=kadem,
         tiers=tier_order(kadem, has_mimi),
         hold_s=args.hold_s,

@@ -317,6 +317,7 @@ class RunConfig:
     hold_s: float = HOLD_S
     max_tries: int = MAX_TRIES
     redial_s: float = REDIAL_S
+    to: str = "112"  # callee peer; "gw-b" with link "a-b" loads the gateway (contract 7, 8.3)
 
 
 async def run_caller(
@@ -340,7 +341,9 @@ async def run_caller(
             n += 1
             call_id = f"{peer}-{n}"
             tier = plan.tier
-            await client.send(call_request(call_id, tier, cfg.kadem, False, spec.id, spec.label))
+            await client.send(
+                call_request(call_id, tier, cfg.kadem, False, spec.id, spec.label, cfg.to)
+            )
             reply = await session.reply_for(call_id)
             if reply.get("type") == "call_accepted":
                 result.tier = int(reply["tier"])
