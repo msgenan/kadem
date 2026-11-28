@@ -13,6 +13,9 @@ decoders' state in call order:
 
 Frames come as JSON `frame` messages (`handle`) or as binary frames (`handle_binary`, contract
 4.3) once the gateway process has routed them here by their `leg`; both end up the same.
+Given `seal_key` (the master key from `KADEM_GATEWAY_KEY`), each payload is opened with the leg's
+`LegSeal` (contract 8.4) as it arrives; a frame that does not open is counted and dropped, so it
+plays like a lost one.
 
 While TTS speech is written to the leg, the echo gate (shared with the sending leg of the same
 phone) is told, so the far side's words are not cut and sent back. Logs carry sizes, never text.
@@ -25,6 +28,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any, Protocol
 
 from kadem.codecs import anlam
@@ -39,11 +43,13 @@ from kadem.gateway.leg import SAMPLE_RATE as PHONE_RATE
 from kadem.gateway.leg import PhoneLeg
 from kadem.gateway.mimi_pool import MimiPool
 from kadem.gateway.playout import FRAME_S, Frame, Playout, Reorder
+from kadem.gateway.seal import LegSeal, SealError
 from kadem.gateway.segmenter import EchoGate
 
 log = logging.getLogger(__name__)
 
 LEAD_FRAMES = 2  # written ahead at start, so a leg with its own 20 ms clock never runs dry
+UNOPENED_LOG_EVERY = 100  # after the first, one warning per this many frames that did not open
 
 
 class Voice(Protocol):
@@ -66,9 +72,11 @@ class Receiver:
         playout: Playout | None = None,
         reorder: Reorder | None = None,
         clock: Callable[[], float] = time.monotonic,
+        seal_key: bytes | None = None,
     ) -> None:
         self.leg = leg
         self.call_id = call_id or leg.leg_id
+        self._seal = LegSeal(seal_key, self.call_id) if seal_key is not None else None
         self.gate = gate
         self.speaker = speaker
         self.mimi = mimi
@@ -89,6 +97,7 @@ class Receiver:
         self._seq_top: int | None = None  # highest full seq of a binary frame, to restore u16
         self.concealed_s = 0.0
         self.spoken = 0
+        self.unopened = 0  # sealed frames that did not open: wrong key, moved or tampered
 
     async def handle(self, msg: dict[str, Any]) -> None:
         """Take one relay message for this leg; only `frame` messages matter here."""
@@ -105,7 +114,8 @@ class Receiver:
         except (TypeError, ValueError) as exc:
             log.warning("[%s] bad frame message: %s", self.call_id, exc)
             return
-        self._take(frame)
+        if (opened := self._open(frame)) is not None:
+            self._take(opened)
 
     async def handle_binary(self, data: bytes) -> None:
         """Take one binary frame of this leg; `seq` and `t_send_ms` are restored to full values."""
@@ -118,7 +128,31 @@ class Receiver:
             return
         seq = binframes.restore_seq(self._seq_top, bin_frame.seq)
         t_send = binframes.nearest(rc.epoch_ms(), bin_frame.t_send_ms, binframes.TIME_BITS)
-        self._take(Frame(seq, bin_frame.kind, bin_frame.tier, t_send, bin_frame.payload))
+        frame = Frame(seq, bin_frame.kind, bin_frame.tier, t_send, bin_frame.payload)
+        if (opened := self._open(frame)) is not None:
+            self._take(opened)
+
+    def _open(self, frame: Frame) -> Frame | None:
+        """The frame with its payload opened, or None (counted, logged without content)."""
+        if self._seal is None:
+            return frame
+        try:
+            payload = self._seal.open(frame.seq, frame.payload, tier=frame.tier, kind=frame.kind)
+        except SealError:
+            self.unopened += 1
+            if self.unopened == 1 or self.unopened % UNOPENED_LOG_EVERY == 0:
+                log.warning(
+                    "[%s] %d sealed frames did not open (last: seq %d, tier %d, %s, %d B); "
+                    "is KADEM_GATEWAY_KEY the same on both gateways?",
+                    self.call_id,
+                    self.unopened,
+                    frame.seq,
+                    frame.tier,
+                    frame.kind,
+                    len(frame.payload),
+                )
+            return None
+        return replace(frame, payload=payload)
 
     def _take(self, frame: Frame) -> None:
         top = self._seq_top  # JSON and binary frames may mix (4.3)

@@ -1,5 +1,190 @@
 # Demo: sahne sırası ve komutlar
 
+Sunumun ana demosu geçit demosudur: iki sıradan telefon santral üzerinden konuşur, aradaki dar hattı Kadem geçit
+çifti taşır (`.ai/plan-gateway.md`, sözleşme bölüm 8). Eski uygulama demosu (arayan sayfası, 112 merkezi) bozulmadan
+en altta, "Yedek uygulama demosu" başlığı altında durur.
+
+Bu belgede adres, dahili numarası ve parola yoktur: `<sunucu>`, `<dahili-a>`, `<dahili-b>` yer tutucudur. Santralin
+kurulumu, tüneller ve arıza tablosu `docs/gateway.md`'de, relay sunucusu `docs/server.md`'de; burada yalnız bölüm
+numarasıyla anılır.
+
+## Geçit demosu
+
+### Kim nerede
+
+| Makine | Pencere | Komut | Tarayıcı |
+|---|---|---|---|
+| Sunucu | — | relay servisi (`docs/server.md` 2) ve Asterisk (`docs/gateway.md` 1) | — |
+| Mac (geçit A) | 1 | relay + AudioSocket tüneli (`docs/gateway.md` 3, macOS komutu) | — |
+| Mac | 2 | `uv run python -m kadem.gateway --name a --peer-to b` | `http://127.0.0.1:8800/dashboard` (ölçüm paneli) |
+| Mac | 3 | Sahne 1: `uv run python scripts/stage_link.py --manual` | `http://127.0.0.1:8800` (relay denetimi) |
+| Windows (geçit B) | 1 | relay + AudioSocket tüneli (`docs/gateway.md` 3, Windows komutu) | — |
+| Windows | 2 | `uv run python -m kadem.gateway --name b --peer-to a` | `http://127.0.0.1:8800/dashboard` |
+| Windows | 3 | Sahne 2: `uv run python -m kadem.loadgen --to gw-b --link a-b --kadem on` | — |
+| Telefon 1 | — | `<dahili-a>`'yı arar (geçit A, `call` yolu) | — |
+| Telefon 2 | — | `<dahili-b>`'yi arar (geçit B, `meet` yolu, karşı tarafı bekler) | — |
+
+Relay'de iki link vardır: `a-b` (geçit A'nın gönderdiği yön) ve `b-a` (geçit B'nin). Her yön kendi darboğazı, kendi
+kabulü ve kendi kademesidir (sözleşme 8.1); geçitler bağlanınca linkler varsayılanla (64 kbps) oluşur.
+
+Bayraklar (`--help`): geçit `--name`, `--peer-to`, `--mode {call,meet}`, `--ext`, `--dial`, `--kadem/--no-kadem`,
+`--audio-port`, `--relay`, `--mimi-streams`, `--no-warm`. Adı alfabede önce gelen geçit `call`, öbürü `meet` yolunu
+kullanır; dahililer öntanımlı olarak geçit adlarıdır (`a`, `b`). Santraldeki dahili adı farklıysa `--ext` ve
+`--dial` ile verin (`docs/gateway.md` 5, "No such extension"). Relay adresi `KADEM_RELAY_URL` (tünelle öntanımlı
+`ws://127.0.0.1:8800`), AudioSocket portu `KADEM_GATEWAY_AUDIO_PORT` ya da `--audio-port` (öntanımlı 9092; iki
+makinede de 9092, Windows tüneli sunucuda 9093'e bağlar).
+
+Henüz `main`'de olmayan ve sahneyi etkileyen işler:
+- #124 ölçüm paneli (`/dashboard`, G9). Birleşene kadar relay'de bu sayfa yoktur; yön başına kademe ve hız için
+  relay denetim sayfası (`http://127.0.0.1:8800`) kullanılır.
+- G11 mühür: `KADEM_GATEWAY_KEY` geçit sürecine bağlandığında iki geçitte de aynı değer ayarlanır (değer repoya ve
+  sohbete yazılmaz); yalnız birinde varsa karşı taraf hiçbir kareyi açamaz (sözleşme 8.4, "Seal").
+
+### Prova öncesi kontrol listesi
+
+1. **Kod.** İki makinede `git pull` ile `main`, `uv sync --extra models --extra mac` (Windows'ta `--extra cuda`);
+   modeller önbellekte değilse `uv run python scripts/fetch_models.py` (internet ister, sahnede yapılmaz).
+2. **Relay.** Sunucuda `main` güncel ve servis yeni başlatılmış (`docs/server.md` 5 ve 6): `a-b` ve `b-a` varsayılana
+   döner, önceki provadan kalan kayıp ya da gecikme kalmaz.
+3. **Santral.** Asterisk iki dahiliyle kayıtlı, yankı testi geçti (`docs/gateway.md` 1 "Başlat ve doğrula", 2).
+4. **Tüneller.** İki makinede tünel penceresi açık; `curl -s http://127.0.0.1:8800/api/links` JSON döner (PowerShell'de
+   `curl.exe`), sunucuda `ss -ltn | grep -E '9092|9093'` iki satır gösterir (`docs/gateway.md` 3).
+5. **Geçitler ısınmış.** Geçit açılışta Whisper, Mimi, Opus ve Piper'ı yükler; günlükte sırayla
+   `gw-a: models warm in ... s`, `gw-a: phones on 127.0.0.1:9092`, `gw-a: on the relay, link a-b` görünmeli (B için
+   `gw-b`, `b-a`). Kuru koşuda iki geçit aynı Mac'te ~3,5 dakikada ısındı; geçitleri sahneden en az 5 dakika önce
+   açın. `Mimi not warmed` uyarısı kademe 2'nin atlanacağını, `Piper not warmed` kademe 3 yazısının okunmayacağını
+   söyler.
+6. **Saat.** Mac'te `sntp time.apple.com`, sunucuda `timedatectl` (`docs/server.md` 7); fark gecikme ölçümüne eklenir.
+7. **Ses.** Telefonların sesi salona verilecekse hoparlör bağlantısı; panel projektörde 1920x1080.
+8. **Ölçüm tablosu hazır.** Sahne 3'ün tablosu sahneden önce üretilir (aşağıda).
+
+### Başlatma sırası
+
+1. Sunucu: relay ve Asterisk servis olarak koşar (`docs/server.md` 2, `docs/gateway.md` 1).
+2. Mac ve Windows: tünel (`docs/gateway.md` 3).
+3. Windows: `uv run python -m kadem.gateway --name b --peer-to a`.
+4. Mac: `uv run python -m kadem.gateway --name a --peer-to b`.
+5. İki makinede tarayıcıda `http://127.0.0.1:8800/dashboard`; Mac'te ayrıca relay denetim sayfası.
+6. Kontrol listesinin 5. maddesi: iki geçit de "on the relay" yazdı.
+7. Telefon 2 `<dahili-b>`'yi arar (geçit B hafif bir çalma sesiyle bekletir, en çok 60 sn), sonra telefon 1
+   `<dahili-a>`'yı arar. Sıra ters de olabilir (sözleşme 8.3). Günlükte iki tarafta `dialling ...` ve
+   `playing ...` satırları çiftin kurulduğunu gösterir; iki yön kademe 1'de başlar.
+
+### Sahne 1: iki yönlü görüşme, hat daralıyor, kopmuyor
+
+Ekranda ölçüm paneli. Telefonlar konuşurken Mac'in 3. penceresinde:
+
+```sh
+uv run python scripts/stage_link.py --manual
+```
+
+Öntanımlı çizelge iki linki (`a-b,b-a`) birlikte sürer: 64 → 3 → 0,6 → 3 → 64 kbps, her adımda kayıp %0 ve gecikme
+80 ms. `--manual` ile her adım Enter'a basılana kadar sürer; konuşmanın akışına göre ilerleyin. `--manual`
+olmadan adım başına 20 sn. Adımları önceden görmek için `--dry-run` (hiçbir şey göndermez). Kendi çizelgeniz için
+`--steps saniye:kbps[:kayıp[:gecikme_ms]],...` ya da `--schedule dosya.json`; kayıp ve gecikmeyi her adımda yazın,
+yazılmayan alan relay'de önceki değerinde kalır.
+
+| Adım | Linkler | Beklenen (kuru koşu, iki geçit tek Mac'te, sahte telefonlar) |
+|---|---|---|
+| 1 | 64 kbps | İki yön kademe 1 (Opus), kayıp yok, gecikme ~86 ms |
+| 2 | 3 kbps | Birkaç saniye kayıp ve kuyruk (gecikme 450-560 ms), sonra kademe 2 (Mimi) |
+| 3 | 0,6 kbps | Kademe 3: ses gitmez, her konuşma bir yazı paketi olur, karşı geçit Piper ile okur |
+| 4 | 3 kbps | Sessizlikte yukarı deneme, kabul edilince kademe 2 |
+| 5 | 64 kbps | Kademe 1'e döner, gecikme ~86 ms |
+
+Kuru koşuda `b-a` yönü tam 1 → 2 → 3 → 2 → 1 merdivenini yaptı. `a-b` yönü 3 kbps'te 1'den doğrudan 3'e indi ve
+64 kbps'e dönünce ~9 sn sonra ancak 2'ye çıkabildi (yukarı çıkış yalnız sessizlikte denenir ve kabul gerektirir,
+sözleşme 8.4). İlk provada iki ayrı makinede yeniden ölçün; yukarı çıkış yavaşsa 5. adımda konuşmaya ara verin.
+
+Sahne bitince telefonları kapatın; iki geçit de çiftin bittiğini (`pair ... over`) yazar. Linkleri 64 kbps'e geri alın.
+
+### Sahne 2: aynı hatta kaç görüşme sığar
+
+Ekranda ölçüm paneli, `a-b` sütunu: "bu hatta kaç arama sığar" G.711 / AMR / Kadem. Sahne 1'in çifti kapandıktan
+sonra, hazırlık:
+
+```sh
+curl -s -X PUT http://127.0.0.1:8800/api/links/a-b -H 'Content-Type: application/json' -d '{"link_kbps":32,"loss_pct":0,"latency_ms":80}'
+```
+
+(PowerShell: `Invoke-RestMethod -Method Put -ContentType "application/json" -Body '{"link_kbps":32,"loss_pct":0,"latency_ms":80}' http://127.0.0.1:8800/api/links/a-b`.)
+Yük üreticinin senaryo sesleri yoksa önce `uv run python scripts/make_placeholder_audio.py`.
+
+Sonra sırayla (her biri ~35 sn, sonunda özet basar):
+
+```sh
+uv run python -m kadem.loadgen --to gw-b --link a-b --kadem off
+uv run python -m kadem.loadgen --to gw-b --link a-b --kadem on
+```
+
+Yük üretici aramaları `live:false` gönderir; geçit B onları sayar ve yutar, hiçbir telefona bağlamaz (sözleşme 7,
+8.3). Kuru koşuda (32 kbps, yer tutucu seslerle) ölçülen:
+
+| | Kadem kapalı | Kadem açık |
+|---|---|---|
+| Arayan | 40 | 40 |
+| Ulaşan | 4 | 40 |
+| Meşgul duyan deneme / vazgeçen | 216 / 36 | 0 / 0 |
+| Kademe dağılımı | 1: 4 | 1: 4, 2: 4, 3: 32 |
+| Kare (ulaştı / düştü) | — | 636 / 0 |
+
+Relay'in `a-b` için hesapladığı sığan arama (`fits`, sözleşme 4.4) 32 kbps'te: G.711 0, AMR 2, G.729 4, kademe 1 4,
+kademe 2 26, kademe 3 ~290 (kademe 3 tahmindir: ölçülen ortalama hız, ilk 10 sn'de 0,11 kbps). Panel bu sayıları
+gösterir. Kadem açık taraftaki 68 meşgul sinyali kademe düşürmedir, hiçbir arayan meşgul duymaz.
+
+Sahne bitince `a-b`'yi 64 kbps'e geri alın.
+
+### Sahne 3: telefon sesinde kademe başına bayt ve WER (önceden)
+
+Tablo sahnede üretilmez (iki sesle 40 kayıt dakikalar sürer). Mac'te önceden:
+
+```sh
+uv run python -m kadem.eval --telephone        # yalnız bazı sesler için --voices a,b; çıktı yolu --out
+```
+
+Her kayıt 8 kHz'e iner ve G.711 gidiş-dönüşünden geçer, sonra her kademeden; çıktı `out/eval.md` (git'e girmez).
+Kayıtlar `recordings/eval/<ses>/<id>.wav`; kayıt yoksa `--synth` Piper yer tutucularını üretir. Sentetik sesle (2
+Piper sesi × 20 cümle, #102) ölçülen:
+
+| Kademe | Bayt / 10 sn | Hat üstü bayt / 10 sn | kbps | WER |
+|---|---|---|---|---|
+| kaynak: G.711 8 kHz | 80 000 | — | 64,00 | %8,5 |
+| 1 Opus 6 kbps | 7 765 | 31 587 | 6,21 | %14,6 |
+| 2 Mimi 8 codebook | 1 452 | 5 921 | 1,16 | %22,8 |
+| 3 Anlam paketi | 138 | 430 | 0,11 | %8,5 |
+
+Bu sayılar sentetik sestir; sahnede öyle söylenir. Kendi kayıtlarımız gelince aynı komutla yeniden üretin, sunumdaki
+sayılar oradan gelir. Hat üstü bayt JSON + base64 `frame` mesajıdır (WebSocket, TCP, IP başlıkları hariç).
+
+### Yedek: santralsiz iki sahte telefon
+
+Santral, AudioSocket tüneli ya da sunucu yetişmezse telefonların yerini `scripts/fake_phone.py dial` tutar: Asterisk
+gibi geçide bağlanır, WAV'ı gerçek zamanlı söyler, geçidin cevabını bir WAV'a yazar (`docs/gateway.md` 4). Geçitler
+ve relay aynı kalır; Sahne 1-2 panelde aynen görünür, yalnız telefon sesi salonda canlı duyulmaz (çıktı WAV'ları
+sonra çalınabilir).
+
+Her makinede kendi geçidine, önce B (bekleyen taraf), sonra A:
+
+```sh
+uv run python scripts/fake_phone.py dial <b-girdi.wav> <b-cikti.wav> --port 9092    # Windows, geçit B
+uv run python scripts/fake_phone.py dial <a-girdi.wav> <a-cikti.wav> --port 9092    # Mac, geçit A
+```
+
+İki geçit tek makinedeyse ikincisine `--audio-port 9093` verin ve onun sahte telefonu `--port 9093` ile arasın.
+Girdi WAV'ı herhangi bir örnekleme hızında olabilir (8 kHz'e çevrilir); Sahne 1 çizelgesine yetmesi için en az
+~70 sn konuşma. Kayıtlar `recordings/` altında durur, git'e girmez.
+
+### Sorun çıkarsa
+
+- **Geçit "relay connection lost".** Geçit relay'e kendisi yeniden bağlanır (kuru koşuda ~4 sn); çift biter,
+  telefonlar yeniden arar.
+- **Telefon geçide ulaşmıyor.** Tünel kapalı ya da port yanlış: `docs/gateway.md` 5 (AudioSocket satırları).
+- **Kademe 2 yüklenmedi** (`Mimi not warmed`). Geçit kademe 1'den 3'e iner; sahne yine akar.
+- **Santral yok.** Yukarıdaki iki sahte telefon yedeği.
+- **Geçit demosu hiç ayağa kalkmıyor.** Yedek videoya, sonra aşağıdaki yedek uygulama demosuna geçin.
+
+## Yedek uygulama demosu
+
 Sahnede hangi makinede hangi komutun hangi sırayla koşacağı, tarayıcıda hangi sayfanın açık olacağı ve
 kaydırıcıların hangi değere çekileceği. Relay'in sunucuda kurulumu ve tünel ayrıntıları `docs/server.md`'de;
 burada yalnız bölüm numarasıyla anılır. Sunucu adresi bu belgede yoktur, `<sunucu>` yazılır.
@@ -14,7 +199,7 @@ Henüz `main`'de olmayan ve sahneyi etkileyen işler:
 - #43 Windows'ta Piper, faster-whisper ve Mimi (CUDA). Birleşene kadar Windows'taki Kadem açık yük üretici
   Mimi'yi yükleyemezse kademe 2'yi atlar (1, sonra 3).
 
-## Kim nerede
+### Kim nerede
 
 | Makine | Pencere | Komut | Tarayıcı |
 |---|---|---|---|
@@ -30,7 +215,7 @@ Henüz `main`'de olmayan ve sahneyi etkileyen işler:
 Relay'de üç link vardır: `main` canlı arama (Sahne 1), `kapali` ve `acik` 40 arayanın iki yarısı (Sahne 2). Hepsi
 aynı relay'de ama birbirinden bağımsız darboğazlardır.
 
-## Prova öncesi kontrol listesi
+### Prova öncesi kontrol listesi
 
 Her provadan ve sunumdan önce, yukarıdan aşağı:
 
@@ -61,7 +246,7 @@ Her provadan ve sunumdan önce, yukarıdan aşağı:
    Windows'ta ses çıkışı salon hoparlörüne bağlı.
 10. **Ölçüm tablosu hazır.** Sahne 3'ün tablosu sahneden önce üretilir (aşağıda).
 
-## Başlatma sırası
+### Başlatma sırası
 
 1. Sunucu: relay servis olarak zaten koşar (`docs/server.md` 2, doğrulama aynı bölümde).
 2. Mac ve Windows: tünel (`docs/server.md` 3). `KADEM_RELAY_URL` varsayılanında kalır (`docs/server.md` 4).
@@ -70,7 +255,7 @@ Her provadan ve sunumdan önce, yukarıdan aşağı:
    `http://127.0.0.1:8800` (relay denetimi, link `main` seçili).
 5. Kontrol listesinin 5. ve 7. maddeleri: merkez `112` olarak bağlı, deneme araması kademe 2'ye inip çıktı.
 
-## Sahne 1: kopmuyor (Mac, link `main`)
+### Sahne 1: kopmuyor (Mac, link `main`)
 
 Ekranda arayan sayfası ve relay denetim sayfası yan yana. Kaydırıcıyı **konuşurken** çekin: edge hattı yalnız
 gönderdiği karelerin ack'lerinden ölçer, sessizken ölçüm yoktur.
@@ -111,7 +296,7 @@ bağlanır (edge meşgul alınca aynı aramayı bir alt kademeden yeniden ister)
 
 Sahne bitince `main`'i 64 kbps'e geri alın.
 
-## Sahne 2: tıkalı hatta herkes geçiyor (Windows, linkler `kapali` ve `acik`)
+### Sahne 2: tıkalı hatta herkes geçiyor (Windows, linkler `kapali` ve `acik`)
 
 Ekranda merkez paneli. Hazırlık (sahneden önce, sırayla):
 
@@ -148,7 +333,7 @@ ilk provada bu tabloyla karşılaştırın.
 Canlı aramanın da olaylardan birine katılması için Mac'te edge'i o olayın koordinatıyla başlatın
 (`KADEM_CALLER_LAT`, `KADEM_CALLER_LON`, `README.md`).
 
-## Sahne 3: anlam kaybolmuyor (Mac, önceden)
+### Sahne 3: anlam kaybolmuyor (Mac, önceden)
 
 Tablo sahnede üretilmez: iki sesle 40 kayıt Mac'te ~6 dakika sürer. Kayıtlar `recordings/eval/<ses>/<id>.wav` (kimlikler
 `data/eval/sentences.json`'da, ses başına bir klasör); kayıt yoksa Piper yer tutucularını kendisi üretir.
@@ -169,7 +354,7 @@ sunuma taşınır. Yer tutucu seslerle (Piper, iki hız, 20'şer cümle) ölçü
 
 Kendi seslerimizle kaydedince tabloyu yeniden üretin; sunumdaki sayılar gerçek kayıtlardan gelir.
 
-## Sorun çıkarsa
+### Sorun çıkarsa
 
 - **Tünel düştü.** Tünel penceresinde komutu yeniden çalıştırın. Merkez relay'e kendisi yeniden bağlanır; arayan
   sayfasını yenileyin ("aktarıcı yok" yazıyorsa).

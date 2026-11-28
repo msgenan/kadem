@@ -118,6 +118,7 @@ class Clip:
     payload_bytes: int  # sum of `len(payload)` of every frame the tier sent
     seconds: float  # duration of the speech that was encoded
     wire_bytes: int = 0  # the same frames as relay `frame` JSON messages; 0 = not sent to the relay
+    wire_bin_bytes: int = 0  # the same frames as binary frames (4.3, gateways); 0 = not measured
 
 
 @dataclass(frozen=True)
@@ -129,6 +130,7 @@ class TierRow:
     wer: float
     wer_by_voice: dict[str, float]
     wire_bytes_10s: float = 0.0  # 0 = the tier does not go through the relay
+    wire_bin_bytes_10s: float = 0.0  # binary frames; 0 = not measured
 
 
 def tier_row(tier: int, name: str, clips: list[Clip]) -> TierRow:
@@ -148,6 +150,7 @@ def tier_row(tier: int, name: str, clips: list[Clip]) -> TierRow:
             for v in voices
         },
         wire_bytes_10s=wire_10s,
+        wire_bin_bytes_10s=bytes_per_10s(sum(c.wire_bin_bytes for c in clips), seconds),
     )
 
 
@@ -164,13 +167,17 @@ def render_markdown(
 ) -> str:
     """The table for `out/eval.md`: one row per tier, the deck numbers, then every sentence.
 
-    With wire bytes measured, a column shows the relay `frame` messages as sent (JSON, base64).
+    With wire bytes measured, a column shows the relay `frame` messages as sent (JSON, base64);
+    with binary frames measured too (the gateways, 4.3), their column sits next to it.
     `telephone`: the source is 8 kHz G.711 phone audio instead of the clean 24 kHz recording.
     """
     voices = sorted({v for r in rows for v in r.wer_by_voice})
     wire = any(r.wire_bytes_10s for r in rows)
+    wire_bin = wire and any(r.wire_bin_bytes_10s for r in rows)
     head = ["Kademe", "Ne gider", "Bayt / 10 sn", "kbps", "WER", *[f"WER {v}" for v in voices]]
-    if wire:
+    if wire_bin:
+        head[3:3] = ["Hat üstü JSON bayt / 10 sn", "Hat üstü ikili bayt / 10 sn"]
+    elif wire:
         head[3:3] = ["Hat üstü bayt / 10 sn"]
     lines = [
         "# Kademe başına bayt ve kelime hata oranı",
@@ -185,6 +192,8 @@ def render_markdown(
         cells = [tier, r.name, _num(r.bytes_10s), _num(r.kbps, 2), _pct(r.wer)]
         if wire:
             cells[3:3] = [_num(r.wire_bytes_10s) if r.wire_bytes_10s else "-"]
+        if wire_bin:
+            cells[4:4] = [_num(r.wire_bin_bytes_10s) if r.wire_bin_bytes_10s else "-"]
         cells += [_pct(r.wer_by_voice[v]) for v in voices]
         lines.append("| " + " | ".join(cells) + " |")
 
@@ -216,6 +225,13 @@ def render_markdown(
                 "- Hat üstü (röleye giden JSON mesajı, base64 dahil): 10 saniyede kademe 1 "
                 f"{_num(t1.wire_bytes_10s)}, kademe 2 {_num(t2.wire_bytes_10s)}, kademe 3 "
                 f"{_num(t3.wire_bytes_10s)} bayt; düşük kademede başlık yükten pahalı."
+            )
+        if wire_bin:
+            lines.append(
+                "- Hat üstü ikili çerçeve (geçitler, 9 bayt başlık + yük): 10 saniyede kademe 1 "
+                f"{_num(t1.wire_bin_bytes_10s)}, kademe 2 {_num(t2.wire_bin_bytes_10s)}, kademe 3 "
+                f"{_num(t3.wire_bin_bytes_10s)} bayt (kademe 1'de JSON'dan "
+                f"{_num(t1.wire_bytes_10s / t1.wire_bin_bytes_10s, 1)} kat az)."
             )
 
     lines += ["", "## Cümle cümle", ""]

@@ -53,18 +53,30 @@ paralel başlar. Santral yetişmezse: iki sahte telefon + panel. Geçit yetişme
 5. **03:00-07:00 · nöbetli uyku**: yalnız risksiz iş (test, README, ölçüm tekrarı).
 6. **07:00-09:00 · N4 prova**: iki tam prova; yedek video (geçit demosu + uygulama demosu); sayılar sunuma.
    **09:00 özellik kapanır**, 12:30 kod donar, 13:45 sahne kontrolü, 14:00 sunum.
+7. **Sunumdan sonra · kapatma** (`docs/gateway.md` bölüm 6): önce `fw.sh down` (`iptables` kuralları geri),
+   Asterisk durur ve `disable`; üretilen `pjsip.conf` / `pjsip_wizard.conf` ve `/etc/kadem` (`kadem.env`, betikler)
+   silinir; görevliler dahilileri ve dışarı arama iznini geri alır.
 
 ## Sahip kararları (28 Kas 19:40)
 - K1 telefon bacağı: **Asterisk sunucuda** (Ubuntu paketi, AudioSocket); santrale SIP ile iki dahili olarak kaydolur,
   ses `ssh -R` ile dizüstülerdeki geçitlere gider. Sunucuda SIP ve küçük bir RTP aralığı açılır, **yalnız santralin
-  IP'sine** (erişim listesi); dışarı arama kapalı, dahili şifreleri güçlü. JsSIP yolu yedek.
-- K2 ikinci telefon: **ikisi de arar**, geçit iki aramayı eşleştirir; dış arama yok.
+  IP'sine** (erişim listesi); dışarı arama yalnız iki sabit numaraya (K2, 22:10), dahili şifreleri güçlü.
+  JsSIP yolu yedek.
+- K2 iki telefon (28 Kas 22:10'da değişti): **sistem arar**. Sunucudaki Asterisk santraldeki 201 / 202
+  dahilileri üzerinden önce sahibi (bacak A, 9092), sonra Salih'i (bacak B, 9093) dışarı arar; geçit eşleştirmesi
+  aynı (A `call`, B `meet`). Akış: `docs/gateway.md` bölüm 7. Eski hâli: "ikisi de arar, dış arama yok".
+  Sunucuda `scripts/pbx/` betikleriyle kurulur: `render.sh` yapılandırmayı üretir (sihirbazlar `pjsip_wizard.conf`'ta,
+  `qualify` kapalı), `call.sh pair` A'yı arar, A açınca B'yi arar; `call.sh echo-a/echo-b` yankı testi; `fw.sh
+  up/down/show` güvenlik duvarı. Değerler (santral adresi, dahili, parola, numara) yalnız sunucuda
+  `/etc/kadem/kadem.env` (root, `600`), sahip girer. Asterisk 20.6 kuruldu, iki dahili `Registered` (28 Kas).
 - K3 kademe 1-2 sesi: **yalnız konuşurken** (VAD), karşıda hafif arka plan sesi.
 - K4 kartlar: **lider + yönetici yeniden açılır**, yazar ve testçiler Opus (akşam kararıyla güncellendi); Salih G13 ve G9.
 
 ## Sahip kararları (28 Kas, akşam)
 - Geçit B Salih'in Windows'u. G9 panel Salih'te.
 - 112 yeni demodan ve geçit kodundan çıktı (19:56); merkez/112 paneli ve olay özeti yalnız yedek uygulama demosunda.
+- K2 (22:10): ortak DID başka bir ekibin sesli asistanına gidiyor ve o kurala dokunulmaz; telefonlara dışarı
+  aramayla ulaşılır (#139). Numaralar yalnız sunucuda; dahililerin dışarı arama izni ve bakiye görevlilere sorulur.
 - Kota: kritik yol (G6, G7, G8) ve görsel iş Opus; testçiler ve mekanik işler Sonnet; aynı anda en çok 3 kart.
 
 ## Sahne planı
@@ -73,7 +85,7 @@ paralel başlar. Santral yetişmezse: iki sahte telefon + panel. Geçit yetişme
 3. **Ölçüm tablosu**: 8 kHz, bayt + WER (G12, #83).
 
 ## Riskler
-- Santral ortak: dahili, SIP bilgisi, dış aramanın dahiliye ulaşması görevlilere bağlı.
+- Santral ortak: dahili, SIP bilgisi, dahililerin dışarı arama izni (`callpermission`) ve bakiye görevlilere bağlı.
 - 8 kHz telefon sesi Whisper ve Mimi kalitesini düşürür: ölçmeden sayı söylenmez (G12).
 - Kademe 3 sırayla konuşma gibi çalışır (1,5-2,5 sn); yankı kapısı şart.
 - 2 kbps altında başlıklar sesten pahalı: hat üstü gerçek bayt gösterilir, toplama (trunk) üretim hikâyesi.

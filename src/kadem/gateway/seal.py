@@ -15,12 +15,14 @@ or AnlamPacket bytes) is sealed by the sending gateway and opened by the receivi
   a frame moved to another leg, tier or kind fails to open.
 - **Overhead.** A sealed payload is the plaintext length plus the 16-byte Poly1305 tag.
 
-`LegSeal` is one leg's seal; the sender seals with it and the receiver opens with a `LegSeal`
-for the same `call_id`. Wiring it into the sender and receiver legs is a separate change.
+`LegSeal` is one leg's seal; the sender leg seals with it and the receiver leg opens with a
+`LegSeal` for the same `call_id` (both take the master key as `seal_key`). The gateway process
+reads the key once at start with `startup_key`.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Mapping
 
@@ -35,6 +37,8 @@ TAG_BYTES = 16  # added to every sealed payload
 DIRECTIONS = {"a-b": 1, "b-a": 2}
 _MAX_SEQ = 2**64 - 1
 _KDF_INFO = b"kadem-gateway-seal-v1|"
+
+log = logging.getLogger(__name__)
 
 
 class SealError(Exception):
@@ -55,6 +59,14 @@ def master_key_from_env(env: Mapping[str, str] | None = None) -> bytes | None:
         raise ValueError(f"{KEY_ENV} must be {KEY_BYTES * 2} hex characters") from None
     if len(key) != KEY_BYTES:
         raise ValueError(f"{KEY_ENV} must be {KEY_BYTES * 2} hex characters")
+    return key
+
+
+def startup_key(env: Mapping[str, str] | None = None) -> bytes | None:
+    """The master key for a gateway process at start; when unset, one warning and no sealing."""
+    key = master_key_from_env(env)
+    if key is None:
+        log.warning("%s is not set: frames cross the relay unsealed", KEY_ENV)
     return key
 
 

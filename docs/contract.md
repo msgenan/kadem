@@ -27,8 +27,10 @@ The gateway reads `KADEM_GATEWAY_AUDIO_PORT` (AudioSocket TCP, default `9092`) a
 HTTP, default `8600`); a second gateway on the same machine uses `9093` / `8601`. Both listen on `127.0.0.1` only.
 The PBX runs on the team server and the gateways on the laptops, so each laptop opens a reverse tunnel
 (`ssh -R 9092:127.0.0.1:9092`) and the PBX reaches its gateway at the server's `127.0.0.1`. SIP and RTP on the
-server are open to the PBX peer's address only (firewall allow list), outbound calls are disabled and the
-extension passwords are strong; none of these addresses or passwords go into the repo.
+server are open to the PBX peer's address only (firewall allow list) and the extension passwords are strong.
+Outbound calls start only from the server's Asterisk (`call.sh`, run by `root`), on extensions 201 (`gw-a`) and 202
+(`gw-b`), and only to the two numbers in `/etc/kadem/kadem.env`; inbound calls are disabled and no call from the
+PBX can start an outbound one. None of these addresses, numbers or passwords go into the repo.
 
 ## 2. Audio format
 
@@ -60,6 +62,8 @@ the narrow link, with the same rules.
 
 Bandwidth accounting everywhere counts **payload bytes only** (`len(payload)`), plus the relay's configurable
 `overhead_bytes` per frame (default 0). The deck numbers are codec data rates; we say so on stage.
+A gateway frame sealed under 8.4 counts its 16-byte tag as payload: `len(payload)` is the sealed length on the
+wire, in the relay's accounting and in the gateways' own metrics alike.
 
 ## 4. Relay protocol
 
@@ -361,14 +365,16 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
 ### 8.3 Pairs: a bidirectional call is two legs
 - A **pair** is one phone conversation. It is two one-way relay calls (**legs**), each placed by the gateway that
   encodes it: `gw-a` places the `a-b` leg, `gw-b` places the `b-a` leg.
-- `call_request` optional fields (4.2): `pair` (str, the pair id, e.g. `a-153402`), `dir` (`"a-b"` | `"b-a"`,
+- `call_request` optional fields (4.2): `pair` (str, the pair id, e.g. `a-153402-7f3c9a1e`: gateway name, local time, random suffix), `dir` (`"a-b"` | `"b-a"`,
   equal to the sender's link), `dial` (str, the target extension at the far
-  gateway; first leg only). Leg `call_id` = `<pair>-<dir>` (e.g. `a-153402-a-b`). A step-down re-request after
+  gateway; first leg only). Leg `call_id` = `<pair>-<dir>` (e.g. `a-153402-7f3c9a1e-a-b`). A step-down re-request after
   `call_busy` keeps the `call_id`, like the edge.
-- **Meet-me** (both phones dial, the gateways pair them). Each gateway has a route per local extension:
-  - `call` (gateway A, extension A): when phone 1 reaches it, A sends `call_request`
+- **Dial-out** (the server's Asterisk calls both phones, the gateways pair them; `docs/gateway.md` section 7).
+  Asterisk calls phone A first; when A answers, its leg goes to gateway A (`call`). Then Asterisk calls phone B;
+  when B answers, its leg goes to gateway B (`meet`). Each gateway has a route per local extension:
+  - `call` (gateway A, extension A): when phone 1's leg reaches it, A sends `call_request`
     (`to:"gw-b"`, `pair`, `dir:"a-b"`, `dial:<extension B>`).
-  - `meet` (gateway B, extension B): phone 2 dials in and waits (B plays a soft ringback). On `call_incoming` with
+  - `meet` (gateway B, extension B): phone 2's leg arrives and waits (B plays a soft ringback). On `call_incoming` with
     `dial` = that extension, B joins the waiting phone leg to the pair and sends the reverse `call_request`
     (`to:"gw-a"`, same `pair`, `dir:"b-a"`, same `kadem` and `live`, no `dial`).
   - Either order works: B keeps a waiting phone leg for up to 60 s and an incoming leg with no phone for up to
@@ -403,3 +409,12 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   utterance into the phone leg, paced by its prosody.
 - **Echo gate**: while a gateway plays TTS into a phone leg (and for a short tail after), it does not cut or
   transcribe utterances from that leg, so the far side's text is not sent back.
+- **Seal** (G11, #113): with `KADEM_GATEWAY_KEY` (32 bytes as 64 hex characters, never in the repo or a log) set
+  on both gateways, every frame payload of a pair is sealed with ChaCha20-Poly1305 by the sending gateway and
+  opened by the receiving one (`kadem.gateway.seal`). The pair key is HKDF-SHA256 of the master key with info
+  `kadem-gateway-seal-v1|<pair>`; the 12-byte nonce is the direction byte (`a-b` = 1, `b-a` = 2), three zero
+  bytes and the full `seq` as u64 big-endian, and is not sent; the associated data is `<call_id>|<tier>|<kind>`.
+  A sealed payload is the plaintext plus a 16-byte tag (section 3). A frame that does not open is dropped and
+  played like a lost one. Without the key a gateway sends and expects plain payloads and warns once at start;
+  both gateways must agree. The relay, the frame message and the binary frame (4.3) are unchanged: only the
+  payload bytes differ. No replay protection beyond the receiver's `seq` order.

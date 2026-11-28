@@ -318,6 +318,15 @@ def frames(relay: FakeRelay, kind: str) -> list[dict]:
     return [f for f in relay.of_type("frame") if f["kind"] == kind]
 
 
+async def until_utterances(page: Browser, relay: FakeRelay, n: int) -> None:
+    """Wait until the page counts n utterances and the relay has read them too.
+
+    The edge counts a frame once it is written to the socket, so the page can be ahead of the
+    fake relay; the socket keeps order, so every frame sent before the utterance is in by then.
+    """
+    await until(lambda: page.last["utterances"] == n and len(frames(relay, "utterance")) == n)
+
+
 # --- pure packet builders --------------------------------------------------------------------
 
 
@@ -369,14 +378,20 @@ async def test_tier3_call_sends_intro_and_utterance_but_no_audio(relay: FakeRela
     await edge.handle_text({"type": "tier", "tier": 3})
     assert page.last["pick"] == 3
     await edge.handle_text({"type": "call", "kadem": True})
-    await until(lambda: page.last["last_kind"] == "intro")
+    await until(
+        lambda: (
+            page.last["last_kind"] == "intro"
+            and relay.of_type("call_request")
+            and frames(relay, "intro")
+        )
+    )
     (req,) = relay.of_type("call_request")
     assert req["tier"] == 3 and req["kadem"] is True
     (intro,) = frames(relay, "intro")
     assert intro["tier"] == 3 and anlam.decode(rc.frame_payload(intro)).location == HERE
 
     await speak(edge)
-    await until(lambda: page.last["utterances"] == 1)
+    await until_utterances(page, relay, 1)
     assert not frames(relay, "audio")  # tier 3: the phone sends no audio at all
     (utt,) = frames(relay, "utterance")
     payload = rc.frame_payload(utt)
@@ -393,7 +408,7 @@ async def test_tier1_kadem_on_sends_text_beside_the_audio(relay: FakeRelay) -> N
     await edge.handle_text({"type": "call", "kadem": True})
     await until(lambda: page.last["last_kind"] == "intro")
     await speak(edge)
-    await until(lambda: page.last["utterances"] == 1)
+    await until_utterances(page, relay, 1)
     assert frames(relay, "audio") and all(f["tier"] == 1 for f in frames(relay, "audio"))
     assert frames(relay, "utterance")[0]["seq"] > frames(relay, "audio")[-1]["seq"]
     await edge.close()
@@ -422,14 +437,14 @@ async def test_tier_change_during_the_call(relay: FakeRelay) -> None:
     (change,) = relay.of_type("tier_change")
     assert change["tier"] == 2
     await speak(edge, 1.0)
-    await until(lambda: page.last["utterances"] == 1)
+    await until_utterances(page, relay, 1)
     audio = frames(relay, "audio")
     assert len(audio) == 4 and all(f["tier"] == 2 for f in audio)  # 1 s padded to 4 × 320 ms
 
     await edge.handle_text({"type": "tier", "tier": 3})
     await until(lambda: page.last["tier"] == 3)
     await speak(edge, 0.5)
-    await until(lambda: page.last["utterances"] == 2)
+    await until_utterances(page, relay, 2)
     assert len(frames(relay, "audio")) == 4  # nothing more after tier 3
 
     relay.tier_busy = "no_capacity"
@@ -568,3 +583,49 @@ async def test_refused_tier_goes_one_lower_and_full_line_redials_lower(relay: Fa
     await until(lambda: len(relay.of_type("tier_change")) >= 2)
     assert [c["tier"] for c in relay.of_type("tier_change")][:2] == [2, 3]
     await edge.close()
+
+
+def test_hello_without_binary_is_unchanged() -> None:
+    # The edge and load generator keep sending the v1 hello byte for byte (contract 4.1).
+    assert json.dumps(rc.hello("mac", "main")) == '{"type": "hello", "peer": "mac", "link": "main"}'
+    assert rc.hello("gw-a", "a-b", binary=True) == {
+        "type": "hello",
+        "peer": "gw-a",
+        "link": "a-b",
+        "binary": True,
+    }
+
+
+async def test_client_binary_only_when_welcome_agrees() -> None:
+    hellos: list[dict[str, Any]] = []
+
+    async def handler(ws: ServerConnection) -> None:
+        hello = json.loads(await ws.recv())
+        hellos.append(hello)
+        welcome = {"type": "welcome", "peer": hello["peer"], "link": hello["link"]}
+        if hello.get("binary") and hello["peer"] != "gw-old":
+            welcome["binary"] = True
+        await ws.send(json.dumps(welcome))
+        await ws.send(b"\x01\x07rest")  # a binary frame
+        await ws.send(json.dumps({"type": "ack", "seq": 1}))
+        await ws.wait_closed()
+
+    async with serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        url = f"ws://127.0.0.1:{port}"
+        plain = await rc.RelayClient.connect(url, "mac")
+        old = await rc.RelayClient.connect(url, "gw-old", "a-b", binary=True)
+        new = await rc.RelayClient.connect(url, "gw-a", "a-b", binary=True)
+        assert (plain.binary, old.binary, new.binary) == (False, False, True)
+        assert "binary" not in hellos[0]
+        got = []
+        async for msg in new.incoming():
+            got.append(msg)
+            if len(got) == 2:
+                break
+        assert got == [b"\x01\x07rest", {"type": "ack", "seq": 1}]
+        async for msg in plain.messages():  # JSON only: the binary message is skipped
+            assert msg == {"type": "ack", "seq": 1}
+            break
+        for client in (plain, old, new):
+            await client.close()

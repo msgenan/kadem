@@ -1,18 +1,12 @@
 # Kadem ilerleme (Süreç kartı tutar)
 
 ## Şu an
-- **Saat:** 28 Kas 12:49
-- **Aktif kilometre taşı:** M1 iskelet (son 13:00); M0 (son 11:00) kapanmadı.
-- **Durum:** Genel ÇOK İYİ. M1 tamam; M2 kodu birleşti (plan 18:00). M0'da #2 (Salih kapatacak), #3 açık.
-  M3/M4 PR'ları testçide: #43, #44, #45; #15 yazarda.
-- **En büyük risk:** #3 ağ doğrulanmadan M1 bitti ölçütü ("Mac'te söylenen cümle Windows'ta duyuluyor") sınanamaz.
-  İkinci risk: #40/#41 testçisiz birleşti (lider incelemesi).
-- **Çalışan:** #15 yazarda; testçide #43 (#35), #44 (#18), #45 (#16). Sahip kararı: Salih'in PR'ları da testçiden geçer.
-- **Atama:** sahip #11-#15, #17, #12, #13, #27, #29; Salih #2, #7, #8, #16, #18, #35 (Windows kodek ölçümü); ikisi #3, #19.
-- **Sahipten bekleyen:** gerçek mikrofon denemesi; #3 ağ (Salih ile).
-- **Salih'e not (lider):** merkez peer_in_use'da yeniden bağlanmalı, busy nedenlerini ayırmalı.
-- **Öndeyiz (ses hattı):** M1 ses tamam; M2'den #9, #10 kapandı, #11 aşama 1 bitti; M3'ten #14 Mimi codec birleşti (issue #15 ve #35 bitince kapanır). **Gerideyiz (merkez):** #7.
-- **Sıradaki sabit an:** 13:00 öğle, 14:00-16:00 mentörler.
+- **Saat:** 28 Kas 23:12
+- **Aktif kilometre taşı:** N3 uçtan uca (son 29 Kas 03:00): 24 işin 13'ü kapalı, 11 açık. Sonra N4 prova (09:00): 3 açık.
+- **Durum:** Sahne 1 gerçek iki telefonla çalışıyor (22:39, iki yön 1-2-3-2-1, kopma yok). Kartlar sıfırlandı ve 23:10'da yeniden açıldı (Süreç, lider, yönetici); main 6332f92, etiket snapshot-gateway-2250.
+- **Dağılım (sahip, handoff sırası):** 1) #144 k1 kalite+gecikme, #145 geçişler (ikisi yazarda, Opus); 2) #138 ve #143 birleşti, #137 sırada; 3) #130 (#146), #142, #124 birleşti (sahip onayı), sadeleştirme #149 Opus yazarda (önce sahibe taslak), #80 canlı iki geçit kontrolü için açık; 4) #84 Salih, #17/#18. Salih: #109, #80, #84, #18.
+- **En büyük risk:** N3'e 4 saat kala 11 açık iş; #130 k3 gecikmesi yük altında ~10 sn.
+- **Sıradaki sabit an:** 03:00-07:00 nöbetli uyku; 07:00-09:00 iki prova + yedek video (#19); 09:00 özellik kapanışı, 12:30 kod dondurma, 13:45 sahne kontrolü, 14:00 sunum.
 
 ## Günlük
 - 11:20 Süreç kartı açıldı. Kilometre taşları: M0 2 açık/2 kapalı, M1 4/1, M2 5/0, M3 3/0, M4 2/0, M5 1/0.
@@ -109,3 +103,33 @@
 - 20:46 Sahip onayı: ikili çerçeve #105 (ortak, P1, N3), G8a-2 sonrası; sözleşme kısmı sahip + Salih onayına.
 - 20:50 Lider: sahip 'dur' diyene kadar tam kapasite. Açılan: G8a-2, #105 ikili çerçeve, #19 sunum (Opus); #107 Mimi gerçek zaman, #108 Sahne 1
   betiği, progress docs (Sonnet). #106 G11 testte (cryptography bağımlılığı sahip onaylı).
+- 21:05 Lider: sahip sorunsuz PR'ları sormadan birleştirme yetkisi verdi (sözleşme hariç). Birleşti #106 G11 seal, #110 progress, #115 kart betiği,
+  #116 Mimi ölçümü (Mac M4: 2 akış rahat, RTF 0,16/0,05, 1,3 GB; 4 sınırda; havuz 2). Sunum akışı sahip onaylı (Sahne 2 32 kbps, panel
+  ayrı pencere, SMS yedekte). Yeni: #112 çift kimliği (P0), #113 seal kablolama, #118 Mimi event loop.
+- 21:24 Lider: #123 G8a-2 geçit süreci birleşti: iki sahte telefonla k1 iki yönlü, k3 yazı iki yönlü, kapatma iki ucu bitiriyor (N2 ölçütü,
+  testçi doğruladı). #125 ikili çerçeve (k1 hat üstü 31,5k -> 9,3k B/10 sn), #127 Salih CUDA graph. Riskler: #118 k2 tek makinede bozuk,
+  #130 k3 yük altında ~10 sn (P0), #129 kapatma 5 sn, #128 Windows'ta 3 test (Salih). Panel #124 Salih'te.
+- 22:07 Santral: sahip onayıyla panelde 201 ve 202 dahilileri açıldı (WebRTC ve ses kaydı kapalı); şifreler .env'de. Ortak DID başka ekibin
+  asistanına gidiyor; yol büyük ihtimalle dışarı arama. Lider bilgilendirildi.
+- 22:07 Lider: iki makineli sahte telefon turu sürüyor (A Mac'te hazır, gw-b bekleniyor, relay main'e güncel). Sonra G5 adımları sahibe;
+  dışarı arama tasarım notu (Asterisk iki telefonu arar, bacaklar AudioSocket'e, eşleştirme aynı).
+- 22:10 Sahip kararı: K2 'sistem arar' (santral sahibi ve Salih'i dışarı arar). Lidere iletildi.
+- 22:10 Lider: #139 (P0, docs) plan K2 + gateway.md dışarı arama. Açık soru: aramayı sunucudaki Asterisk yaptığı için iki numara da
+  sunucuda olmalı; Salih'in yalnız tünel anahtarı var, numarayı sahip mi girecek?
+- 22:12 Sahip: iki numarayı sunucuya kendisi girecek (root-only dosya, G5 adımlarında). Lidere iletildi.
+- 22:17 Sahip: görevliler dışarı arama/bakiye onayladı. Lidere G5 ve dışarı arama için uygulama yetkisi verildi (gizli değer yazmadan,
+  numaraları sahip girecek, 992 kuralına dokunulmaz).
+- 22:20 Sahip: Salih geçit B'yi Windows'ta açtı.
+- 22:29 Lider: İLK GERÇEK İKİ TELEFONLU KADEM GÖRÜŞMESİ 22:28'de çalıştı (santral sahibi ve Salih'i aradı, A Mac + B Windows, iki yönlü
+  k1 ses, 0 düşen kare, iki yönde yazı). Asterisk sunucuda, 201/202 kayıtlı, iptables yalnız santral. Sırada daraltma turu.
+- 22:45 Lider: gerçek iki telefonlu tam tur 22:39-22:42: iki yönde 1-2-3-2-1, kopma yok, 0 düşen kare (7 510), relay içi k1 ~85 ms, k2 ~200 ms,
+  daralmada 0,85-1,8 sn. Sahip: k1 kalitesi + gecikme (#144), pürüzsüz geçiş (#145). Sıfırlama başladı; main d5a9d10.
+- 22:48 Süreç: handoff.md son hâli lidere verildi (açık PR'lar, worktree'ler, sunucu, öncelikler).
+- 23:02 Durum sayfası kalıcı yere taşındı: ~/projects/kadem-deck/status (README içinde). Lider ve yöneticiye temizlik + kapanma iletildi.
+- 23:10 Süreç yeniden açıldı (sahip). Lider ve yönetici kartları açıldı; lidere handoff sırasıyla görev dağılımı iletildi.
+- 23:14 Lider: yöneticiye verildi: yazar-144 Opus (#144 ölçüm+ayar, gerçek tur kilidi lider), yazar-118 Sonnet (#138 main'e güncelle), yazar-143 Sonnet (#143 sözleşme, sahip onayı). #145 Opus #138 birleşince; sonra #137 kalanı, #130, #142. #124 sahip onayında.
+- 23:25 Lider: #138 (Mimi to_thread, #118) ve #148 (sözleşme 1/8.3, #143) birleşti. Yazarda #144 (ayar) ve #145 (geçiş mantığı), Opus. Sahip kararı: yalnız metin düzelten sözleşme PR'ını lider sormadan birleştirir. #124: sahip güzel ama karışık buldu, öneri hazırlanıyor.
+- 23:19 GitHub: Salih'in #124 canlı ölçüm paneli (G9) main'e birleşti (6a37790). Sahibin 'karışık' notu için öneri ayrı.
+- 23:30 Lider: #124 sahip onayıyla birleşti; #80 canlı iki geçit kontrolü için açık. #149 açıldı (görüşme ve kapasite görünümü, kontroller ayrı sayfa), Opus yazar, önce sahibe taslak.
+- 23:40 GitHub: Salih #151'i yük üretici açısından onayladı (yorum). Lidere iletildi.
+- 23:50 Lider: #153 birleşti (#150 tek düğmeyle arama + demo hazırlığı, `python -m kadem.gateway.demo`, 127.0.0.1:8700). Testçide #154 (#144 k1 gecikme 444->284 ms) ve #152 (#17 telefon kaydını parçalama). #155 açıldı (ortak: Opus 12/6 kbps, karar tur 1 sonrası sahipte). Gerçek telefon turu 1 #154 birleşince.
