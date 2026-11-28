@@ -79,3 +79,8 @@ def test_voice_folder():
     for bad in ("", "../x", "a b", "a/b", "piper-dfki", "-x"):
         with pytest.raises(ValueError):
             voice_folder(root, bad)
+
+
+def test_match_empty_and_silent_pieces():
+    assert match_segments([], SENTENCES) == []
+    assert match_segments(["", ""], SENTENCES) == []

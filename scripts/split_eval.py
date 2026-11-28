@@ -22,7 +22,14 @@ import numpy as np
 
 from kadem.codecs.audio import SAMPLE_RATE, resample, to_int16
 from kadem.eval.__main__ import RECORDINGS, SENTENCES, load_sentences
-from kadem.eval.split import GAP_S, match_segments, split_on_silence, text_score, voice_folder
+from kadem.eval.split import (
+    GAP_S,
+    MATCH_THRESHOLD,
+    match_segments,
+    split_on_silence,
+    text_score,
+    voice_folder,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -78,7 +85,12 @@ def main(argv: list[str] | None = None) -> None:
     if old and not args.force:
         sys.exit(f"hata: {folder} içinde {len(old)} eski kayıt var; üzerine yazmak için --force")
 
-    audio = decode(args.recording)
+    from av.error import FFmpegError
+
+    try:
+        audio = decode(args.recording)
+    except FFmpegError as e:
+        sys.exit(f"hata: {args.recording} ses olarak okunamadı ({e})")
     segments = split_on_silence(audio, SAMPLE_RATE, gap_s=args.gap)
     print(f"{audio.size / SAMPLE_RATE:.0f} sn ses, {len(segments)} parça bulundu.")
     if not segments:
@@ -100,6 +112,7 @@ def main(argv: list[str] | None = None) -> None:
             why = (
                 f"{best} yeniden okunmuş, iyisi alındı"
                 if best in {x.sentence_id for x in matches}
+                and text_score(sentences[best], text) >= MATCH_THRESHOLD
                 else "eşleşmedi"
             )
             print(f"  [{i + 1:2d}] {at}  --  {why}: {text or '(konuşma yok)'}")
