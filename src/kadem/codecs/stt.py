@@ -79,6 +79,15 @@ class MlxBackend:
 
 class FasterWhisperBackend:
     def __init__(self, repo: str = WHISPER_CT2) -> None:
+        if sys.platform == "win32":
+            # On Windows ctranslate2 finds cuBLAS/cuDNN only after torch has registered torch/lib.
+            try:
+                import torch  # noqa: F401
+            except ImportError as exc:
+                raise RuntimeError(
+                    "faster-whisper on Windows needs torch for its CUDA libraries "
+                    "(cuBLAS/cuDNN); install it with `uv sync --extra models --extra cuda`"
+                ) from exc
         from faster_whisper import WhisperModel
 
         self.model = WhisperModel(repo, device="auto", compute_type="default")
