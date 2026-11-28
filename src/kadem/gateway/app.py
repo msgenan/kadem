@@ -284,6 +284,8 @@ class Gateway:
                 self.connected.clear()
                 with contextlib.suppress(Exception):
                     await client.close()
+                for sender in self.senders.values():  # tier 1 always has frames in flight (#176)
+                    sender.relay_up = False
                 await self._apply(self.pairing.reset())
                 self.sunk.clear()
                 self.legs.clear()

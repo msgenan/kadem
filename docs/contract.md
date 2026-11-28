@@ -413,13 +413,17 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   (for example the last two digits).
 
 ### 8.4 Media and text in a pair
-- **Tiers 1 and 2 send audio only while the caller speaks** (owner decision K3): a streaming VAD on the phone leg
-  (minimum speech, hangover, maximum length; for example 0.3 s / 0.7 s / 8 s, with a short pre-roll so the first
-  syllable is kept) gates the `audio` frames. In silence no frames are sent; the receiving gateway plays soft
-  comfort noise so the line does not sound dead.
+- **Tier 1 sends audio all the time, tier 2 only while the caller speaks** (owner decision K3, changed for tier 1
+  in #176): in tier 1 every 20 ms of the phone leg leaves as audio, silence included, like a plain call, so the far
+  side never hears the line switch on and off. In tier 2 a streaming VAD on the phone leg (minimum speech,
+  hangover, maximum length; for example 0.3 s / 0.7 s / 8 s, with a short pre-roll so the first syllable is kept)
+  gates the `audio` frames: in silence no frames are sent and the receiving gateway plays soft comfort noise so
+  the line does not sound dead. Gating starts on a step down from tier 1 to 2 and ends on a step up from 2 to 1.
+  The same VAD cuts the text utterances in every tier, so the `utterance` packets do not change.
 - Measurement and tier selection (4.3) only use acks of frames that were sent: a tier step down only follows
-  the ack measurement of sent frames. In silence (no acks) the selector tries the next tier up with `tier_change`
-  after `up_hold_ms`, and climbs only if the relay accepts it (admission, 4.2); on `tier_busy` it stays where it is.
+  the ack measurement of sent frames. Tier 1 is measured on its steady acks. In tier 2 silence (no acks) the
+  selector tries the next tier up with `tier_change` after `up_hold_ms`, and climbs only if the relay accepts it
+  (admission, 4.2); on `tier_busy` it stays where it is.
 - **Tier-1 rate** (#155, #170): with Kadem on, the sending gateway starts a call's tier 1 at its wide rate,
   16 kbps by default (`--opus-wide-kbps` or `KADEM_OPUS_WIDE_KBPS`: 12 for a comparison, 6 or less turns it
   off and tier 1 stays at the floor; owner decision, #170). The ladder is
@@ -435,7 +439,7 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   to the wide one in tier 1 (both fed the same audio), so a **narrowing takes effect at the next frame, also
   inside speech**: the far decoder goes on from the floor stream without a seam, and a widening that queues does
   not fill the relay's queue while it waits for a pause (owner decision A, #170). A **widening** still takes
-  effect only between two utterances (VAD silence). The measurement starts over when the new rate starts. Kadem
+  effect only between two utterances (VAD silence; tier 1 keeps sending there, #176). The measurement starts over when the new rate starts. Kadem
   off stays at the floor with one encoder. The gateway's `tx` metrics (4.5) add `opus_kbps` (the current tier-1 rate, `null` outside tier 1).
 - **Text side channel** (section 3): with Kadem on, the sending gateway transcribes its phone leg (8 kHz,
   resampled to 16 kHz) and sends one `utterance` AnlamPacket per VAD-cut utterance in every tier, alongside the

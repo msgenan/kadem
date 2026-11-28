@@ -7,6 +7,7 @@ import dataclasses
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
@@ -215,24 +216,12 @@ async def test_dial_carries_the_pair_fields(relay: MemoryRelay) -> None:
     await r.close()
 
 
-async def test_a_talk_spurt_starts_with_a_short_pre_roll(relay: MemoryRelay) -> None:
-    """The far side plays a whole spurt as late as its pre-roll is long (#144): 60 ms + onset."""
-    r = await rig(relay)
-    await until(lambda: r.leg.state == "connected")
-    await say(r.leg, silence(1.0), speech(0.3))  # still speaking: no hangover, no flush yet
-    audio = relay.frames("audio")
-    # 120 ms of pre-roll (60 ms before the onset, the 60 ms onset) + the 240 ms after it, in
-    # 60 ms Opus frames; the old 210 ms pre-roll made 7 frames
-    assert round(sender_mod.AUDIO_PAD_S + ONSET_S, 3) == 0.12
-    assert len(audio) == 6
-    await r.close()
-
-
-async def test_audio_only_while_speaking_and_one_text_packet(relay: MemoryRelay) -> None:
+async def test_tier1_sends_all_the_time_like_a_plain_call(relay: MemoryRelay) -> None:
+    """#176: no VAD gating in tier 1, so the far side never hears the line switch on and off."""
     r = await rig(relay)
     await until(lambda: r.leg.state == "connected")
     await say(r.leg, silence(1.0))
-    assert relay.of_type("frame") == []  # silence sends nothing
+    assert len(relay.frames("audio")) == 16  # silence too: 1.0 s in 60 ms frames, 40 ms pending
 
     await say(r.leg, speech(1.0), silence(1.0))
     await until(lambda: len(relay.frames("utterance")) == 1)
@@ -243,12 +232,36 @@ async def test_audio_only_while_speaking_and_one_text_packet(relay: MemoryRelay)
     )
     decoder = OpusDecoder()
     played = sum(len(decoder.decode_frame(rc.frame_payload(f))) for f in audio) / 2 / 24_000
-    assert 1.0 <= played <= 1.9  # the speech with its pre-roll and hangover, not the silences
+    assert played == pytest.approx(3.0, abs=0.02)  # everything that was said, no pre-roll
+    assert r.leg._preroll == deque()  # pyright: ignore[reportPrivateUsage]
 
     packet = anlam.decode(rc.frame_payload(relay.frames("utterance")[0]))
     assert packet.text == TEXT and packet.prosody is not None
     assert packet.location is None and packet.counts is None
     assert relay.frames("intro") == []
+    await r.close()
+
+
+async def test_tier2_sends_only_while_speaking_with_a_short_pre_roll(relay: MemoryRelay) -> None:
+    """Tier 2 keeps the VAD gating (K3); a spurt starts with 60 ms + the onset of pre-roll (#144),
+    which the far side plays the whole spurt late by."""
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+    await say(r.leg, speech(0.6))
+    await until(lambda: r.leg.tier == 2)
+    relay.drop = False
+    await say(r.leg, silence(1.0))  # the utterance ends (hangover), its last frame is padded
+    sent = len(relay.frames("audio"))
+    assert r.leg._pending_pcm == 0  # pyright: ignore[reportPrivateUsage]
+    await say(r.leg, silence(1.0))
+    assert len(relay.frames("audio")) == sent  # silence sends nothing in tier 2
+    await say(r.leg, speech(0.3))  # still speaking: no hangover, no flush yet
+    # 120 ms of pre-roll (60 ms before the onset, the 60 ms onset) + the 240 ms after it:
+    # one 320 ms Mimi payload out, 40 ms pending
+    assert round(sender_mod.AUDIO_PAD_S + ONSET_S, 3) == 0.12
+    assert len(relay.frames("audio")) == sent + 1
+    assert r.leg._pending_pcm == round(0.04 * 48_000)  # pyright: ignore[reportPrivateUsage]
     await r.close()
 
 
@@ -259,7 +272,10 @@ async def test_echo_gate_keeps_the_far_side_out(relay: MemoryRelay) -> None:
     gate.played(0.0, 10.0)  # the far side is being played into this phone
     await say(r.leg, speech(1.0), silence(1.0))
     await asyncio.sleep(0.05)
-    assert relay.of_type("frame") == [] and r.whisper.calls == 0
+    assert relay.frames("utterance") == [] and r.whisper.calls == 0
+    decoder = OpusDecoder()  # tier 1 goes on sending (#176), but the echo leaves as silence
+    pcm = b"".join(decoder.decode_frame(rc.frame_payload(f)) for f in relay.frames("audio"))
+    assert pcm and np.abs(np.frombuffer(pcm, dtype="<i2")).max() < 100
     await r.close()
 
 
@@ -611,6 +627,76 @@ async def test_relay_gone_at_hangup_still_ends_the_leg(relay: MemoryRelay) -> No
     await r.leg.close()  # the phone hangs up after the relay went away
     assert r.leg.done.is_set() and r.pool.in_use == 0
     r.pump.cancel()
+
+
+@dataclass
+class HeldAckRelay(MemoryRelay):
+    """Holds frame acks while `hold` is set, like a relay whose link queue is still draining."""
+
+    hold: bool = False
+    held: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+
+    async def send(self, msg: dict[str, Any]) -> None:
+        if not (self.hold and msg["type"] == "frame"):
+            return await super().send(msg)
+        self.received.append(msg)
+        ack = {"type": "ack", "call_id": msg["call_id"], "seq": msg["seq"], "delivered": True}
+        self.held.append({**ack, "t_deliver_ms": msg["t_send_ms"] + 90})
+
+    async def release(self) -> None:
+        for ack in self.held:
+            await self.replies.put(ack)
+        self.held.clear()
+
+
+async def test_hangup_waits_for_the_acks_of_tier1_frames_in_flight() -> None:
+    """#176: tier 1 always has frames in flight; a normal hangup still lets them arrive."""
+    relay = HeldAckRelay()
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    relay.hold = True
+    await say(r.leg, silence(0.5))  # silence leaves too in tier 1; no acks yet
+    assert relay.held
+    closing = asyncio.create_task(r.leg.close())
+    await asyncio.sleep(0.2)
+    assert not closing.done() and relay.of_type("hangup") == []
+    await relay.release()
+    await asyncio.wait_for(closing, 1.0)
+    assert len(relay.of_type("hangup")) == 1
+    r.pump.cancel()
+
+
+async def test_hangup_after_the_relay_is_lost_does_not_wait_for_acks() -> None:
+    relay = HeldAckRelay()
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    relay.hold = True
+    await say(r.leg, silence(0.5))
+    r.leg.relay_up = False  # the gateway saw the relay connection go
+    start = time.monotonic()
+    await r.leg.close()
+    assert time.monotonic() - start < sender_mod.ACK_DRAIN_S / 3 and r.leg.done.is_set()
+    r.pump.cancel()
+
+
+async def test_step_up_from_tier2_sends_all_the_time_again(relay: MemoryRelay) -> None:
+    """#176: gating starts on a step down 1 -> 2 and ends on a step up 2 -> 1."""
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True
+    await say(r.leg, speech(0.6))
+    await until(lambda: r.leg.tier == 2)
+    relay.drop = False
+    await say(r.leg, silence(1.0))
+    sent = len(relay.frames("audio"))
+    await say(r.leg, silence(0.6))
+    assert len(relay.frames("audio")) == sent  # tier 2: silence sends nothing
+    assert await r.leg._change_tier(1)  # pyright: ignore[reportPrivateUsage]
+    await until(lambda: r.leg.tier == 1)
+    await say(r.leg, silence(0.6))
+    tier1 = relay.frames("audio")[sent:]
+    assert len(tier1) == 10 and all(f["tier"] == 1 for f in tier1)  # 0.6 s in 60 ms frames
+    await r.close()
 
 
 # --- binary frames (contract 4.3, #105) ----------------------------------------------------------

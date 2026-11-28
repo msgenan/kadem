@@ -8,8 +8,8 @@ Two pure stages per inbound leg; times are seconds on one monotonic clock, passe
   wait: they are released on arrival and their `seq` counts as received, so audio does not stall
   behind a text frame that the relay queues on its own (4.3).
 - `Playout` holds decoded 8 kHz PCM and gives exactly one 20 ms frame per `pull`. After an
-  underrun it waits `prebuffer_s` before playing again, which absorbs arrival jitter; with the VAD
-  on the sending side (K3) every talk spurt starts this way. An empty queue plays soft comfort
+  underrun it waits `prebuffer_s` before playing again, which absorbs arrival jitter; in tier 2,
+  gated by the sender's VAD (K3), every talk spurt starts so. An empty queue plays soft comfort
   noise, so the line does not sound dead. Decoded audio queued past `max_audio_s` is dropped,
   oldest first, to bound the delay; queued TTS speech is never cut by it (audio that arrives while
   TTS is queued waits behind it), and the whole queue is bounded by `max_s`.
