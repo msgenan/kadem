@@ -18,6 +18,9 @@ edge does for a browser caller, with the phone leg as the microphone and no push
   `call_id`. Kadem off stays in tier 1 and a full line ends the leg as `busy`.
 - **Mimi**: the tier-2 encoder takes its own model from the gateway's `MimiPool` and gives it back
   as soon as the leg leaves tier 2 or ends. No free model counts as a refused tier (tier 3 next).
+  Mimi encodes in a worker thread (one call at a time, under the audio lock, so frames keep their
+  order) so the event loop stays free for the other leg, the relay socket and acks (#118); a
+  model is given back only once its thread is done. Opus is fast enough to stay on the loop.
 
 The leg does not own the relay connection: the gateway process reads the relay and hands this
 leg the messages with its `call_id` (`handle`); `send` writes one message to the relay. Given
@@ -82,6 +85,13 @@ def _mimi_encoder(model: Any) -> AudioEncoder:
     from kadem.codecs.neural import MimiEncoder
 
     return MimiEncoder(model=model)
+
+
+def _release_after(done: asyncio.Future[list[bytes]], pool: MimiPool, model: Any) -> None:
+    """Give the model back once the encode thread that used it is over."""
+    if not done.cancelled():
+        done.exception()  # retrieved: a failed encode after the leg ended is not worth a warning
+    pool.release(model)
 
 
 def phone_packet(payload: bytes) -> bytes:
@@ -160,6 +170,7 @@ class SenderLeg:
         self._models: dict[int, Any] = {}  # tier -> Mimi model taken from the pool
         self._pending_pcm = 0  # 24 kHz bytes fed to the encoder that have not left as a frame
         self._audio_lock = asyncio.Lock()  # encode + send vs. flush + tier switch
+        self._inflight: asyncio.Future[list[bytes]] | None = None  # the Mimi encode thread
         self._meter = LinkMeter()
         self._selector = TierSelector(cfg=select)
         self._sample = self._meter.sample(0)
@@ -276,8 +287,13 @@ class SenderLeg:
         """Forget the tier's encoder and give its Mimi model back to the pool."""
         self._encoders.pop(tier, None)
         model = self._models.pop(tier, None)
-        if model is not None and self._mimi is not None:
-            self._mimi.release(model)
+        if model is None or self._mimi is None:
+            return
+        pool, busy = self._mimi, self._inflight
+        if tier == 2 and busy is not None and not busy.done():
+            busy.add_done_callback(lambda f: _release_after(f, pool, model))  # e.g. far hangup
+        else:
+            pool.release(model)
 
     async def _change_tier(self, tier: int) -> bool:
         if not await self._ensure_encoder(tier):
@@ -357,7 +373,10 @@ class SenderLeg:
             if encoder is not None:
                 for chunk in chunks:
                     self._pending_pcm += len(chunk)
-                    await self._send_audio(encoder.encode_frames(chunk))
+                    payloads = await self._encode_frames(encoder, chunk)
+                    if self.state != "connected":
+                        return  # the leg ended while the thread was encoding
+                    await self._send_audio(payloads)
                 if end:
                     await self._flush()
 
@@ -373,7 +392,16 @@ class SenderLeg:
             return
         pad = TIER_FRAME_PCM[self.tier] - self._pending_pcm % TIER_FRAME_PCM[self.tier]
         self._pending_pcm += pad
-        await self._send_audio(encoder.encode_frames(bytes(pad)))
+        payloads = await self._encode_frames(encoder, bytes(pad))
+        if self.state == "connected":
+            await self._send_audio(payloads)
+
+    async def _encode_frames(self, encoder: AudioEncoder, pcm: bytes) -> list[bytes]:
+        """Opus on the loop; Mimi in a thread that a cancelled caller leaves running."""
+        if self.tier != 2:
+            return encoder.encode_frames(pcm)
+        self._inflight = asyncio.ensure_future(asyncio.to_thread(encoder.encode_frames, pcm))
+        return await asyncio.shield(self._inflight)
 
     async def _send_frame(self, kind: str, payload: bytes) -> None:
         self._seq += 1
