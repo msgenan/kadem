@@ -18,8 +18,12 @@ from kadem.codecs.stt import Transcriber, Word
 from kadem.edge import relay_client as rc
 from kadem.edge.meaning import TextChannel
 from kadem.edge.tier_select import SelectConfig
+from kadem.gateway import frames
+from kadem.gateway.fakephone import FakePhone
 from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
 from kadem.gateway.mimi_pool import MimiPool
+from kadem.gateway.receiver import Receiver
+from kadem.gateway.seal import TAG_BYTES, LegSeal
 from kadem.gateway.segmenter import EchoGate
 from kadem.gateway.sender import SenderLeg, is_line_noise, phone_packet
 
@@ -380,3 +384,98 @@ async def test_relay_gone_at_hangup_still_ends_the_leg(relay: MemoryRelay) -> No
     await r.leg.close()  # the phone hangs up after the relay went away
     assert r.leg.done.is_set() and r.pool.in_use == 0
     r.pump.cancel()
+
+
+# --- binary frames (contract 4.3, #105) ----------------------------------------------------------
+
+
+@dataclass
+class BinaryRelay(MemoryRelay):
+    """MemoryRelay that hands out a `leg` and acks binary frames with the full seq."""
+
+    leg: int | None = 9
+    call_id: str = "a-153402-a-b"
+    binary: list[bytes] = field(default_factory=list)
+
+    async def send_bytes(self, data: bytes) -> None:
+        self.binary.append(data)
+        got = frames.decode(data)
+        ack = {"type": "ack", "call_id": self.call_id, "seq": got.seq, "delivered": True}
+        await self.replies.put({**ack, "t_deliver_ms": rc.epoch_ms()})
+
+    async def send(self, msg: dict[str, Any]) -> None:
+        await super().send(msg)
+        if msg["type"] == "call_request" and self.leg is not None:
+            reply = self.replies.get_nowait()
+            await self.replies.put({**reply, "leg": self.leg})
+
+
+async def test_binary_leg_sends_binary_frames() -> None:
+    relay = BinaryRelay()
+    r = await rig(relay, send_bytes=relay.send_bytes)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, speech(1.0), silence(1.0))
+    await until(lambda: any(frames.decode(b).kind == "utterance" for b in relay.binary))
+    assert relay.of_type("frame") == []  # nothing as JSON
+    got = [frames.decode(b) for b in relay.binary]
+    assert {f.leg for f in got} == {9}
+    assert [f.seq for f in got] == list(range(1, len(got) + 1))
+    audio = [f for f in got if f.kind == "audio"]
+    assert audio and all(f.tier == 1 for f in audio)
+    packet = anlam.decode(next(f.payload for f in got if f.kind == "utterance"))
+    assert packet.text == TEXT
+    await until(lambda: r.leg.metrics()["tx_frames"] == len(got))
+    await r.close()
+
+
+@pytest.mark.parametrize(("binary", "leg"), [(False, 9), (True, None)])
+async def test_json_frames_without_binary_or_leg(binary: bool, leg: int | None) -> None:
+    relay = BinaryRelay(leg=leg)
+    r = await rig(relay, send_bytes=relay.send_bytes if binary else None)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, speech(1.0), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) == 1)
+    assert relay.binary == [] and relay.frames("audio")
+    await r.close()
+
+
+# --- seal (contract 8.4, G11 #113) ---------------------------------------------------------------
+
+MASTER = bytes(range(32))
+PAIR = "a-153402-7f3c9a1e"  # pair ids carry a random suffix (#117)
+
+
+async def test_sealed_json_frames_open_and_count_the_tag(relay: MemoryRelay) -> None:
+    r = await rig(relay, pair=PAIR, seal_key=MASTER)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, speech(1.0), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) == 1)
+    opener = LegSeal(MASTER, f"{PAIR}-a-b")
+    sent = relay.of_type("frame")
+    plain = [
+        opener.open(f["seq"], rc.frame_payload(f), tier=f["tier"], kind=f["kind"]) for f in sent
+    ]
+    sizes = [len(rc.frame_payload(f)) for f in sent]
+    assert sizes == [len(p) + TAG_BYTES for p in plain]
+    assert OpusDecoder().decode_frame(plain[0])  # a real Opus frame under the seal
+    assert anlam.decode(plain[-1]).text == TEXT
+    m = r.leg.metrics()
+    assert m["tx_bytes"] == sum(sizes)  # the tag is payload
+    await r.close()
+
+
+async def test_sealed_binary_frames_play_through_a_receiver() -> None:
+    """Sender and receiver gateways with the same key: every binary frame opens on the far side."""
+    relay = BinaryRelay(call_id=f"{PAIR}-a-b")
+    r = await rig(relay, pair=PAIR, seal_key=MASTER, send_bytes=relay.send_bytes)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, speech(1.0), silence(1.0))
+    await until(lambda: any(frames.decode(b).kind == "utterance" for b in relay.binary))
+    await r.close()
+    sent = len(relay.binary)
+    for key, taken in ((MASTER, sent), (bytes(32), 0)):  # same key, then a different one
+        rx = Receiver(FakePhone(b""), call_id=f"{PAIR}-a-b", seal_key=key)
+        for data in relay.binary:
+            await rx.handle_binary(data)
+        assert (rx.frames_in, rx.unopened) == (taken, sent - taken)
+        await rx.close()

@@ -60,11 +60,15 @@ the narrow link, with the same rules.
 
 Bandwidth accounting everywhere counts **payload bytes only** (`len(payload)`), plus the relay's configurable
 `overhead_bytes` per frame (default 0). The deck numbers are codec data rates; we say so on stage.
+A gateway frame sealed under 8.4 counts its 16-byte tag as payload: `len(payload)` is the sealed length on the
+wire, in the relay's accounting and in the gateways' own metrics alike.
 
 ## 4. Relay protocol
 
 WebSocket `ws://<relay>/ws/peer`. All messages are JSON objects with a `type` field. Binary payloads are base64 in
 `payload_b64`. Times are milliseconds since the Unix epoch (`int`).
+The one exception (v2, #105) is the optional **binary frame** of 4.3: a peer that asks for it in `hello` may send
+and receive `frame` messages as binary WebSocket messages. Every other message stays JSON.
 
 ### 4.1 Session
 - peer → relay `{"type":"hello","peer":"mac","link":"main"}` — `peer` is unique; the center uses `"112"`.
@@ -72,6 +76,8 @@ WebSocket `ws://<relay>/ws/peer`. All messages are JSON objects with a `type` fi
 - relay → peer `{"type":"welcome","peer":"mac","link":"main"}`
 - A second `hello` with a peer name that is still connected is closed with WebSocket code 1008 `peer_in_use`;
   the peer reconnects after a short back-off (the relay may not have noticed the old socket yet).
+- Optional `"binary":true` in `hello` (v2, used by the gateways) asks for binary frames (4.3); a relay that supports
+  them answers with `"binary":true` in `welcome`. Without it in `welcome` the peer sends JSON frames only.
 
 ### 4.2 Calls
 - caller → relay `{"type":"call_request","call_id":"mac-1","to":"112","tier":1,"kadem":true,"live":true,"caller":{"id":"mac","label":"Canlı arayan"}}`
@@ -88,6 +94,10 @@ WebSocket `ws://<relay>/ws/peer`. All messages are JSON objects with a `type` fi
 - either side → relay `{"type":"hangup","call_id":"mac-1"}` → the other side receives `hangup`.
 - Optional `call_request` fields used by the gateway (section 8.3): `pair`, `dir`, `dial`. The relay
   forwards them unchanged in `call_incoming` and never interprets them; peers that do not know them ignore them.
+- `leg` (v2, binary frames, 4.3): when the caller said `"binary":true` in `hello`, the relay gives the accepted call a
+  short id `leg` (int 1-255, unique among the relay's current calls) in `call_accepted`, and in `call_incoming` when
+  the callee said `"binary":true` too. The id is freed when the call ends. With all 255 in use the call gets no
+  `leg` and its frames stay JSON.
 
 **Admission.** Tier 1 reserves 6 kbps, tier 2 reserves 1.1 kbps of the link. A call or tier change is accepted only
 if the sum of reservations stays ≤ 90 % of `link_kbps`; otherwise `busy`. Tier 3 reserves nothing: its packets are
@@ -106,6 +116,30 @@ what the edge's measurement must detect.
   Acks are one-way: there is no simulated return path, so the delay is `t_deliver_ms - t_send_ms`
   (queue wait included), not a round trip. A frame with no ack after a timeout counts as lost.
   Receivers order frames by `seq`.
+
+**Binary frame** (v2, #105; `kadem.gateway.frames` owns `encode()`/`decode()`). The same `frame` as one binary
+WebSocket message, big-endian, 9 bytes of header then the raw payload (no base64):
+
+| Offset | Size | Field | Notes |
+|---|---|---|---|
+| 0 | 1 | `version` | 1 (anything else is dropped) |
+| 1 | 1 | `leg` | the call's short id from `call_accepted` / `call_incoming` (4.2) |
+| 2 | 2 | `seq` | u16, the low 16 bits of `seq` |
+| 4 | 1 | `tier`, `kind` | low nibble `tier` (1-3), high nibble `kind`: 0 `audio`, 1 `intro`, 2 `utterance` |
+| 5 | 4 | `t_send_ms` | u32, the low 32 bits of `t_send_ms` |
+| 9 | rest | `payload` | the payload bytes of section 3 / 5 |
+
+- A peer sends binary frames only for a call that has a `leg`, and only after its `welcome` said `"binary":true`.
+  JSON frames stay valid on every call, so a peer may mix them.
+- Truncated fields are restored to the value nearest a reference: `seq` to the last `seq` of that call (the relay
+  per sender, the receiver per leg), `t_send_ms` to the reader's own clock. `seq` therefore wraps safely as long
+  as reordering stays under 32 768 frames, and `t_send_ms` as long as the clocks differ by less than 24 days.
+- The relay handles a binary frame exactly like the JSON one: same link, admission, queue, loss, `window`, `calls`
+  and per-call figures. Bandwidth accounting (section 3) is unchanged: payload bytes (`len(payload)`, header not
+  counted) plus `overhead_bytes`.
+- The ack stays JSON, with the full `seq`. Delivery: a callee that said `"binary":true` gets the binary message
+  unchanged (no `t_recv_ms`); any other callee gets the JSON `frame` the relay rebuilds from it (with `t_recv_ms`).
+  A JSON frame is forwarded as JSON to every callee.
 
 ### 4.4 Link model and control
 Each named link is one shared bottleneck toward the callee: token bucket of `link_kbps`, FIFO queue,
@@ -315,6 +349,7 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   set per direction from the relay control page.
 - Each direction is therefore its own bottleneck with its own admission, tier, `tier_change` and acks: the
   relay's v1 call model is unchanged.
+- Gateways say `"binary":true` in `hello` and send their frames as binary frames (4.3) once the call has a `leg`.
 
 ### 8.2 Phone leg (Asterisk AudioSocket)
 - Asterisk's dialplan sends each call on a gateway extension to `AudioSocket(<uuid>,127.0.0.1:<port>)`; the
@@ -370,3 +405,12 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   utterance into the phone leg, paced by its prosody.
 - **Echo gate**: while a gateway plays TTS into a phone leg (and for a short tail after), it does not cut or
   transcribe utterances from that leg, so the far side's text is not sent back.
+- **Seal** (G11, #113): with `KADEM_GATEWAY_KEY` (32 bytes as 64 hex characters, never in the repo or a log) set
+  on both gateways, every frame payload of a pair is sealed with ChaCha20-Poly1305 by the sending gateway and
+  opened by the receiving one (`kadem.gateway.seal`). The pair key is HKDF-SHA256 of the master key with info
+  `kadem-gateway-seal-v1|<pair>`; the 12-byte nonce is the direction byte (`a-b` = 1, `b-a` = 2), three zero
+  bytes and the full `seq` as u64 big-endian, and is not sent; the associated data is `<call_id>|<tier>|<kind>`.
+  A sealed payload is the plaintext plus a 16-byte tag (section 3). A frame that does not open is dropped and
+  played like a lost one. Without the key a gateway sends and expects plain payloads and warns once at start;
+  both gateways must agree. The relay, the frame message and the binary frame (4.3) are unchanged: only the
+  payload bytes differ. No replay protection beyond the receiver's `seq` order.

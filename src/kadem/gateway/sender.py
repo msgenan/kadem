@@ -20,7 +20,13 @@ edge does for a browser caller, with the phone leg as the microphone and no push
   as soon as the leg leaves tier 2 or ends. No free model counts as a refused tier (tier 3 next).
 
 The leg does not own the relay connection: the gateway process reads the relay and hands this
-leg the messages with its `call_id` (`handle`); `send` writes one message to the relay.
+leg the messages with its `call_id` (`handle`); `send` writes one message to the relay. Given
+`send_bytes` (the process said `"binary":true` in `hello`) and a `leg` in `call_accepted`, frames
+go out through it as binary frames (`gateway.frames`, contract 4.3); otherwise as JSON.
+
+Given `seal_key` (the master key from `KADEM_GATEWAY_KEY`), every frame payload is sealed with
+the leg's `LegSeal` (`gateway.seal`, contract 8.4) just before it leaves; the 16-byte tag is part of
+the payload in the leg's byte counts and acks (contract 3). Without it frames leave unsealed.
 """
 
 from __future__ import annotations
@@ -46,7 +52,9 @@ from kadem.edge import relay_client as rc
 from kadem.edge.meaning import TextChannel
 from kadem.edge.measure import LinkMeter
 from kadem.edge.tier_select import BOTTOM, SelectConfig, TierSelector, verdict
+from kadem.gateway import frames
 from kadem.gateway.mimi_pool import MimiPool
+from kadem.gateway.seal import LegSeal
 from kadem.gateway.segmenter import ONSET_S, PAD_S, EchoGate, Segmenter
 from kadem.gateway.segmenter import Utterance as Speech
 
@@ -63,6 +71,7 @@ ACK_DRAIN_S = 3.0  # then this long for acks: queue_ms_max (1.5 s) + latency, wi
 NO_PLACE = Location(lat_e5=0, lon_e5=0)  # TextChannel needs one; stripped before sending
 
 SendJson = Callable[[dict[str, Any]], Awaitable[None]]
+SendBytes = Callable[[bytes], Awaitable[None]]
 
 
 class AudioEncoder(Protocol):
@@ -119,10 +128,14 @@ class SenderLeg:
         gate: EchoGate | None = None,
         select: SelectConfig | None = None,
         monotonic: Callable[[], float] = time.monotonic,
+        send_bytes: SendBytes | None = None,
+        seal_key: bytes | None = None,
     ) -> None:
         self._send = send
+        self._send_bytes = send_bytes
         self.pair, self.direction, self.to = pair, direction, to
         self.call_id = f"{pair}-{direction}"
+        self._seal = LegSeal(seal_key, self.call_id) if seal_key is not None else None
         self.caller_id, self.label = caller_id, label
         self.kadem, self.live, self.dial = kadem, live, dial
         self._text = text if text is not None else TextChannel(sample_rate=PHONE_SAMPLE_RATE)
@@ -152,6 +165,7 @@ class SenderLeg:
         self._sample = self._meter.sample(0)
         self._verdict = "unknown"
         self._seq = 0
+        self._leg: int | None = None  # binary-frame short id from `call_accepted`
         self._tx_frames = self._tx_bytes = self._payload_last = 0
         self._settled = 0
         self.utterances = 0
@@ -197,6 +211,9 @@ class SenderLeg:
             self._settled += 1
         elif kind == "call_accepted" and self.state == "calling":
             self.state, self.tier = "connected", int(msg.get("tier", self.tier))
+            leg = msg.get("leg")
+            if self._send_bytes and isinstance(leg, int) and not isinstance(leg, bool):
+                self._leg = leg
             self._selector = TierSelector(self.tier, now, self._select)
         elif kind == "call_busy" and self.state == "calling":
             await self._busy(msg)
@@ -360,12 +377,19 @@ class SenderLeg:
 
     async def _send_frame(self, kind: str, payload: bytes) -> None:
         self._seq += 1
+        if self._seal is not None:  # the tag counts as payload (contract 3)
+            payload = self._seal.seal(self._seq, payload, tier=self.tier, kind=kind)
         now = rc.epoch_ms()
         self._meter.sent(self._seq, now, len(payload))
         self._tx_frames += 1
         self._tx_bytes += len(payload)
         self._payload_last = len(payload)
-        await self._send(rc.frame(self.call_id, self._seq, self.tier, kind, payload, now))
+        if self._leg is not None and self._send_bytes is not None:
+            await self._send_bytes(
+                frames.encode(self._leg, self._seq, self.tier, kind, now, payload)
+            )
+        else:
+            await self._send(rc.frame(self.call_id, self._seq, self.tier, kind, payload, now))
 
     def _transcribe(self, speech: Speech) -> None:
         if not self.kadem or self.state != "connected":

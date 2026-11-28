@@ -8,6 +8,10 @@ JSON file (`--schedule`, a list of `{"süre_s", "link_kbps", "loss"?, "latency_m
 works), or defaults to 64 -> 3 -> 0.6 -> 3 -> 64 kbps, 20 s each. The relay address comes from
 `KADEM_RELAY_URL` (a `ws://` URL is turned into `http://`) unless `--relay` is given.
 
+A field a step leaves out keeps its previous value on the relay (a 5 % loss from a rehearsal would
+stay on the next 64 kbps step). The default schedule therefore sets every step to 0 % loss and the
+relay's default 80 ms latency; write both in your own `--steps` / `--schedule` when it matters.
+
 Usage: uv run python scripts/stage_link.py --dry-run
        uv run python scripts/stage_link.py --links a-b,b-a --manual
        uv run python scripts/stage_link.py --steps 10:64,10:3,10:0.6:5
@@ -30,7 +34,11 @@ from typing import Any
 
 DEFAULT_RELAY_URL = "ws://127.0.0.1:8800"
 DEFAULT_LINKS = ("a-b", "b-a")
-DEFAULT_STEPS = "20:64,20:3,20:0.6,20:3,20:64"
+DEFAULT_LOSS_PCT = 0
+DEFAULT_LATENCY_MS = 80  # relay LinkConfig default (contract 4.4)
+DEFAULT_STEPS = ",".join(
+    f"20:{kbps}:{DEFAULT_LOSS_PCT}:{DEFAULT_LATENCY_MS}" for kbps in ("64", "3", "0.6", "3", "64")
+)
 HTTP_TIMEOUT_S = 5.0
 
 
