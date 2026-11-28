@@ -69,7 +69,7 @@ def create_app(
                 listeners.discard(ws)
 
         while True:
-            item = await hub.queue.get()
+            item = await hub.next()  # decodes audio; Mimi in a worker thread
             await asyncio.gather(
                 *(send(ws, item) for ws in list(listeners)), return_exceptions=True
             )
@@ -79,6 +79,7 @@ def create_app(
         stop = asyncio.Event()
         tasks = [asyncio.create_task(push_loop()), asyncio.create_task(live_loop())]
         if connect_relay:
+            hub.warm_up()  # load Mimi in the background so tier 2 plays from its first frame
             tasks.append(asyncio.create_task(run_relay_client(relay_url, state, stop=stop)))
         try:
             yield
