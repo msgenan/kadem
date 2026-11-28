@@ -407,6 +407,8 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
 - An `utterance` frame's `tier` is the tier that utterance's audio went in (#151): 1 or 2 when all of its audio
   left as `audio` frames, 3 when any part of it did not (spoken in tier 3, or cut by a step down to 3). It may
   therefore differ from the call's tier at the moment the text is sent (Whisper finishes after the change).
+  A tier change to or from tier 3 while someone speaks also cuts the utterance there, so each part carries one
+  tier: no part is both heard and read, none is lost (a part too short to transcribe stays with the rest).
 - **Receiving gateway**: tier 1 → Opus decode, tier 2 → Mimi decode, both resampled to 8 kHz into a playout
   buffer ordered by `seq` (gaps filled with silence, depth bounded, 20 ms pacing). Tier 3 → Piper reads each
   utterance into the phone leg, paced by its prosody.

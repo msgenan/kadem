@@ -18,9 +18,13 @@ edge does for a browser caller, with the phone leg as the microphone and no push
   frames count as silence and go to the encoder as zeros, so the far side is not sent back.
 - **Tiers**: acks feed a `LinkMeter`, a `TierSelector` steps the call down at once on a bad link
   and back up slowly; a dial that finds the line full asks again one tier lower with the same
-  `call_id`. Kadem off stays in tier 1 and a full line ends the leg as `busy`. Back up from tier 3,
-  audio starts with the next utterance: the one being spoken goes as text only, so the far side
-  neither hears half of it nor hears it twice.
+  `call_id`. Kadem off stays in tier 1 and a full line ends the leg as `busy`.
+- **A tier change cuts the utterance** being spoken (#151, contract 8.4), so no part of it is heard
+  twice or lost. Down to tier 3: the part before the change was heard, it is cut after the quietest
+  20 ms of the last `DOWN_LOOKBACK_S` (a word gap if there is one) and its text goes in the old
+  tier, not read; the rest is read. Up from tier 3: audio waits for the first pause within
+  `UP_WAIT_S`, the part before it is read and the rest is heard. A part too short to transcribe
+  is not cut off: down, the whole utterance is read; up, audio starts with the next utterance.
 - **Mimi**: the tier-2 encoder takes its own model from the gateway's `MimiPool` and gives it back
   when the leg goes up to tier 1 or ends. Through tier 3 it keeps the model, so a return to tier 2
   goes on with the stream the far decoder is in (the far side resets its decoder only after tier-1
@@ -72,6 +76,8 @@ log = logging.getLogger("kadem.gateway.sender")
 
 TIER_FRAME_PCM = {1: PACKET_BYTES_PCM * PACKETS_PER_FRAME, 2: PAYLOAD_BYTES_PCM}  # 24 kHz bytes
 MAX_UTTERANCE_S = 8.0  # one text packet at least this often while someone talks on
+DOWN_LOOKBACK_S = 0.2  # down to tier 3 mid-utterance: cut at the quietest frame this far back
+UP_WAIT_S = 0.3  # up from tier 3 mid-utterance: start audio at the first pause within this
 # Audio before the onset that is sent with a talk spurt. The far side plays the whole spurt this
 # much later, so it is kept short (#144); the segmenter's own `PAD_S` (Whisper's cut) is longer.
 AUDIO_PAD_S = 0.06
@@ -181,7 +187,8 @@ class SenderLeg:
         self._pending_pcm = 0  # 24 kHz bytes fed to the encoder that have not left as a frame
         self._covered = False  # every frame of the current utterance has left as audio so far
         self._audio_tier = 1  # tier of the last audio frame sent
-        self._hold_audio = False  # up from tier 3: no audio until the next utterance starts
+        self._hold_audio = False  # up from tier 3: no audio until a cut or the next utterance
+        self._up_wait = 0  # phone frames left to find a pause to cut at after going up
         self._audio_lock = asyncio.Lock()  # encode + send vs. flush + tier switch
         self._inflight: asyncio.Future[list[bytes]] | None = None  # the Mimi encode thread
         self._meter = LinkMeter()
@@ -327,8 +334,14 @@ class SenderLeg:
             self._pending_pcm = 0
             if old != tier and not (old == 2 and tier == 3):
                 self._drop_encoder(old)  # tier 3 keeps the Mimi stream for the way back up
-            if old == 3 and tier < 3:
+            if old == 3 and tier < 3 and self._segmenter.speaking:
                 self._hold_audio = True
+                self._up_wait = round(UP_WAIT_S / PHONE_FRAME_S)
+            elif old < 3 and tier == 3 and self._segmenter.speaking:
+                heard = self._segmenter.split(DOWN_LOOKBACK_S)
+                if heard is not None:
+                    self._transcribe(heard, self._audio_tier if self._covered else BOTTOM)
+                self._covered = False  # the rest leaves no audio
         self._selector.accepted(tier, rc.epoch_ms())
 
     async def _tick_loop(self) -> None:
@@ -377,6 +390,16 @@ class SenderLeg:
         if speaking and not was:  # an utterance starts: audio may start again after tier 3
             self._hold_audio = False
             self._covered = True
+        elif self._hold_audio and self._up_wait > 0 and not ended:
+            self._up_wait -= 1
+            if self._segmenter.pause or self._up_wait == 0:
+                read = self._segmenter.split()  # this frame is the last one read
+                if read is not None:
+                    self._transcribe(read, BOTTOM)
+                    self._hold_audio, self._covered = False, True
+                    self._preroll.clear()  # audio starts with the next frame
+                    return
+                self._up_wait = 0  # too short to cut: audio waits for the next utterance
         if speaking or was:
             chunks = list(self._preroll)  # just started: the pre-roll; else only this chunk
             self._preroll.clear()

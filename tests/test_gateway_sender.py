@@ -28,8 +28,8 @@ from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
 from kadem.gateway.mimi_pool import MimiPool
 from kadem.gateway.receiver import Receiver
 from kadem.gateway.seal import TAG_BYTES, LegSeal
-from kadem.gateway.segmenter import ONSET_S, EchoGate
-from kadem.gateway.sender import SenderLeg, is_line_noise, phone_packet
+from kadem.gateway.segmenter import ONSET_S, PAD_S, EchoGate
+from kadem.gateway.sender import BOTTOM, SenderLeg, is_line_noise, phone_packet
 
 TEXT = "Merhaba, beni duyuyor musun"
 
@@ -445,36 +445,116 @@ async def test_heard_speech_is_not_read_again_after_a_step_down_to_3(relay: Memo
     await r.close()
 
 
-async def test_speech_cut_by_a_step_down_to_3_is_read_whole(relay: MemoryRelay) -> None:
+@dataclass
+class Heard:
+    """What the far side gets of one leg, in 20 ms phone frames (the segmenter's clock)."""
+
+    audio: set[int] = field(default_factory=set)  # frames that left as audio
+    text: list[tuple[set[int], int]] = field(default_factory=list)  # (frames, tier) per utterance
+
+    def read(self) -> set[int]:  # tier-3 utterances: read aloud
+        return set().union(*(frames for frames, t in self.text if t == BOTTOM))
+
+    def spoken(self) -> set[int]:
+        return set().union(*(frames for frames, _ in self.text))
+
+
+def listen(leg: SenderLeg) -> Heard:
+    """Record which phone frames go out as audio and which as each utterance's text."""
+    heard, seg = Heard(), leg._segmenter  # pyright: ignore[reportPrivateUsage]
+    encode, transcribe = leg._encode, leg._transcribe  # pyright: ignore[reportPrivateUsage]
+
+    async def _encode(chunks: list[bytes], *, end: bool) -> bool:
+        now = seg._t  # pyright: ignore[reportPrivateUsage]
+        sent = await encode(chunks, end=end)
+        if sent:
+            heard.audio.update(range(now - len(chunks), now))
+        return sent
+
+    def _transcribe(speech: Any, tier: int) -> None:
+        first = round(speech.start_s / 0.02)
+        heard.text.append((set(range(first, round(speech.end_s / 0.02))), tier))
+        transcribe(speech, tier)
+
+    leg._encode = _encode  # type: ignore[method-assign]
+    leg._transcribe = _transcribe  # type: ignore[method-assign]
+    return heard
+
+
+# The pre-roll (AUDIO_PAD_S + onset) is shorter than the segmenter's lead pad (PAD_S): an
+# utterance's first few frames are padding that never leaves as audio, by design (#154).
+LEAD_FRAMES = round((PAD_S - sender_mod.AUDIO_PAD_S) / 0.02) + 1
+
+
+async def test_step_down_to_3_mid_utterance_cuts_it_without_repeat_or_loss(
+    relay: MemoryRelay,
+) -> None:
+    # Tour 1 (#151): the head of the cut utterance was heard as Mimi, then all of it was read.
     r = await rig(relay)
     await until(lambda: r.leg.state == "connected")
+    heard = listen(r.leg)
     await tier(r.leg, 2)
-    await say(r.leg, speech(0.8))
-    await tier(r.leg, 3)  # mid-utterance: the rest of it leaves no audio
-    await say(r.leg, speech(0.8), silence(1.0))
-    await until(lambda: len(relay.frames("utterance")) == 1)
-    assert relay.frames("utterance")[0]["tier"] == 3  # only part was heard: read all of it
+    await say(r.leg, speech(1.0))
+    await tier(r.leg, 3)  # mid-utterance
+    await say(r.leg, speech(1.0), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) == 2)
+    assert [f["tier"] for f in relay.frames("utterance")] == [2, 3]  # heard part, read part
+    twice = heard.audio & heard.read()
+    assert len(twice) <= round(sender_mod.DOWN_LOOKBACK_S / 0.02)  # at most the cut's lookback
+    lost = heard.spoken() - heard.audio - heard.read()
+    assert len(lost) <= LEAD_FRAMES and min(lost, default=0) < 10  # only the lead pad
     await r.close()
 
 
-async def test_up_from_3_mid_utterance_starts_audio_with_the_next_one(relay: MemoryRelay) -> None:
+async def test_step_up_from_3_mid_utterance_cuts_it_at_a_pause(relay: MemoryRelay) -> None:
     r = await rig(relay)
     await until(lambda: r.leg.state == "connected")
     await tier(r.leg, 2)
     await tier(r.leg, 3)
-    await say(r.leg, speech(0.6))
+    heard = listen(r.leg)
+    await say(r.leg, speech(0.8))
     await tier(r.leg, 2)  # back up while the caller is still talking
-    await say(r.leg, speech(0.6), silence(1.0))
-    await until(lambda: len(relay.frames("utterance")) == 1)
-    assert relay.frames("audio") == []  # not the second half of a sentence out of nowhere
-    assert relay.frames("utterance")[0]["tier"] == 3  # the far side reads it instead
     await say(r.leg, speech(1.0), silence(1.0))
     await until(lambda: len(relay.frames("utterance")) == 2)
-    assert relay.frames("audio") and {f["tier"] for f in relay.frames("audio")} == {2}
-    assert relay.frames("utterance")[1]["tier"] == 2
+    assert [f["tier"] for f in relay.frames("utterance")] == [3, 2]  # read part, heard part
+    assert not heard.audio & heard.read()  # nothing twice
+    lost = heard.spoken() - heard.audio - heard.read()
+    assert len(lost) <= LEAD_FRAMES  # only the lead pad
+    first_audio = min(heard.audio)
+    assert first_audio - 40 <= round(sender_mod.UP_WAIT_S / 0.02)  # audio within UP_WAIT_S
+    assert {f["tier"] for f in relay.frames("audio")} == {2}
     assert r.pool.in_use == 1  # the same Mimi stream all along (pool of one)
     await r.close()
     assert r.pool.in_use == 0
+
+
+async def test_step_up_cuts_at_the_first_word_gap(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await tier(r.leg, 2)
+    await tier(r.leg, 3)
+    heard = listen(r.leg)
+    await say(r.leg, speech(0.8))
+    await tier(r.leg, 2)
+    await say(r.leg, speech(0.1), silence(0.04), speech(1.0), silence(1.0))  # a gap after 0.1 s
+    await until(lambda: len(relay.frames("utterance")) == 2)
+    assert min(heard.audio) == 40 + 5 + 1  # the frame after the first gap frame
+    assert not heard.audio & heard.read()
+    await r.close()
+
+
+async def test_a_too_short_head_is_not_cut_off(relay: MemoryRelay) -> None:
+    # Under MIN_SPEECH_S before the change: no utterance can be made of it, so nothing is cut;
+    # the whole utterance is read (down) and nothing of it is lost.
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await tier(r.leg, 2)
+    await say(r.leg, speech(0.1))
+    await tier(r.leg, 3)
+    await say(r.leg, speech(1.0), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) == 1)
+    assert relay.frames("utterance")[0]["tier"] == 3
+    await r.close()
 
 
 async def test_up_from_3_in_a_long_utterance_starts_audio_at_its_next_cut(
