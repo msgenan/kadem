@@ -23,12 +23,15 @@ from kadem.edge import meaning
 from kadem.edge import relay_client as rc
 from kadem.edge.app import FRAME_PCM_BYTES, CallState, EdgeSession, create_app, default_encoder
 from kadem.edge.meaning import TextChannel, intro_packet, utterance_fields
+from kadem.edge.tier_select import SelectConfig
 
 
 @dataclass
 class FakeRelay:
     busy: str | None = None
+    full_tiers: tuple[int, ...] = ()  # call_busy no_capacity for these tiers only
     tier_busy: str | None = None
+    drop: bool = False  # ack every frame as dropped
     ack_delay: float = 0.0  # like the real relay, which acks after latency + queue wait
     acked: int = 0
     acked_at_hangup: int | None = None
@@ -44,11 +47,8 @@ class FakeRelay:
             msg = json.loads(raw)
             self.received.append(msg)
             if msg["type"] == "call_request":
-                reply = (
-                    {"type": "call_busy", "reason": self.busy}
-                    if self.busy
-                    else {"type": "call_accepted"}
-                )
+                busy = self.busy or ("no_capacity" if msg["tier"] in self.full_tiers else None)
+                reply = {"type": "call_busy", "reason": busy} if busy else {"type": "call_accepted"}
                 await ws.send(json.dumps({**reply, "call_id": msg["call_id"], "tier": msg["tier"]}))
             elif msg["type"] == "tier_change":
                 reply = (
@@ -59,7 +59,7 @@ class FakeRelay:
                 await ws.send(json.dumps({**reply, "call_id": msg["call_id"], "tier": msg["tier"]}))
             elif msg["type"] == "frame":
                 ack = {"type": "ack", "call_id": msg["call_id"], "seq": msg["seq"]}
-                ack |= {"delivered": True, "t_deliver_ms": 0}
+                ack |= {"delivered": not self.drop, "t_deliver_ms": msg["t_send_ms"] + 90}
                 if self.ack_delay:
                     asyncio.get_running_loop().call_later(
                         self.ack_delay, lambda a=ack: asyncio.ensure_future(self._ack(ws, a))
@@ -484,4 +484,86 @@ async def test_hangup_waits_until_the_relay_settled_every_frame(relay: FakeRelay
     await until(lambda: relay.acked_at_hangup is not None)
     assert len(frames(relay, "utterance")) == 1
     assert relay.acked_at_hangup == len(relay.of_type("frame")) == 2
+    await edge.close()
+
+
+# --- measurement and automatic tiers (#15) ---------------------------------------------------
+
+QUICK = SelectConfig(settle_ms=0, min_frames=3, up_hold_ms=60_000)
+
+
+def auto_session(relay: FakeRelay) -> tuple[Browser, EdgeSession]:
+    page = Browser()
+    text = TextChannel(Transcriber(backend=FakeWhisper()))
+    edge = EdgeSession(
+        page.send_json,
+        page.send_bytes,
+        relay.url,
+        text=text,
+        make_encoder=encoders,
+        location=HERE,
+        select=QUICK,
+    )
+    return page, edge
+
+
+async def test_status_carries_the_measurement_and_monitor(relay: FakeRelay) -> None:
+    page, edge = auto_session(relay)
+    await edge.handle_text({"type": "call", "kadem": False})
+    await until(lambda: page.last["state"] == "connected")
+    await speak(edge, 0.6)
+    await until(lambda: page.last["meas"].get("delivered", 0) >= 10)
+    meas = page.last["meas"]
+    assert meas["delay_ms"] == 90 and meas["loss_pct"] == 0  # t_deliver - t_send
+    assert page.last["monitor"] == f"{relay.url}/ws/monitor" and page.last["link"] == "main"
+    assert page.last["auto"] is True
+    await edge.close()
+
+
+async def test_bad_link_steps_the_call_down_by_itself(relay: FakeRelay) -> None:
+    page, edge = auto_session(relay)
+    await edge.handle_text({"type": "call", "kadem": True})
+    await until(lambda: page.last["state"] == "connected")
+    relay.drop = True
+    await speak(edge, 0.6)
+    await until(lambda: page.last["tier"] == 2)
+    assert relay.of_type("tier_change")[0]["tier"] == 2
+    assert page.last["verdict"] == "bad"
+    await edge.close()
+
+
+async def test_kadem_off_or_a_hand_picked_tier_never_moves(relay: FakeRelay) -> None:
+    for start in ({"type": "call", "kadem": False}, {"type": "tier", "tier": 1}):
+        page, edge = auto_session(relay)
+        relay.drop = False
+        await edge.handle_text(start)
+        if start["type"] == "tier":
+            assert page.last["auto"] is False
+            await edge.handle_text({"type": "call", "kadem": True})
+        await until(lambda p=page: p.last["state"] == "connected")
+        relay.drop = True
+        await speak(edge, 0.6)
+        await until(lambda p=page: p.last.get("verdict") == "bad")
+        assert relay.of_type("tier_change") == [] and page.last["tier"] == 1
+        await edge.close()
+        relay.received.clear()
+
+
+async def test_refused_tier_goes_one_lower_and_full_line_redials_lower(relay: FakeRelay) -> None:
+    relay.full_tiers = (1, 2)
+    page, edge = auto_session(relay)
+    await edge.handle_text({"type": "call", "kadem": True})
+    await until(lambda: page.last["state"] == "connected")
+    assert [r["tier"] for r in relay.of_type("call_request")] == [1, 2, 3]
+    assert page.last["tier"] == 3 and page.last["reason"] is None
+    await edge.close()
+
+    relay.full_tiers, relay.received = (), []
+    page, edge = auto_session(relay)
+    await edge.handle_text({"type": "call", "kadem": True})
+    await until(lambda: page.last["state"] == "connected")
+    relay.tier_busy, relay.drop = "no_capacity", True
+    await speak(edge, 0.6)
+    await until(lambda: len(relay.of_type("tier_change")) >= 2)
+    assert [c["tier"] for c in relay.of_type("tier_change")][:2] == [2, 3]
     await edge.close()

@@ -13,7 +13,7 @@ from kadem.codecs import anlam
 from kadem.codecs.anlam import AnlamFields, Counts, Hazard, Location, Prosody
 from kadem.codecs.opus import OpusEncoder
 from kadem.edge import relay_client as rc
-from kadem.edge.listener import Listener, describe
+from kadem.edge.listener import AUDIO_FRAME_PCM, Listener, concealment, describe
 
 HERE = Location(4098100, 2872150)
 TEXT = "bina çöktü üç kişi enkaz altında"
@@ -65,3 +65,24 @@ async def test_listener_speaks_tier3_and_saves_the_call(
     pcm, sr = sf.read(tmp_path / "mac-1.wav", dtype="int16")
     # 60 ms Opus (less the decoder's first-frame delay) + 0.1 s speech
     assert sr == 24_000 and abs(np.asarray(pcm).size - (1440 + 2400)) <= 32
+
+
+def test_concealment_fills_only_gaps_between_audio_frames_of_one_tier() -> None:
+    assert concealment(None, 5, 1) == b""
+    assert concealment((4, "audio", 1), 5, 1) == b""
+    assert concealment((4, "audio", 1), 7, 1) == bytes(2 * AUDIO_FRAME_PCM[1])  # 2 x 60 ms
+    assert len(concealment((4, "audio", 2), 6, 2)) == 15360  # one 320 ms Mimi payload
+    assert concealment((4, "utterance", 1), 7, 1) == b""  # the gap may have been text
+    assert concealment((4, "audio", 1), 7, 2) == b""  # tier changed in between
+    assert concealment((4, "audio", 1), 3, 1) == b""  # out of order: nothing to fill
+
+
+async def test_lost_audio_frame_becomes_silence(tmp_path: Path) -> None:
+    listener = Listener(tmp_path, speak=False, play=False)
+    await listener.handle({"type": "call_incoming", "call_id": "c", "tier": 1, "caller": {}})
+    enc = OpusEncoder()
+    frames = enc.encode_frames(bytes(2880 * 3))
+    await listener.handle(rc.frame("c", 1, 1, "audio", frames[0]))
+    await listener.handle(rc.frame("c", 3, 1, "audio", frames[2]))  # seq 2 lost
+    log = listener.calls["c"]
+    assert log.concealed == AUDIO_FRAME_PCM[1]

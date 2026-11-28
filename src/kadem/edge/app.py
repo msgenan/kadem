@@ -3,8 +3,9 @@
 The browser sends PCM s16le mono 24 kHz in 20 ms chunks (binary WebSocket messages)
 while push-to-talk is held, plus JSON control messages:
 
-    {"type":"call","kadem":true}     dial 112 (Kadem off: tier 1; on: the picked tier)
-    {"type":"tier","tier":3}         pick a tier by hand (automatic selection comes with #15)
+    {"type":"call","kadem":true}     dial 112 (Kadem off: tier 1; on: tier 1 or the picked tier)
+    {"type":"tier","tier":3}         pick a tier by hand (turns automatic selection off)
+    {"type":"auto"}                  let the edge pick the tier (the default)
     {"type":"ptt","down":true}       push-to-talk pressed / released
     {"type":"hangup"}
 
@@ -12,7 +13,13 @@ With Kadem on, every push-to-talk utterance is also transcribed locally and sent
 `utterance` AnlamPacket, and an `intro` packet goes out when the call is accepted (contract 3, 5).
 Tier 1 sends Opus, tier 2 Mimi, tier 3 no audio at all, only the text packets.
 
-The edge answers with `{"type":"status", ...}` JSON after every change and forwards any audio
+Every frame's ack feeds `measure.LinkMeter` (goodput, loss, one-way delay). With Kadem on and the
+tier on automatic, `tier_select.TierSelector` steps the call down as soon as the link turns bad and
+back up slowly once it is good again (contract 4.2-4.3); a dial that finds the line full is retried
+one tier lower, so a Kadem call is never "busy".
+
+The edge answers with `{"type":"status", ...}` JSON after every change and four times a second
+during a call (with the measurement, for the page's graph), and forwards any audio
 the callee sends back as binary PCM in the same format, for playback.
 """
 
@@ -24,7 +31,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import Any, Protocol
@@ -38,6 +45,8 @@ from kadem.codecs.neural import PAYLOAD_BYTES_PCM, MimiEncoder, load_mimi
 from kadem.codecs.opus import PACKET_BYTES_PCM, PACKETS_PER_FRAME, OpusDecoder, OpusEncoder
 from kadem.edge import relay_client as rc
 from kadem.edge.meaning import TextChannel, caller_location, intro_packet
+from kadem.edge.measure import LinkMeter
+from kadem.edge.tier_select import SelectConfig, TierSelector, verdict
 
 log = logging.getLogger("kadem.edge")
 
@@ -48,6 +57,8 @@ TIERS = (1, 2, 3)
 LIVE_LABEL = "Canlı arayan"
 TEXT_DRAIN_S = 15.0  # on hangup, wait this long for utterances still being transcribed
 ACK_DRAIN_S = 3.0  # then this long for acks: queue_ms_max (1.5 s) + latency, with margin
+TICK_S = 0.25  # measurement, tier decision and status push during a call
+SHOW_WINDOW_MS = 2000  # the page shows the last 2 s of acks
 
 SendJson = Callable[[dict[str, Any]], Awaitable[None]]
 SendBytes = Callable[[bytes], Awaitable[None]]
@@ -71,8 +82,10 @@ def default_encoder(tier: int) -> AudioEncoder:
 class CallState:
     """What the caller page shows. `state` is idle | calling | connected | busy | ended | error.
 
-    `pick` is the tier chosen by hand (kept across calls); `tier` the one the relay granted.
-    `note` explains a refused tier change or a codec that could not be loaded.
+    `auto` lets the edge pick the tier; `pick` is the tier asked for (by hand: kept across calls),
+    `tier` the one the relay granted. `note` explains a refused tier change or a codec that could
+    not be loaded. `meas` is the last 2 s of acks (`measure.Sample.as_dict`), `verdict` the
+    selector's reading of the link.
     """
 
     state: str = "idle"
@@ -80,6 +93,7 @@ class CallState:
     call_id: str | None = None
     tier: int = 1
     pick: int = 1
+    auto: bool = True
     kadem: bool = False
     ptt: bool = False
     seq: int = 0
@@ -96,14 +110,17 @@ class CallState:
     last_kind: str | None = None
     last_bytes: int = 0
     last_text: str = ""
+    meas: dict[str, Any] = field(default_factory=dict)
+    verdict: str | None = None
 
     def start(self, call_id: str, kadem: bool, tier: int = 1) -> None:
         self.state, self.call_id, self.kadem, self.tier = "calling", call_id, kadem, tier
         self.ptt = False
         self.seq = self.frames_sent = self.bytes_sent = self.delivered = self.dropped = 0
         self.text_bytes = self.transcribing = self.utterances = self.last_bytes = 0
-        self.reason = self.note = self.last_kind = None
+        self.reason = self.note = self.last_kind = self.verdict = None
         self.last_text = ""
+        self.meas = {}
 
     def next_seq(self) -> int:
         self.seq += 1
@@ -166,6 +183,7 @@ class EdgeSession:
         text: TextChannel | None = None,
         make_encoder: Callable[[int], AudioEncoder] = default_encoder,
         location: Location | None = None,
+        select: SelectConfig | None = None,
     ) -> None:
         self._send_json = send_json
         self._send_bytes = send_bytes
@@ -183,9 +201,14 @@ class EdgeSession:
         self._pending_pcm = 0  # PCM bytes fed to the encoder that have not left as a frame yet
         self._utterance = bytearray()  # PCM of the push-to-talk press in progress (Kadem on)
         self._text_tasks: set[asyncio.Task[None]] = set()
+        self._select = select
+        self._meter = LinkMeter()
+        self._selector = TierSelector(cfg=select)
+        self._ticker: asyncio.Task[None] | None = None
 
     async def push_status(self) -> None:
-        await self._send_json(self.call.to_message())
+        monitor = f"{rc.peer_endpoint(self._relay_url).removesuffix('/ws/peer')}/ws/monitor"
+        await self._send_json({**self.call.to_message(), "link": self.link, "monitor": monitor})
 
     async def connect_relay(self) -> bool:
         if self._client is not None:
@@ -210,11 +233,20 @@ class EdgeSession:
             if msg.get("type") == "frame" and mine:
                 await self._play_incoming(msg)
                 continue
-            if msg.get("type") == "tier_accepted" and mine:
+            kind = msg.get("type")
+            if kind == "ack" and mine:
+                delivered, t_deliver = bool(msg.get("delivered")), int(msg.get("t_deliver_ms", 0))
+                self._meter.acked(int(msg.get("seq", -1)), delivered, t_deliver, rc.epoch_ms())
+            if kind == "tier_accepted" and mine:
                 await self._flush()  # the old tier's last partial frame leaves on the old tier
                 self._pending_pcm = 0
-            accepted = msg.get("type") == "call_accepted" and self.call.state == "calling"
+                self._selector.accepted(int(msg.get("tier", self.call.tier)), rc.epoch_ms())
+            if kind == "call_busy" and mine and await self._redial_lower(msg):
+                continue
+            accepted = kind == "call_accepted" and self.call.state == "calling"
             if self.call.on_relay(msg):
+                if kind == "tier_busy" and mine:
+                    await self._tier_refused(int(msg.get("tier", 0)))
                 await self.push_status()
                 if accepted and mine and self.call.state == "connected" and self.call.kadem:
                     await self._send_text("intro", intro_packet(self._location))
@@ -245,6 +277,8 @@ class EdgeSession:
             await self._dial(bool(msg.get("kadem", False)))
         elif kind == "tier":
             await self._pick_tier(int(msg.get("tier", 0)))
+        elif kind == "auto":
+            await self._set_auto()
         elif kind == "ptt":
             await self._ptt(bool(msg.get("down", False)))
         elif kind == "hangup":
@@ -268,12 +302,16 @@ class EdgeSession:
             return
         for payload in payloads:
             self._pending_pcm -= TIER_FRAME_PCM[self.call.tier]
-            msg = rc.frame(
-                self.call.call_id, self.call.next_seq(), self.call.tier, "audio", payload
-            )
-            await self._client.send(msg)
+            await self._send_frame("audio", payload)
             self.call.count_sent(payload)
         await self.push_status()
+
+    async def _send_frame(self, kind: str, payload: bytes) -> None:
+        assert self._client is not None and self.call.call_id is not None
+        seq, now = self.call.next_seq(), rc.epoch_ms()
+        msg = rc.frame(self.call.call_id, seq, self.call.tier, kind, payload, t_send_ms=now)
+        self._meter.sent(seq, now, len(payload))
+        await self._client.send(msg)
 
     async def _flush(self) -> None:
         """Pad the last partial frame with silence so the end of an utterance is not lost."""
@@ -301,18 +339,80 @@ class EdgeSession:
         return True
 
     async def _pick_tier(self, tier: int) -> None:
+        """A tier picked by hand: automatic selection stays off until `auto` is sent."""
         if tier not in TIERS:
             return
-        self.call.note = None
+        self.call.note, self.call.auto = None, False
         in_call = self.call.state in ("calling", "connected")
         if not in_call:
             self.call.pick = tier
         elif self.call.state == "connected" and self.call.kadem and tier != self.call.tier:
-            self.call.pick = tier
-            if not await self._ensure_encoder(tier):
-                self.call.pick = self.call.tier
-            elif self._client is not None and self.call.call_id is not None:
-                await self._client.send(rc.tier_change(self.call.call_id, tier))
+            await self._change_tier(tier)
+        await self.push_status()
+
+    async def _set_auto(self) -> None:
+        self.call.auto, self.call.note = True, None
+        if self.call.state not in ("calling", "connected"):
+            self.call.pick = 1
+        self._selector = TierSelector(self.call.tier, rc.epoch_ms(), self._select)
+        await self.push_status()
+
+    async def _change_tier(self, tier: int) -> bool:
+        """Ask the relay for `tier`; False if its codec cannot be loaded (the call stays)."""
+        self.call.pick = tier
+        if not await self._ensure_encoder(tier):
+            self.call.pick = self.call.tier
+            return False
+        if self._client is not None and self.call.call_id is not None:
+            await self._client.send(rc.tier_change(self.call.call_id, tier))
+        return True
+
+    async def _ask_tier(self, tier: int | None) -> None:
+        """Automatic: ask for the selector's tier; a codec that will not load counts as refused."""
+        while tier is not None and not await self._change_tier(tier):
+            tier = self._selector.busy(tier, rc.epoch_ms())
+
+    async def _tier_refused(self, tier: int) -> None:
+        if self.call.kadem and self.call.auto and self.call.state == "connected":
+            await self._ask_tier(self._selector.busy(tier, rc.epoch_ms()))
+            await self.push_status()
+
+    async def _redial_lower(self, msg: dict[str, Any]) -> bool:
+        """Kadem on, automatic: a full line is not busy, the same call asks again one tier lower."""
+        call = self.call
+        tier = int(msg.get("tier", call.tier))
+        if not (call.state == "calling" and call.kadem and call.auto and tier < TIERS[-1]):
+            return False
+        if msg.get("reason") != "no_capacity" or self._client is None or call.call_id is None:
+            return False
+        lower = tier + 1
+        if not await self._ensure_encoder(lower):
+            lower = TIERS[-1]
+        call.tier = call.pick = lower
+        self._selector = TierSelector(lower, rc.epoch_ms(), self._select)
+        req = rc.call_request(call.call_id, lower, True, True, self.peer, LIVE_LABEL)
+        await self._client.send(req)
+        await self.push_status()
+        return True
+
+    async def _tick(self) -> None:
+        """Four times a second during a call: measure, let the selector decide, update the page."""
+        while True:
+            await asyncio.sleep(TICK_S)
+            if self.call.state != "connected":
+                continue
+            try:
+                await self._tick_once()
+            except Exception as exc:  # e.g. the relay closing mid-send: keep the loop alive
+                log.warning("tier tick failed: %s", exc)
+
+    async def _tick_once(self) -> None:
+        call, sel, now = self.call, self._selector, rc.epoch_ms()
+        call.meas = self._meter.sample(now, window_ms=SHOW_WINDOW_MS).as_dict()
+        sample = self._meter.sample(now, sel.changed_ms, sel.window_ms)
+        if call.kadem and call.auto and not call.loading:
+            await self._ask_tier(sel.decide(sample, now))
+        call.verdict = verdict(sample, sel.cfg)  # also shown with Kadem off or by hand
         await self.push_status()
 
     async def _dial(self, kadem: bool) -> None:
@@ -322,13 +422,16 @@ class EdgeSession:
             return
         self._encoders, self._decoder, self._pending_pcm = {}, None, 0
         self._utterance.clear()
-        tier = self.call.pick if kadem else 1
+        if self._ticker is None:
+            self._ticker = asyncio.create_task(self._tick())
+        tier = 1 if not kadem or self.call.auto else self.call.pick
         if not await self._ensure_encoder(tier):
             tier = self.call.pick = 1  # e.g. Mimi missing: dial in tier 1 rather than not at all
             await self._ensure_encoder(1)
         note = self.call.note
         self.call.start(new_call_id(self.peer), kadem, tier)
         self.call.note = note
+        self._meter, self._selector = LinkMeter(), TierSelector(tier, rc.epoch_ms(), self._select)
         assert self.call.call_id is not None
         req = rc.call_request(self.call.call_id, tier, kadem, True, self.peer, LIVE_LABEL)
         await self._client.send(req)
@@ -348,8 +451,7 @@ class EdgeSession:
     async def _send_text(self, kind: str, payload: bytes, text: str = "") -> None:
         if self._client is None or self.call.call_id is None:
             return
-        msg = rc.frame(self.call.call_id, self.call.next_seq(), self.call.tier, kind, payload)
-        await self._client.send(msg)
+        await self._send_frame(kind, payload)
         self.call.count_text(kind, payload, text)
         await self.push_status()
 
@@ -412,6 +514,9 @@ class EdgeSession:
             await self._hangup()
         for task in list(self._text_tasks):
             task.cancel()
+        if self._ticker is not None:
+            self._ticker.cancel()
+            self._ticker = None
         if self._reader is not None:
             self._reader.cancel()
         if self._client is not None:
