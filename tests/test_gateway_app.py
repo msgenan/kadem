@@ -323,3 +323,22 @@ async def test_binary_frame_for_an_unknown_or_bad_leg_is_dropped() -> None:
     assert gw.sunk["x-b-a"] == 1
     await gw.on_relay({"type": "hangup", "call_id": "x-b-a"})
     assert not gw.legs and "x-b-a" not in gw.sunk
+
+
+async def test_a_reused_leg_id_routes_to_the_new_call() -> None:
+    # The relay frees a `leg` when its call ends and may give it to the next call (4.2).
+    cfg = GatewayConfig("b", "a", Route("b", "meet"), relay_url="ws://127.0.0.1:9")
+    gw = Gateway(cfg, text=TextChannel(sample_rate=SAMPLE_RATE))
+    frame = binframes.encode(5, 1, 3, "utterance", 0, b"p")
+    await gw.on_relay({"type": "call_incoming", "call_id": "old", "tier": 3, "leg": 5})
+    await gw.on_binary(frame)
+    await gw.on_relay({"type": "hangup", "call_id": "old"})
+    assert not gw.legs
+    await gw.on_binary(frame)  # the freed id, before any new call: dropped
+    await gw.on_relay({"type": "call_incoming", "call_id": "new", "tier": 3, "leg": 5})
+    await gw.on_binary(frame)
+    assert gw.legs == {5: "new"} and gw.sunk == {"new": 1}
+    # A lost hangup: the next call with the same id still takes the frames.
+    await gw.on_relay({"type": "call_incoming", "call_id": "next", "tier": 3, "leg": 5})
+    await gw.on_binary(frame)
+    assert gw.legs == {5: "next"} and gw.sunk == {"new": 1, "next": 1}
