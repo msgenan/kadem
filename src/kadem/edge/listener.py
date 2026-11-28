@@ -1,7 +1,8 @@
 """Temporary listener peer: `python -m kadem.edge.listener` (stands in for the center's /live view).
 
 Connects to the relay as peer `112` and, for every incoming call:
-- decodes tier-1 (Opus) and tier-2 (Mimi) audio;
+- decodes tier-1 (Opus) and tier-2 (Mimi) audio, with silence in place of lost audio frames so
+  the rest of the call keeps its timing;
 - decodes `intro` / `utterance` AnlamPackets and prints their text, fields and size;
 - in tier 3, where no audio arrives, reads each utterance aloud with Piper, paced like the caller
   (`prosody.tts_segments`), plays it and writes it to `recordings/<call_id>-u<n>.wav`;
@@ -24,7 +25,8 @@ import soundfile as sf
 
 from kadem.codecs import anlam
 from kadem.codecs.anlam import UNKNOWN, AnlamFields, Hazard
-from kadem.codecs.opus import SAMPLE_RATE, OpusDecoder
+from kadem.codecs.neural import PAYLOAD_BYTES_PCM
+from kadem.codecs.opus import PACKET_BYTES_PCM, PACKETS_PER_FRAME, SAMPLE_RATE, OpusDecoder
 from kadem.codecs.prosody import tts_segments
 from kadem.edge import relay_client as rc
 
@@ -35,6 +37,27 @@ HAZARD_NAMES = {
     Hazard.ELECTRICITY: "elektrik",
     Hazard.COLLAPSE: "göçme sürüyor",
 }
+
+
+AUDIO_FRAME_PCM = {1: PACKET_BYTES_PCM * PACKETS_PER_FRAME, 2: PAYLOAD_BYTES_PCM}  # 60 / 320 ms
+
+
+def concealment(
+    prev: tuple[int, str, int, int] | None, seq: int, tier: int, t_send_ms: int
+) -> bytes:
+    """Silence for the audio frames lost right before frame `seq` (contract 4.3: frames carry
+    `seq` and `t_send_ms`, the relay drops some). `prev` is the last frame received:
+    (seq, kind, tier, t_send_ms).
+
+    Only a gap between two audio frames of the same tier is filled; a gap next to a text packet or
+    a tier change cannot say what was lost. A `seq` gap may also hide a lost text frame, so the
+    count is capped by how many audio frames fit in the send-time gap (audio leaves in real time).
+    """
+    if prev is None or prev[1] != "audio" or prev[2] != tier or tier not in AUDIO_FRAME_PCM:
+        return b""
+    frame_ms = AUDIO_FRAME_PCM[tier] * 1000 / 2 / SAMPLE_RATE
+    missing = min(seq - prev[0] - 1, round((t_send_ms - prev[3]) / frame_ms) - 1)
+    return bytes(AUDIO_FRAME_PCM[tier] * missing) if missing > 0 else b""
 
 
 def save_wav(path: Path, pcm: bytes) -> float:
@@ -86,6 +109,8 @@ class CallLog:
     mimi: Any = None
     pcm: bytearray = field(default_factory=bytearray)
     spoken: int = 0
+    last: tuple[int, str, int, int] | None = None  # (seq, kind, tier, t_send_ms) of the last frame
+    concealed: int = 0  # bytes of silence put in for lost audio
 
 
 class Listener:
@@ -142,11 +167,23 @@ class Listener:
                 log = self.calls.pop(call_id)
             path = self.out_dir / f"{call_id}.wav"
             seconds = save_wav(path, bytes(log.pcm))
-            print(f"call {call_id} ended: {seconds:.1f} s -> {path}", flush=True)
+            lost = log.concealed / 2 / SAMPLE_RATE
+            print(
+                f"call {call_id} ended: {seconds:.1f} s ({lost:.1f} s lost) -> {path}", flush=True
+            )
 
     async def _frame(self, call_id: str, msg: dict[str, Any]) -> None:
         log, tier, payload = self.calls[call_id], int(msg.get("tier", 1)), rc.frame_payload(msg)
-        kind = msg.get("kind")
+        kind, seq, t_send = (
+            str(msg.get("kind")),
+            int(msg.get("seq", 0)),
+            int(msg.get("t_send_ms", 0)),
+        )
+        if kind == "audio":
+            gap = concealment(log.last, seq, tier, t_send)
+            log.pcm += gap
+            log.concealed += len(gap)
+        log.last = (seq, kind, tier, t_send)
         try:
             if kind == "audio" and tier == 1:
                 log.pcm += log.opus.decode_frame(payload)
