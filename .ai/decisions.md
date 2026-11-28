@@ -33,4 +33,7 @@ kod lideri (sahip onayıyla) ya da sahiptir.
   bitmeye başlarsa Sonnet'e düşülebilir (karar sahibin).
 - **Main'e birleştirme:** kod lideri, CI yeşil ve testçiden geçmiş PR'ları birleştirir (sahip onayı, bu repo ve hackathon
   için). Sözleşme (`docs/contract.md`) değişiklikleri sahip ya da Salih onaylar.
+- **Sözleşmede metin düzeltmesi** (sahip, 28 Kas 23:20): sözleşmede yalnız metni gerçek duruma uyduran PR (mesaj,
+  alan, port, biçim, süre değişmez) testçiden ve CI'dan geçince lider sormadan birleştirir; içerik değişikliği yine
+  sahip + Salih onayıyla.
 - Commit İngilizce `feat:/fix:` önekli; takım reposu, AI ortak yazar satırı yok.

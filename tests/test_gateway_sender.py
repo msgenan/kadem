@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import threading
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import pytest
@@ -19,12 +22,13 @@ from kadem.edge import relay_client as rc
 from kadem.edge.meaning import TextChannel
 from kadem.edge.tier_select import SelectConfig
 from kadem.gateway import frames
+from kadem.gateway import sender as sender_mod
 from kadem.gateway.fakephone import FakePhone
 from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
 from kadem.gateway.mimi_pool import MimiPool
 from kadem.gateway.receiver import Receiver
 from kadem.gateway.seal import TAG_BYTES, LegSeal
-from kadem.gateway.segmenter import EchoGate
+from kadem.gateway.segmenter import ONSET_S, EchoGate
 from kadem.gateway.sender import SenderLeg, is_line_noise, phone_packet
 
 TEXT = "Merhaba, beni duyuyor musun"
@@ -209,6 +213,19 @@ async def test_dial_carries_the_pair_fields(relay: MemoryRelay) -> None:
     await r.close()
 
 
+async def test_a_talk_spurt_starts_with_a_short_pre_roll(relay: MemoryRelay) -> None:
+    """The far side plays a whole spurt as late as its pre-roll is long (#144): 60 ms + onset."""
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, silence(1.0), speech(0.3))  # still speaking: no hangover, no flush yet
+    audio = relay.frames("audio")
+    # 120 ms of pre-roll (60 ms before the onset, the 60 ms onset) + the 240 ms after it, in
+    # 60 ms Opus frames; the old 210 ms pre-roll made 7 frames
+    assert round(sender_mod.AUDIO_PAD_S + ONSET_S, 3) == 0.12
+    assert len(audio) == 6
+    await r.close()
+
+
 async def test_audio_only_while_speaking_and_one_text_packet(relay: MemoryRelay) -> None:
     r = await rig(relay)
     await until(lambda: r.leg.state == "connected")
@@ -267,7 +284,7 @@ async def test_bad_link_steps_down_1_2_3_and_frees_mimi(relay: MemoryRelay) -> N
     await until(lambda: r.leg.tier == 3)
     assert [c["tier"] for c in relay.of_type("tier_change")] == [2, 3]
     assert {f["tier"] for f in relay.frames("audio")} == {1, 2}
-    assert r.pool.in_use == 0  # tier 3 gave the model back
+    assert r.pool.in_use == 1  # tier 3 keeps the Mimi stream for the way back up (#145)
 
     sent = len(relay.frames("audio"))
     await say(r.leg, speech(1.0), silence(1.0))
@@ -348,6 +365,134 @@ async def test_hangup_sends_the_last_utterance_first(relay: MemoryRelay) -> None
     assert kinds[-2:] == ["utterance", "hangup"]
     assert r.leg.state == "ended" and r.pool.in_use == 0
     r.pump.cancel()
+
+
+class BlockedWhisper(FakeWhisper):
+    """A Whisper that does not finish until `release` is set (it runs in a worker thread)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+
+    def transcribe(self, audio16k: np.ndarray) -> tuple[str, list[Word]]:
+        self.release.wait(5.0)
+        return super().transcribe(audio16k)
+
+
+async def test_hangup_ends_as_soon_as_the_text_channel_is_empty(
+    relay: MemoryRelay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sender_mod, "TEXT_DRAIN_S", 30.0)  # a fixed wait would show at once
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, speech(1.0))  # still talking when the phone hangs up
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    await r.leg.close()
+    assert loop.time() - started < 2.0
+    assert relay.frames("utterance") and relay.received[-1]["type"] == "hangup"
+    r.pump.cancel()
+
+
+async def test_hangup_gives_up_on_a_slow_whisper_and_says_so(
+    relay: MemoryRelay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(sender_mod, "TEXT_DRAIN_S", 0.2)
+    whisper = BlockedWhisper()
+    text = TextChannel(Transcriber(backend=whisper, sample_rate=SAMPLE_RATE), SAMPLE_RATE)
+    r = await rig(relay, text=text)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, speech(1.0))
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    try:
+        with caplog.at_level(logging.WARNING, logger="kadem.gateway.sender"):
+            await r.leg.close()
+    finally:
+        whisper.release.set()
+    assert loop.time() - started < 2.0  # bounded by TEXT_DRAIN_S (+ the acks already in)
+    assert not relay.frames("utterance") and relay.received[-1]["type"] == "hangup"
+    lost = [rec for rec in caplog.records if "not sent" in rec.getMessage()]
+    assert len(lost) == 1 and TEXT not in lost[0].getMessage()
+    assert r.leg.state == "ended"
+    r.pump.cancel()
+
+
+async def tier(leg: SenderLeg, n: int) -> None:
+    """Move the leg to tier `n` as an accepted `tier_change` would (MemoryRelay accepts it)."""
+    await leg._change_tier(n)  # pyright: ignore[reportPrivateUsage]
+    await until(lambda: leg.tier == n)
+
+
+async def test_heard_speech_is_not_read_again_after_a_step_down_to_3(relay: MemoryRelay) -> None:
+    # #145: Whisper finishes after the step down; the utterance's audio already went as tier 2,
+    # so its text goes as tier 2 too and the far side does not read it aloud over what it heard.
+    whisper = BlockedWhisper()
+    text = TextChannel(Transcriber(backend=whisper, sample_rate=SAMPLE_RATE), SAMPLE_RATE)
+    r = await rig(relay, text=text)
+    await until(lambda: r.leg.state == "connected")
+    await tier(r.leg, 2)
+    await say(r.leg, speech(1.0), silence(1.0))  # cut and sent as audio, text still in Whisper
+    await tier(r.leg, 3)
+    whisper.release.set()
+    await until(lambda: len(relay.frames("utterance")) == 1)
+    assert relay.frames("utterance")[0]["tier"] == 2
+    assert {f["tier"] for f in relay.frames("audio")} == {2}
+
+    await say(r.leg, speech(1.0), silence(1.0))  # spoken in tier 3: no audio, read aloud
+    await until(lambda: len(relay.frames("utterance")) == 2)
+    assert relay.frames("utterance")[1]["tier"] == 3
+    await r.close()
+
+
+async def test_speech_cut_by_a_step_down_to_3_is_read_whole(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await tier(r.leg, 2)
+    await say(r.leg, speech(0.8))
+    await tier(r.leg, 3)  # mid-utterance: the rest of it leaves no audio
+    await say(r.leg, speech(0.8), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) == 1)
+    assert relay.frames("utterance")[0]["tier"] == 3  # only part was heard: read all of it
+    await r.close()
+
+
+async def test_up_from_3_mid_utterance_starts_audio_with_the_next_one(relay: MemoryRelay) -> None:
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await tier(r.leg, 2)
+    await tier(r.leg, 3)
+    await say(r.leg, speech(0.6))
+    await tier(r.leg, 2)  # back up while the caller is still talking
+    await say(r.leg, speech(0.6), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) == 1)
+    assert relay.frames("audio") == []  # not the second half of a sentence out of nowhere
+    assert relay.frames("utterance")[0]["tier"] == 3  # the far side reads it instead
+    await say(r.leg, speech(1.0), silence(1.0))
+    await until(lambda: len(relay.frames("utterance")) == 2)
+    assert relay.frames("audio") and {f["tier"] for f in relay.frames("audio")} == {2}
+    assert relay.frames("utterance")[1]["tier"] == 2
+    assert r.pool.in_use == 1  # the same Mimi stream all along (pool of one)
+    await r.close()
+    assert r.pool.in_use == 0
+
+
+async def test_up_from_3_in_a_long_utterance_starts_audio_at_its_next_cut(
+    relay: MemoryRelay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sender_mod, "MAX_UTTERANCE_S", 1.0)
+    r = await rig(relay)
+    await until(lambda: r.leg.state == "connected")
+    await tier(r.leg, 2)
+    await tier(r.leg, 3)
+    await say(r.leg, speech(0.5))
+    await tier(r.leg, 2)
+    await say(r.leg, speech(2.5), silence(1.0))  # one stretch of talk, cut into 1 s pieces
+    await until(lambda: len(relay.frames("utterance")) >= 3)
+    tiers = [f["tier"] for f in relay.frames("utterance")]
+    assert tiers[0] == 3 and set(tiers[1:]) == {2}  # read, then heard from the first cut on
+    assert relay.frames("audio")
+    await r.close()
 
 
 async def test_far_hangup_ends_the_leg_and_run_stops(relay: MemoryRelay) -> None:
@@ -479,3 +624,154 @@ async def test_sealed_binary_frames_play_through_a_receiver() -> None:
             await rx.handle_binary(data)
         assert (rx.frames_in, rx.unopened) == (taken, sent - taken)
         await rx.close()
+
+
+# --- Mimi off the event loop (#118) -------------------------------------------------------------
+
+MIMI_DELAY_S = 0.05  # a slow Mimi: without a thread every call stalls the loop this long
+
+
+class SlowMimi(FakeMimi):
+    """Takes `MIMI_DELAY_S` a call and notes which thread ran it."""
+
+    made: ClassVar[list[SlowMimi]] = []
+
+    def __init__(self, model: Any) -> None:
+        super().__init__(model)
+        self.threads: set[int] = set()
+        SlowMimi.made.append(self)
+
+    def encode_frames(self, pcm: bytes) -> list[bytes]:
+        self.threads.add(threading.get_ident())
+        time.sleep(MIMI_DELAY_S)
+        return super().encode_frames(pcm)
+
+
+async def test_slow_mimi_does_not_block_the_event_loop(relay: MemoryRelay) -> None:
+    relay.full_tiers = (1,)  # the call starts in tier 2
+    SlowMimi.made.clear()
+    r = await rig(relay, mimi_encoder=SlowMimi)
+    await until(lambda: r.leg.state == "connected")
+    assert r.leg.tier == 2
+
+    gaps: list[float] = []
+    stop = asyncio.Event()
+
+    async def heartbeat() -> None:  # another task on the same loop, e.g. the other leg
+        last = time.perf_counter()
+        while not stop.is_set():
+            await asyncio.sleep(0.005)
+            now = time.perf_counter()
+            gaps.append(now - last)
+            last = now
+
+    beat = asyncio.create_task(heartbeat())
+    await say(r.leg, speech(0.4))
+    stop.set()
+    await beat
+    assert relay.frames("audio") and {f["tier"] for f in relay.frames("audio")} == {2}
+    assert max(gaps) < MIMI_DELAY_S * 0.6, f"loop stalled {max(gaps) * 1000:.0f} ms"
+    assert SlowMimi.made[0].threads and threading.get_ident() not in SlowMimi.made[0].threads
+    await r.close()
+
+
+async def test_far_hangup_mid_encode_frees_mimi_after_the_thread(relay: MemoryRelay) -> None:
+    relay.full_tiers = (1,)
+    started, go = threading.Event(), threading.Event()
+
+    class BlockingMimi(FakeMimi):
+        def encode_frames(self, pcm: bytes) -> list[bytes]:
+            started.set()
+            go.wait(2)
+            return [b"\x04" + bytes(44)]  # a payload every call: any send after hangup shows
+
+    r = await rig(relay, mimi_encoder=BlockingMimi)
+    await until(lambda: r.leg.state == "connected")
+    talking = asyncio.create_task(say(r.leg, speech(0.5)))
+    await until(started.is_set)
+    await r.leg.handle({"type": "hangup", "call_id": r.leg.call_id})
+    assert r.leg.state == "ended"
+    assert r.pool.in_use == 1  # the thread still runs on the model: not back in the pool yet
+    sent = len(relay.frames("audio"))
+
+    go.set()
+    await talking
+    await until(lambda: r.pool.in_use == 0)
+    assert len(relay.frames("audio")) == sent  # nothing left after the hangup
+    await r.close()
+
+
+async def test_sealed_tier2_frames_from_the_mimi_thread_open_in_order(relay: MemoryRelay) -> None:
+    relay.full_tiers = (1,)
+    SlowMimi.made.clear()
+    r = await rig(relay, pair=PAIR, seal_key=MASTER, mimi_encoder=SlowMimi)
+    await until(lambda: r.leg.state == "connected")
+    await say(r.leg, speech(0.8), silence(0.6))
+    audio = relay.frames("audio")
+    assert audio and {f["tier"] for f in audio} == {2}
+    assert threading.get_ident() not in SlowMimi.made[0].threads
+    seqs = [f["seq"] for f in audio]
+    assert seqs == sorted(seqs)
+    opener = LegSeal(MASTER, f"{PAIR}-a-b")
+    for f in audio:  # sealed on the loop after the thread, with the frame's own seq
+        assert opener.open(f["seq"], rc.frame_payload(f), tier=2, kind="audio") == b"\x04" + bytes(
+            44
+        )
+    await r.close()
+
+
+async def test_cancelled_push_mid_encode_does_not_run_two_mimi_threads(relay: MemoryRelay) -> None:
+    relay.full_tiers = (1,)
+    started, go = threading.Event(), threading.Event()
+    active, peak = [0], [0]
+    guard = threading.Lock()
+
+    class CountingMimi(FakeMimi):
+        def encode_frames(self, pcm: bytes) -> list[bytes]:
+            with guard:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            started.set()
+            go.wait(2)
+            time.sleep(0.02)  # a second thread on the same encoder would overlap here
+            with guard:
+                active[0] -= 1
+            return super().encode_frames(pcm)
+
+    r = await rig(relay, mimi_encoder=CountingMimi)
+    await until(lambda: r.leg.state == "connected")
+    talking = asyncio.create_task(say(r.leg, speech(0.5)))
+    await until(started.is_set)
+    talking.cancel()  # e.g. the phone task cancelled at shutdown: the thread keeps running
+    with pytest.raises(asyncio.CancelledError):
+        await talking
+    closing = asyncio.create_task(r.leg.close())  # flushes the partial frame through Mimi
+    await asyncio.sleep(0.05)
+    go.set()
+    await closing
+    await until(lambda: r.pool.in_use == 0)
+    assert peak[0] == 1  # one encoder state, one thread at a time
+    await r.close()
+
+
+async def test_failed_encode_after_far_hangup_still_frees_mimi(relay: MemoryRelay) -> None:
+    relay.full_tiers = (1,)
+    started, go = threading.Event(), threading.Event()
+
+    class FailingMimi(FakeMimi):
+        def encode_frames(self, pcm: bytes) -> list[bytes]:
+            started.set()
+            go.wait(2)
+            raise RuntimeError("encoder broke")
+
+    r = await rig(relay, mimi_encoder=FailingMimi)
+    await until(lambda: r.leg.state == "connected")
+    talking = asyncio.create_task(say(r.leg, speech(0.5)))
+    await until(started.is_set)
+    await r.leg.handle({"type": "hangup", "call_id": r.leg.call_id})
+    assert r.pool.in_use == 1
+    go.set()
+    await asyncio.gather(talking, return_exceptions=True)
+    await until(lambda: r.pool.in_use == 0)
+    assert r.relay.frames("audio") == []
+    await r.close()

@@ -88,6 +88,22 @@ def test_verdict_bands() -> None:
     assert verdict(s(delay=450), CFG) == "ok"
 
 
+def test_a_queue_building_now_is_bad_before_the_median_moves() -> None:
+    def s(median: float, recent: float) -> Sample:
+        return Sample(frames=30, delivered=30, delay_ms=median, recent_ms=recent, trend_ms=40.0,
+                      tail_frames=100)  # fmt: skip
+
+    assert verdict(s(median=10, recent=300), CFG) == "bad"  # the newest frames already wait
+    assert verdict(s(median=10, recent=200), CFG) == "good"  # under `rise_ms`: jitter
+    assert verdict(s(median=250, recent=300), CFG) != "bad"  # steady: late, not rising
+    m = LinkMeter()
+    for seq, delay in enumerate([80, 80, 80, 80, 380, 400, 420]):  # three late at the end
+        m.sent(seq, seq * 60, 48)
+        m.acked(seq, True, seq * 60 + delay, seq * 60 + delay)
+    sample = m.sample(1000)
+    assert sample.recent_ms == 320 and sample.delay_ms == 0  # newest three over the lowest
+
+
 # --- selector alone ------------------------------------------------------------------------
 
 BAD = Sample(frames=30, delivered=0, loss=1.0, tail_frames=30, tail_lost=30)
@@ -157,7 +173,7 @@ def test_unanswered_request_is_forgotten() -> None:
 
 AUDIO = {1: (60, 48), 2: (320, 45)}  # tier -> (ms per frame, payload bytes): 6.4 / 1.125 kbps
 TEXT_EVERY_MS, TEXT_BYTES = 4000, 40
-TICK_MS = 20
+TICK_MS = 10  # divides DECIDE_MS: the selector runs every 250 ms, as in the gateway
 DECIDE_MS = 250
 
 
@@ -166,9 +182,19 @@ class Call:
     admission on every tier change, the selector asked four times a second."""
 
     def __init__(
-        self, kbps: float = 64.0, loss_pct: float = 0.0, seed: int = 7, offset_ms: int = 0
+        self,
+        kbps: float = 64.0,
+        loss_pct: float = 0.0,
+        seed: int = 7,
+        offset_ms: int = 0,
+        audio: dict[int, tuple[int, int]] | None = None,
+        jitter_ms: int = 0,
     ) -> None:
         self.offset_ms = offset_ms  # relay clock minus edge clock, in every t_deliver_ms
+        self.audio = audio or AUDIO
+        self.jitter_ms = jitter_ms  # extra 0..jitter_ms on each delivery (not a queue)
+        self._jitter = random.Random(seed + 1)
+        self.queue_at_change_ms: float | None = None  # relay queue wait at the first change
         self.link = Link(LinkConfig(link_kbps=kbps, loss_pct=loss_pct), random.Random(seed))
         assert self.link.try_reserve("c", 1)
         self.meter = LinkMeter()
@@ -186,12 +212,16 @@ class Call:
         self.seq += 1
         self.meter.sent(self.seq, self.now, nbytes)
         out = self.link.send(self.now, nbytes)
-        heapq.heappush(self.acks, (max(out.t_ms, self.now), self.seq, out.delivered))
+        late = self._jitter.randint(0, self.jitter_ms) if self.jitter_ms else 0
+        heapq.heappush(self.acks, (max(out.t_ms + late, self.now), self.seq, out.delivered))
 
     def _ask(self, tier: int | None) -> None:
         while tier is not None:
             if self.link.try_reserve("c", tier):
                 self.sel.accepted(tier, self.now)
+                if not self.changes:
+                    wait = self.link.queued_bytes(self.now) * 8 / self.link.config.link_kbps
+                    self.queue_at_change_ms = wait
                 self.changes.append((self.now, tier))
                 return
             tier = self.sel.busy(tier, self.now)
@@ -202,8 +232,8 @@ class Call:
             while self.acks and self.acks[0][0] <= self.now:
                 t_ms, seq, delivered = heapq.heappop(self.acks)
                 self.meter.acked(seq, delivered, t_ms + self.offset_ms, self.now)
-            if self.tier in AUDIO and self.now >= self.next_audio:
-                every, nbytes = AUDIO[self.tier]
+            if self.tier in self.audio and self.now >= self.next_audio:
+                every, nbytes = self.audio[self.tier]
                 self._send(nbytes)
                 self.next_audio = self.now + every
             if self.now >= self.next_text:
@@ -229,6 +259,19 @@ def test_narrowing_link_steps_1_2_3_fast_and_without_skipping() -> None:
     call.set_kbps(0.8)
     call.run(34_000)
     assert call.tier == 3
+
+
+@pytest.mark.parametrize("payload", [48, 64])  # tier-1 frame, plain and sealed (+16 B tag)
+def test_narrowing_is_caught_within_a_second_so_tier2_waits_less(payload: int) -> None:
+    # #145: before, the median had to reach 600 ms (2.5 s at 3 kbps) while tier 1 filled the
+    # relay's 1.5 s queue, and tier 2's first frames waited behind all of it.
+    call = Call(audio={1: (60, payload), 2: (320, payload - 3)})
+    call.run(5000)
+    call.set_kbps(3.0)
+    call.run(15_000)
+    assert [t for _, t in call.changes] == [2]
+    assert call.changes[0][0] - 5000 <= 1000
+    assert call.queue_at_change_ms is not None and call.queue_at_change_ms < 1500
 
 
 def test_link_recovers_and_tiers_climb_back_after_the_hold() -> None:
@@ -257,6 +300,14 @@ def test_no_flapping_at_the_capacity_boundary(kbps: float) -> None:
     call.set_kbps(kbps)
     call.run(120_000)
     assert len(call.changes) <= 1  # at most the one step down, then it stays
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_delivery_jitter_is_not_a_queue(seed: int) -> None:
+    # Up to 200 ms of random extra delay per frame on a wide link: no step down.
+    call = Call(seed=seed, jitter_ms=200)
+    call.run(120_000)
+    assert call.changes == []
 
 
 def test_noisy_link_inside_the_band_stays_put() -> None:

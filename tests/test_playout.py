@@ -157,3 +157,40 @@ def test_speech_is_marked_and_bounded_by_max_s_only() -> None:
     p.clear()
     p.add(tone(0.02), 0.0)
     assert p.pull(0.0) == (tone(0.02), False)
+
+
+# --- #144 defaults ---------------------------------------------------------------------------
+
+
+def test_default_reorder_recovers_a_swap_inside_40ms_and_skips_a_gap_after_it() -> None:
+    r = Reorder()  # REORDER_S = 40 ms (#144)
+    r.push(audio(1), 0.0)
+    assert seqs(r.push(audio(3), 0.0)) == []
+    assert seqs(r.push(audio(2), 0.039)) == [2, 3]  # overtaken, still in time
+    assert r.lost == 0
+    assert seqs(r.push(audio(5), 0.1)) == []
+    assert seqs(r.pop(0.139)) == []
+    assert seqs(r.pop(0.14)) == [5]  # 4 never came: skipped after 40 ms
+    assert r.lost == 1
+
+
+def test_default_prebuffer_absorbs_tier1_jitter_below_60ms() -> None:
+    """60 ms Opus frames, every other one 50 ms late, played at 20 ms: no gap inside the spurt.
+
+    A 40 ms prebuffer (or less) runs dry on the first late frame.
+    """
+    p = Playout(comfort_db=None)  # PREBUFFER_S = 60 ms (#144)
+    n = 50
+    pcm = [tone(0.06, value=i + 1) for i in range(n)]
+    arrivals = [(i * 0.06 + 0.05 * (i % 2), i) for i in range(n)]
+    out: list[bytes] = []
+    t, k = 0.0, 0
+    while t < n * 0.06 + 0.2:
+        while k < n and arrivals[k][0] <= t:
+            p.add(pcm[arrivals[k][1]], arrivals[k][0])
+            k += 1
+        out.append(p.pull(t)[0])
+        t = round(t + 0.02, 6)
+    played = [f for f in out if f != bytes(FRAME_BYTES)]
+    assert b"".join(played) == b"".join(pcm)  # every frame, in order
+    assert p.underruns == 1  # only the end of the spurt

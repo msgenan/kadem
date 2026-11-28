@@ -25,9 +25,9 @@ import numpy as np
 from kadem.gateway.leg import FRAME_BYTES, FRAME_MS, SAMPLE_RATE
 
 FRAME_S = FRAME_MS / 1000
-REORDER_S = 0.08  # a missing seq is waited for this long, then counted lost
+REORDER_S = 0.04  # a missing seq is waited for this long, then counted lost (#144: was 80 ms)
 REORDER_FRAMES = 16  # ... or until this many later frames are held
-PREBUFFER_S = 0.1  # after an underrun, audio waits this long before it plays
+PREBUFFER_S = 0.06  # after an underrun, audio waits this long before it plays (#144: was 100 ms)
 MAX_AUDIO_S = 0.8  # decoded audio queued beyond this is dropped (over one 320 ms Mimi frame)
 MAX_S = 30.0  # bound for queued TTS speech
 COMFORT_DB = -62.0  # rms of the comfort noise in dBFS; None plays digital silence

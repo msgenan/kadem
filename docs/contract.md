@@ -27,8 +27,10 @@ The gateway reads `KADEM_GATEWAY_AUDIO_PORT` (AudioSocket TCP, default `9092`) a
 HTTP, default `8600`); a second gateway on the same machine uses `9093` / `8601`. Both listen on `127.0.0.1` only.
 The PBX runs on the team server and the gateways on the laptops, so each laptop opens a reverse tunnel
 (`ssh -R 9092:127.0.0.1:9092`) and the PBX reaches its gateway at the server's `127.0.0.1`. SIP and RTP on the
-server are open to the PBX peer's address only (firewall allow list), outbound calls are disabled and the
-extension passwords are strong; none of these addresses or passwords go into the repo.
+server are open to the PBX peer's address only (firewall allow list) and the extension passwords are strong.
+Outbound calls start only from the server's Asterisk (`call.sh`, run by `root`), on extensions 201 (`gw-a`) and 202
+(`gw-b`), and only to the two numbers in `/etc/kadem/kadem.env`; inbound calls are disabled and no call from the
+PBX can start an outbound one. None of these addresses, numbers or passwords go into the repo.
 
 ## 2. Audio format
 
@@ -367,10 +369,12 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   equal to the sender's link), `dial` (str, the target extension at the far
   gateway; first leg only). Leg `call_id` = `<pair>-<dir>` (e.g. `a-153402-7f3c9a1e-a-b`). A step-down re-request after
   `call_busy` keeps the `call_id`, like the edge.
-- **Meet-me** (both phones dial, the gateways pair them). Each gateway has a route per local extension:
-  - `call` (gateway A, extension A): when phone 1 reaches it, A sends `call_request`
+- **Dial-out** (the server's Asterisk calls both phones, the gateways pair them; `docs/gateway.md` section 7).
+  Asterisk calls phone A first; when A answers, its leg goes to gateway A (`call`). Then Asterisk calls phone B;
+  when B answers, its leg goes to gateway B (`meet`). Each gateway has a route per local extension:
+  - `call` (gateway A, extension A): when phone 1's leg reaches it, A sends `call_request`
     (`to:"gw-b"`, `pair`, `dir:"a-b"`, `dial:<extension B>`).
-  - `meet` (gateway B, extension B): phone 2 dials in and waits (B plays a soft ringback). On `call_incoming` with
+  - `meet` (gateway B, extension B): phone 2's leg arrives and waits (B plays a soft ringback). On `call_incoming` with
     `dial` = that extension, B joins the waiting phone leg to the pair and sends the reverse `call_request`
     (`to:"gw-a"`, same `pair`, `dir:"b-a"`, same `kadem` and `live`, no `dial`).
   - Either order works: B keeps a waiting phone leg for up to 60 s and an incoming leg with no phone for up to
@@ -400,6 +404,9 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   audio. The same VAD cuts both. Tier 3 sends no audio frames, only the utterance packets.
 - The utterance packet carries prosody and text only (`has_location` and `has_counts`
   clear) and no `intro` is sent. The AnlamPacket layout (section 5) is unchanged.
+- An `utterance` frame's `tier` is the tier that utterance's audio went in (#151): 1 or 2 when all of its audio
+  left as `audio` frames, 3 when any part of it did not (spoken in tier 3, or cut by a step down to 3). It may
+  therefore differ from the call's tier at the moment the text is sent (Whisper finishes after the change).
 - **Receiving gateway**: tier 1 → Opus decode, tier 2 → Mimi decode, both resampled to 8 kHz into a playout
   buffer ordered by `seq` (gaps filled with silence, depth bounded, 20 ms pacing). Tier 3 → Piper reads each
   utterance into the phone leg, paced by its prosody.

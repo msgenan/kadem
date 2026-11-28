@@ -97,7 +97,7 @@ async def test_lost_tier1_frame_becomes_silence_of_its_length() -> None:
         await rx.handle(rc.frame("p-a-b", seq, 1, "audio", frames[seq], t_send_ms=seq * 60))
     await rx.drain()
     queued = rx.playout.queued_s
-    await rx.tick(0.08)  # seq 3 has waited long enough for 2
+    await rx.tick(0.05)  # seq 3 has waited long enough for 2 (40 ms); still prebuffering (60 ms)
     await rx.drain()
     assert rx.reorder.lost == 1
     assert rx.concealed_s == pytest.approx(0.06)
@@ -149,6 +149,63 @@ async def test_tier2_decodes_with_a_pooled_model_and_gives_it_back(
     assert speaker.said == []  # the audio carried it
     await rx.close()
     assert pool.in_use == 0
+
+
+class CountingModel:
+    def __init__(self) -> None:
+        self.resets = 0
+
+    def reset_streaming(self) -> None:
+        self.resets += 1
+
+
+def test_fade_in_ramps_only_the_start() -> None:
+    pcm = np.full(1000, 1000, dtype="<i2").tobytes()
+    out = np.frombuffer(receiver_mod.fade_in(pcm, 480), dtype="<i2")
+    assert out[0] == 0 and 0 < out[240] < 1000 and (out[480:] == 1000).all()
+    assert np.all(np.diff(out[:480].astype(int)) >= 0)
+    assert len(receiver_mod.fade_in(pcm[:10], 480)) == 10  # shorter than the fade: all of it
+
+
+async def test_tier_change_fades_in_and_tier2_after_tier1_resets_mimi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The sender takes a fresh Mimi model when it goes 1 -> 2 and keeps its stream through tier 3,
+    # so the decoder resets after tier-1 audio only, not after a pause or a stretch of tier 3.
+    monkeypatch.setattr(receiver_mod, "_mimi_decoder", lambda model: FakeMimiDecoder())
+    model = CountingModel()
+    pool = MimiPool(size=1, load=lambda: model)
+    phone, clock = FakePhone(b""), Clock()
+    rx = make(phone, clock, mimi=pool, speaker=FakeSpeaker())
+    opus = OpusEncoder().encode_frames(tone_24k(0.12))
+    seq = itertools.count()
+
+    async def audio(tier: int, payload: bytes) -> None:
+        n = next(seq)
+        await rx.handle(rc.frame("p-a-b", n, tier, "audio", payload, t_send_ms=n * 60))
+        await rx.drain()
+
+    await audio(2, b"\x04")  # the first tier-2 audio: a model fresh from the pool
+    assert model.resets == 1
+    await audio(2, b"\x04")
+    await rx.handle(utterance(next(seq), 3))  # tier 3 in between: no audio, the stream goes on
+    await audio(2, b"\x04")
+    assert model.resets == 1
+    for payload in opus:
+        await audio(1, payload)
+    rx.playout.clear()
+
+    def start() -> float:  # mean level 5-10 ms into the newest chunk (after the 4 ms resampler)
+        pcm = np.frombuffer(rx.playout._take(160)[0], dtype="<i2")
+        rx.playout.clear()
+        return float(np.abs(pcm[40:80].astype(float)).mean())
+
+    await audio(2, b"\x04")
+    assert model.resets == 2  # tier 2 again after tier 1: the sender's model is fresh
+    assert start() < 1200  # faded in after the tier change (2000 at full level)
+    await audio(2, b"\x04")
+    assert start() > 1800  # no fade inside a tier
+    await rx.close()
 
 
 async def test_tier2_without_a_free_model_speaks_the_text(monkeypatch: pytest.MonkeyPatch) -> None:

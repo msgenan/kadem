@@ -8,6 +8,9 @@ decoders' state in call order:
 - tier 3 utterances -> Piper, paced by the packet's prosody, resampled to 8 kHz as TTS speech.
   Tier 1/2 utterances are not spoken (the audio carries them) unless this leg has no Mimi model,
   in which case tier 2 is spoken like tier 3;
+- at a tier change the new decoder's first `FADE_S` fade in, so the switch does not click; tier-2
+  audio after tier-1 audio starts from a reset Mimi state, as the sender's encoder does (it takes a
+  fresh model when it leaves tier 1 and keeps its stream through tier 3, #145);
 - the decoded PCM goes into a `Playout`, and `run` writes one 20 ms frame to the phone leg every
   20 ms, comfort noise when there is nothing to play.
 
@@ -31,6 +34,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, Protocol
 
+import numpy as np
+
 from kadem.codecs import anlam
 from kadem.codecs.anlam import Prosody
 from kadem.codecs.audio import SAMPLE_RATE, resample, to_float, to_int16
@@ -48,6 +53,7 @@ from kadem.gateway.segmenter import EchoGate
 
 log = logging.getLogger(__name__)
 
+FADE_S = 0.02  # fade-in of the first audio after a tier change
 LEAD_FRAMES = 2  # written ahead at start, so a leg with its own 20 ms clock never runs dry
 UNOPENED_LOG_EVERY = 100  # after the first, one warning per this many frames that did not open
 
@@ -244,17 +250,24 @@ class Receiver:
                 await self._speak(fields.text, fields.prosody)
 
     async def _audio(self, frame: Frame) -> None:
-        gap = concealment(self._prev_audio, frame.seq, frame.tier, frame.t_send_ms)
+        prev = self._prev_audio
+        gap = concealment(prev, frame.seq, frame.tier, frame.t_send_ms)
         self._prev_audio = (frame.seq, "audio", frame.tier, frame.t_send_ms)
+        switched = prev is not None and prev[2] != frame.tier
         if frame.tier == 1:
             pcm = self._opus.decode_frame(frame.payload)
         elif frame.tier == 2:
+            reset = switched and self._mimi_decoder is not None  # a new decoder starts reset
             decoder = await self._decoder()
             if decoder is None:
                 return
+            if reset and self._mimi_model is not None:
+                await self._in_thread(self._mimi_model.reset_streaming)
             pcm = await self._in_thread(decoder.decode_frame, frame.payload)
         else:
             return
+        if switched:
+            pcm = fade_in(pcm, round(FADE_S * SAMPLE_RATE))
         self.concealed_s += len(gap) / 2 / SAMPLE_RATE
         out = to_int16(self._down.process(gap + pcm)).tobytes()
         self.playout.add(out, self.clock())
@@ -294,6 +307,14 @@ class Receiver:
         audio = resample(to_float(pcm), SAMPLE_RATE, PHONE_RATE)
         self.playout.add(to_int16(audio).tobytes(), self.clock(), speech=True)
         self.spoken += 1
+
+
+def fade_in(pcm: bytes, samples: int) -> bytes:
+    """s16le PCM with its first `samples` ramped up from silence."""
+    audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    n = min(samples, audio.size)
+    audio[:n] *= np.linspace(0.0, 1.0, n, endpoint=False, dtype=np.float32)
+    return audio.astype("<i2").tobytes()
 
 
 def _mimi_decoder(model: Any) -> Any:

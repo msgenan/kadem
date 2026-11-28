@@ -5,7 +5,10 @@ the edge sends `tier_change` and reports the relay's answer back (`accepted` / `
 the relay's admission (contract 4.2) has the last word on going up.
 
 - **Bad link:** on frames sent since the last change, a delay over the call's lowest that is high
-  and not draining (a queue: the link is narrower than the tier), or at least `tail_lost_bad` of
+  and not draining (a queue: the link is narrower than the tier), a queue that is building now
+  (the newest deliveries `rise_ms` late and `rise_rel_ms` later than the window's median: caught
+  within about a second of the narrowing, before the old tier fills the relay's queue and the next
+  tier's first frames have to wait behind it, #145), or at least `tail_lost_bad` of
   the newest `TAIL` frames lost (loss heavy enough that a lower tier's sturdier frames are worth
   it). Moderate random loss is not a reason to go down: a lower tier does not reduce it, and a few
   dozen frames cannot tell 15 % from 25 % without flapping.
@@ -42,6 +45,8 @@ class SelectConfig:
     drain_ms: float = (
         50.0  # delay falling faster than this: a queue draining, not a reason to go down
     )
+    rise_ms: float = 250.0  # the newest deliveries this late ...
+    rise_rel_ms: float = 100.0  # ... and this much later than the window's median: still rising
     settle_ms: int = 2000  # no down-step sooner than this after a change
     up_hold_ms: int = 6000  # good this long before trying one tier up
     up_hold_max_ms: int = 64000
@@ -57,6 +62,11 @@ def verdict(s: Sample, cfg: SelectConfig) -> Verdict:
     # A queue that is not draining after a step down; one delivery has no trend to tell.
     queued = s.delay_ms is not None and s.delay_ms >= cfg.delay_bad_ms
     if queued and s.trend_ms is not None and s.trend_ms > -cfg.drain_ms:
+        return "bad"
+    # A queue building now: the newest deliveries are late, and later than the window's median.
+    recent, median = s.recent_ms, s.delay_ms
+    late = recent is not None and recent >= cfg.rise_ms
+    if late and median is not None and recent is not None and recent - median >= cfg.rise_rel_ms:
         return "bad"
     tail_loss = s.tail_lost / s.tail_frames if s.tail_frames else 0.0
     if tail_loss <= cfg.loss_good and (s.delay_ms is None or s.delay_ms <= cfg.delay_good_ms):

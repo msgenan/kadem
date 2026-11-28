@@ -10,14 +10,24 @@ edge does for a browser caller, with the phone leg as the microphone and no push
   partial frame is padded with silence. In silence nothing is sent. Tier 3 sends no audio.
 - **Text in every tier** (Kadem on): each utterance the segmenter cuts (at most `MAX_UTTERANCE_S`)
   is transcribed by the shared `TextChannel` (8 kHz) and sent as an `utterance` AnlamPacket with
-  prosody and text only: no location, no counts and no intro between two phones.
+  prosody and text only: no location, no counts and no intro between two phones. The frame carries
+  the tier the utterance's audio went in: the tier of its last audio frame when all of it left as
+  audio, else tier 3 (cut in tier 3, or across a step down to it). The far gateway reads only tier-3
+  utterances aloud, so speech that was heard is not read again (#145).
 - **Echo gate**: while the receiver leg plays the far side into the same phone (`EchoGate`), the
   frames count as silence and go to the encoder as zeros, so the far side is not sent back.
 - **Tiers**: acks feed a `LinkMeter`, a `TierSelector` steps the call down at once on a bad link
   and back up slowly; a dial that finds the line full asks again one tier lower with the same
-  `call_id`. Kadem off stays in tier 1 and a full line ends the leg as `busy`.
+  `call_id`. Kadem off stays in tier 1 and a full line ends the leg as `busy`. Back up from tier 3,
+  audio starts with the next utterance: the one being spoken goes as text only, so the far side
+  neither hears half of it nor hears it twice.
 - **Mimi**: the tier-2 encoder takes its own model from the gateway's `MimiPool` and gives it back
-  as soon as the leg leaves tier 2 or ends. No free model counts as a refused tier (tier 3 next).
+  when the leg goes up to tier 1 or ends. Through tier 3 it keeps the model, so a return to tier 2
+  goes on with the stream the far decoder is in (the far side resets its decoder only after tier-1
+  audio, `receiver`). No free model counts as a refused tier (tier 3 next).
+  Mimi encodes in a worker thread (one call at a time, under the audio lock, so frames keep their
+  order) so the event loop stays free for the other leg, the relay socket and acks (#118); a
+  model is given back only once its thread is done. Opus is fast enough to stay on the loop.
 
 The leg does not own the relay connection: the gateway process reads the relay and hands this
 leg the messages with its `call_id` (`handle`); `send` writes one message to the relay. Given
@@ -55,18 +65,21 @@ from kadem.edge.tier_select import BOTTOM, SelectConfig, TierSelector, verdict
 from kadem.gateway import frames
 from kadem.gateway.mimi_pool import MimiPool
 from kadem.gateway.seal import LegSeal
-from kadem.gateway.segmenter import ONSET_S, PAD_S, EchoGate, Segmenter
+from kadem.gateway.segmenter import ONSET_S, EchoGate, Segmenter
 from kadem.gateway.segmenter import Utterance as Speech
 
 log = logging.getLogger("kadem.gateway.sender")
 
 TIER_FRAME_PCM = {1: PACKET_BYTES_PCM * PACKETS_PER_FRAME, 2: PAYLOAD_BYTES_PCM}  # 24 kHz bytes
 MAX_UTTERANCE_S = 8.0  # one text packet at least this often while someone talks on
-PREROLL_FRAMES = round((PAD_S + ONSET_S) / PHONE_FRAME_S)  # what the segmenter holds before onset
+# Audio before the onset that is sent with a talk spurt. The far side plays the whole spurt this
+# much later, so it is kept short (#144); the segmenter's own `PAD_S` (Whisper's cut) is longer.
+AUDIO_PAD_S = 0.06
+PREROLL_FRAMES = round((AUDIO_PAD_S + ONSET_S) / PHONE_FRAME_S)
 STATIONARY_DB = 6.0  # an utterance whose frame levels spread less than this is line noise
 TICK_S = 0.25  # measurement and tier decision
 SHOW_WINDOW_MS = 2000  # the metrics' rates cover the last 2 s of acks
-TEXT_DRAIN_S = 5.0  # on hangup, wait this long for utterances still being transcribed
+TEXT_DRAIN_S = 5.0  # on hangup, wait at most this long for utterances still being transcribed
 ACK_DRAIN_S = 3.0  # then this long for acks: queue_ms_max (1.5 s) + latency, with margin
 NO_PLACE = Location(lat_e5=0, lon_e5=0)  # TextChannel needs one; stripped before sending
 
@@ -82,6 +95,13 @@ def _mimi_encoder(model: Any) -> AudioEncoder:
     from kadem.codecs.neural import MimiEncoder
 
     return MimiEncoder(model=model)
+
+
+def _release_after(done: asyncio.Future[list[bytes]], pool: MimiPool, model: Any) -> None:
+    """Give the model back once the encode thread that used it is over."""
+    if not done.cancelled():
+        done.exception()  # retrieved: a failed encode after the leg ended is not worth a warning
+    pool.release(model)
 
 
 def phone_packet(payload: bytes) -> bytes:
@@ -159,7 +179,11 @@ class SenderLeg:
         self._encoders: dict[int, AudioEncoder] = {}
         self._models: dict[int, Any] = {}  # tier -> Mimi model taken from the pool
         self._pending_pcm = 0  # 24 kHz bytes fed to the encoder that have not left as a frame
+        self._covered = False  # every frame of the current utterance has left as audio so far
+        self._audio_tier = 1  # tier of the last audio frame sent
+        self._hold_audio = False  # up from tier 3: no audio until the next utterance starts
         self._audio_lock = asyncio.Lock()  # encode + send vs. flush + tier switch
+        self._inflight: asyncio.Future[list[bytes]] | None = None  # the Mimi encode thread
         self._meter = LinkMeter()
         self._selector = TierSelector(cfg=select)
         self._sample = self._meter.sample(0)
@@ -221,8 +245,8 @@ class SenderLeg:
             await self._switch(int(msg.get("tier", self.tier)))
         elif kind == "tier_busy" and self.state == "connected":
             tier = int(msg.get("tier", 0))
-            if tier != self.tier:
-                self._drop_encoder(tier)  # e.g. a Mimi model taken for a refused tier 2
+            if tier != self.tier and not (tier == 2 and self.tier == 3):
+                self._drop_encoder(tier)  # e.g. a Mimi model taken for a refused 1 -> 2 step
             if self.kadem:
                 await self._ask_tier(self._selector.busy(tier, now))
         elif kind == "hangup":
@@ -276,8 +300,13 @@ class SenderLeg:
         """Forget the tier's encoder and give its Mimi model back to the pool."""
         self._encoders.pop(tier, None)
         model = self._models.pop(tier, None)
-        if model is not None and self._mimi is not None:
-            self._mimi.release(model)
+        if model is None or self._mimi is None:
+            return
+        pool, busy = self._mimi, self._inflight
+        if tier == 2 and busy is not None and not busy.done():
+            busy.add_done_callback(lambda f: _release_after(f, pool, model))  # e.g. far hangup
+        else:
+            pool.release(model)
 
     async def _change_tier(self, tier: int) -> bool:
         if not await self._ensure_encoder(tier):
@@ -296,8 +325,10 @@ class SenderLeg:
             await self._flush()
             old, self.tier = self.tier, tier
             self._pending_pcm = 0
-            if old != tier:
-                self._drop_encoder(old)
+            if old != tier and not (old == 2 and tier == 3):
+                self._drop_encoder(old)  # tier 3 keeps the Mimi stream for the way back up
+            if old == 3 and tier < 3:
+                self._hold_audio = True
         self._selector.accepted(tier, rc.epoch_ms())
 
     async def _tick_loop(self) -> None:
@@ -341,29 +372,44 @@ class SenderLeg:
             wide = bytes(len(wide))  # the far side's echo: keep the timing, not the sound
         was = self._segmenter.speaking
         ended = self._segmenter.push(pcm, muted=muted)
+        speaking = self._segmenter.speaking
         self._preroll.append(wide)
-        if self._segmenter.speaking or was:
+        if speaking and not was:  # an utterance starts: audio may start again after tier 3
+            self._hold_audio = False
+            self._covered = True
+        if speaking or was:
             chunks = list(self._preroll)  # just started: the pre-roll; else only this chunk
             self._preroll.clear()
-            await self._encode(chunks, end=not self._segmenter.speaking)
+            if self._hold_audio or not await self._encode(chunks, end=not speaking):
+                self._covered = False
         for speech in ended:
-            self._transcribe(speech)
+            self._transcribe(speech, self._audio_tier if self._covered else BOTTOM)
+            if speaking:  # a long one cut at MAX_UTTERANCE_S: the next one starts here
+                self._hold_audio = False
+                self._covered = self.tier < BOTTOM
 
-    async def _encode(self, chunks: list[bytes], *, end: bool) -> None:
+    async def _encode(self, chunks: list[bytes], *, end: bool) -> bool:
+        """Encode and send; False when this audio cannot leave as audio (tier 3, not connected)."""
         if self.state != "connected":
-            return
+            return False
         async with self._audio_lock:
-            encoder = self._encoders.get(self.tier)
-            if encoder is not None:
-                for chunk in chunks:
-                    self._pending_pcm += len(chunk)
-                    await self._send_audio(encoder.encode_frames(chunk))
-                if end:
-                    await self._flush()
+            encoder = self._encoders.get(self.tier) if self.tier < BOTTOM else None
+            if encoder is None:
+                return False
+            for chunk in chunks:
+                self._pending_pcm += len(chunk)
+                payloads = await self._encode_frames(encoder, chunk)
+                if self.state != "connected":
+                    return False  # the leg ended while the thread was encoding
+                await self._send_audio(payloads)
+            if end:
+                await self._flush()
+        return True
 
     async def _send_audio(self, payloads: list[bytes]) -> None:
         for payload in payloads:
             self._pending_pcm -= TIER_FRAME_PCM[self.tier]
+            self._audio_tier = self.tier
             await self._send_frame("audio", payload)
 
     async def _flush(self) -> None:
@@ -373,25 +419,39 @@ class SenderLeg:
             return
         pad = TIER_FRAME_PCM[self.tier] - self._pending_pcm % TIER_FRAME_PCM[self.tier]
         self._pending_pcm += pad
-        await self._send_audio(encoder.encode_frames(bytes(pad)))
+        payloads = await self._encode_frames(encoder, bytes(pad))
+        if self.state == "connected":
+            await self._send_audio(payloads)
 
-    async def _send_frame(self, kind: str, payload: bytes) -> None:
+    async def _encode_frames(self, encoder: AudioEncoder, pcm: bytes) -> list[bytes]:
+        """Opus on the loop; Mimi in a thread that a cancelled caller leaves running."""
+        if self.tier != 2:
+            return encoder.encode_frames(pcm)
+        if self._inflight is not None and not self._inflight.done():
+            # A cancelled caller left its thread on this encoder: never two at once.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(self._inflight)
+        self._inflight = asyncio.ensure_future(asyncio.to_thread(encoder.encode_frames, pcm))
+        return await asyncio.shield(self._inflight)
+
+    async def _send_frame(self, kind: str, payload: bytes, tier: int | None = None) -> None:
+        """One frame in the call's tier, or in `tier` (an utterance's audio tier)."""
+        tier = self.tier if tier is None else tier
         self._seq += 1
         if self._seal is not None:  # the tag counts as payload (contract 3)
-            payload = self._seal.seal(self._seq, payload, tier=self.tier, kind=kind)
+            payload = self._seal.seal(self._seq, payload, tier=tier, kind=kind)
         now = rc.epoch_ms()
         self._meter.sent(self._seq, now, len(payload))
         self._tx_frames += 1
         self._tx_bytes += len(payload)
         self._payload_last = len(payload)
         if self._leg is not None and self._send_bytes is not None:
-            await self._send_bytes(
-                frames.encode(self._leg, self._seq, self.tier, kind, now, payload)
-            )
+            await self._send_bytes(frames.encode(self._leg, self._seq, tier, kind, now, payload))
         else:
-            await self._send(rc.frame(self.call_id, self._seq, self.tier, kind, payload, now))
+            await self._send(rc.frame(self.call_id, self._seq, tier, kind, payload, now))
 
-    def _transcribe(self, speech: Speech) -> None:
+    def _transcribe(self, speech: Speech, tier: int) -> None:
+        """Send the text in `tier`: the utterance's audio tier, or 3 if not all of it was sent."""
         if not self.kadem or self.state != "connected":
             return
         if is_line_noise(speech.audio, PHONE_SAMPLE_RATE):
@@ -400,16 +460,16 @@ class SenderLeg:
             )
             return
         pcm = to_int16(speech.audio).tobytes()
-        task = asyncio.create_task(self._send_utterance(pcm))
+        task = asyncio.create_task(self._send_utterance(pcm, tier))
         self._text_tasks.add(task)
         task.add_done_callback(self._text_tasks.discard)
 
-    async def _send_utterance(self, pcm: bytes) -> None:
+    async def _send_utterance(self, pcm: bytes, tier: int) -> None:
         utt = await self._text.utterance(pcm, NO_PLACE)
         if utt is None or self.state != "connected":
             return  # no speech, a hallucination, or the call ended while Whisper was busy
         log.info("%s: utterance %.1f s", self.call_id, utt.speech_s)  # no content in logs
-        await self._send_frame("utterance", phone_packet(utt.payload))
+        await self._send_frame("utterance", phone_packet(utt.payload), tier)
         self.utterances += 1
 
     # --- end -------------------------------------------------------------------------------
@@ -424,9 +484,8 @@ class SenderLeg:
                 async with self._audio_lock:
                     await self._flush()
                 if last is not None:
-                    self._transcribe(last)
-                if self._text_tasks:  # let the last utterance packets leave before the call does
-                    await asyncio.wait(set(self._text_tasks), timeout=TEXT_DRAIN_S)
+                    self._transcribe(last, self._audio_tier if self._covered else BOTTOM)
+                await self._drain_text()
                 await self._await_acks()
             except Exception as exc:  # e.g. the relay already gone: the leg must still end
                 log.warning("%s: could not send the rest at hangup: %s", self.call_id, exc)
@@ -434,6 +493,20 @@ class SenderLeg:
             with contextlib.suppress(Exception):
                 await self._send(rc.hangup(self.call_id))
         await self._end("ended", self.reason)
+
+    async def _drain_text(self) -> None:
+        """Let the last utterance packets leave before the call does: returns as soon as the text
+        channel is empty, at most `TEXT_DRAIN_S` later. What is still transcribing then is lost."""
+        if not self._text_tasks:
+            return
+        _, pending = await asyncio.wait(set(self._text_tasks), timeout=TEXT_DRAIN_S)
+        if pending:  # no content in logs
+            log.warning(
+                "%s: %d utterance(s) still transcribing after %.1f s, not sent",
+                self.call_id,
+                len(pending),
+                TEXT_DRAIN_S,
+            )
 
     async def _await_acks(self) -> None:
         """The relay ends a call at once on hangup and drops frames still in its queue."""
