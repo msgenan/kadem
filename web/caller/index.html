@@ -21,7 +21,7 @@
   header { height: 64px; flex: none; display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s6); border-bottom: 1px solid var(--line); }
   header h1 { margin: 0; display: flex; align-items: center; gap: var(--s3); font-size: var(--t-lg); font-weight: 600; }
   header h1 svg { color: var(--accent); }
-  header .sub { font-size: var(--t-md); color: var(--text-2); font-weight: 400; }
+  header .sub { font-size: var(--t-md); color: var(--text-2); }
   #conn { margin-left: auto; display: flex; align-items: center; gap: var(--s2); color: var(--danger); font-size: var(--t-sm); }
   #conn i { width: 10px; height: 10px; border-radius: var(--r-full); background: var(--danger); display: inline-block; }
   #conn.on { color: var(--text-2); }
@@ -49,7 +49,6 @@
   .switch[aria-checked="true"] .track { background: var(--accent); border-color: var(--accent); }
   .switch[aria-checked="true"] .track::after { transform: translateX(24px); background: var(--ink-on-color); }
   .switch .lbl { font-size: var(--t-lg); font-weight: 600; color: var(--text); }
-  .switch[aria-checked="false"] .lbl { color: var(--text-2); }
   /* locked during a call: the label stays readable, only the track says it cannot move */
   .switch:disabled .track { opacity: .7; }
   .switch-note { color: var(--muted); font-size: var(--t-sm); margin: 0; }
@@ -65,15 +64,14 @@
   #dial.hang:focus-visible { outline-color: var(--danger); }
 
   #ptt { flex: 1; min-height: 168px; width: 100%; position: relative; border-radius: var(--r-lg);
-    border: 2px solid var(--line-strong); background: var(--raised); color: var(--text); margin-top: var(--s2);
+    border: 2px solid var(--accent); background: var(--raised); color: var(--text); margin-top: var(--s2);
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2); padding: var(--s5) var(--s5) var(--s8);
     touch-action: none; user-select: none; -webkit-user-select: none;
     transition: transform 80ms var(--ease), background-color var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease); }
   #ptt svg { color: var(--accent); width: 48px; height: 48px; }
-  #ptt:not(.down) .meter { visibility: hidden; }
   #ptt .pl { font-size: var(--t-xl); font-weight: 600; line-height: 1.1; }
   #ptt .ptt-note { color: var(--muted); font-size: var(--t-sm); font-weight: 400; }
-  #ptt .meter { position: absolute; left: var(--s5); right: var(--s5); bottom: var(--s4); height: 6px; border-radius: var(--r-full); background: var(--line); overflow: hidden; }
+  #ptt .meter { position: absolute; left: var(--s5); right: var(--s5); bottom: var(--s4); height: 8px; border-radius: var(--r-full); background: var(--sunken); overflow: hidden; }
   #ptt .meter span { display: block; height: 100%; width: 0; background: var(--ok); transition: width 60ms linear; }
   #ptt:disabled { border: 2px dashed var(--line-strong); color: var(--muted); background: transparent; }
   #ptt:disabled svg { color: var(--muted); }
@@ -96,11 +94,8 @@
   #auto { flex: none; display: inline-flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 var(--s4); border-radius: var(--r-md);
     border: 1px solid var(--line-strong); background: none; color: var(--text-2); font-size: var(--t-sm);
     transition: background-color var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease); }
-  #auto .box { width: 18px; height: 18px; border-radius: var(--r-sm); border: 2px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; }
   #auto b { font-weight: 600; color: var(--text); }
   #auto[aria-pressed="true"] { border-color: var(--accent); }
-  #auto[aria-pressed="true"] .box { background: var(--accent); border-color: var(--accent); }
-  #auto[aria-pressed="true"] .box::after { content: ""; width: 10px; height: 6px; border: solid var(--ink-on-color); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
   #auto:not(:disabled):hover { background: var(--raised); }
   #auto.off { opacity: .55; }
 
@@ -119,11 +114,11 @@
     background: var(--line-strong); transition: background-color var(--d-mid) var(--ease); }
   .tier:not(:disabled):hover .lab { background: var(--raised); }
   .tier[aria-pressed="true"] .lab { box-shadow: inset 0 0 0 2px var(--accent); }
-  .tier.on .lab { color: var(--text-2); }
-  .tier.on .t { color: var(--text); font-size: var(--t-2xl); }
-  .tier.on .n { color: var(--accent); font-weight: 600; }
-  .tier.on .n::after { content: " · şu an"; }
-  .tier.on .tread { border-top-color: var(--accent); background: var(--on-soft); }
+  .tier.on .lab { background: var(--accent); color: var(--ink-on-color); border-radius: var(--r-md) var(--r-md) 0 0; }
+  .tier.on .t { color: var(--ink-on-color); font-size: var(--t-2xl); }
+  .tier.on .n::after { content: " · şu an"; font-weight: 600; }
+  .tier.on:not(:disabled):hover .lab { background: var(--accent); }
+  .tier.on .tread { border-top-color: var(--accent); background: var(--accent); }
   .tier.on .tread::before { background: var(--accent); }
   /* treads already walked: a faint accent trace of the way down */
   .tier:has(~ .tier.on) .tread { border-top-color: color-mix(in srgb, var(--accent) 45%, transparent); }
@@ -158,9 +153,9 @@
   .legend { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s6); font-size: var(--t-sm); color: var(--muted); padding-left: 224px; }
   .legend span { display: inline-flex; align-items: center; gap: var(--s2); }
   .legend .sw { width: 20px; display: inline-block; }
-  .legend .sw-link { height: 10px; background: var(--line); border-top: 1px solid var(--line-strong); }
-  .legend .sw-tier { height: 4px; background: var(--accent); }
-  .legend .sw-good { height: 0; border-top: 2px dashed var(--text-2); }
+  .legend .sw-link { height: 10px; background: var(--track); border-top: 2px solid var(--muted); }
+  .legend .sw-tier { height: 3px; background: var(--ink); }
+  .legend .sw-good { height: 3px; background: var(--accent); }
 
   /* ---- right, row 3: what was sent; the meaning packet leads, then the live rate, then counters */
   .sent-row { grid-column: 2; grid-row: 3; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--s8); padding-top: var(--s5); }
@@ -172,7 +167,7 @@
   .pkt .kind { color: var(--text-2); font-size: var(--t-sm); }
   .pkt .kind b { color: var(--text); font-weight: 600; }
   .pkt #pktTotals { color: var(--muted); }
-  .said { margin: 0; padding: var(--s3) var(--s4); border-left: 3px solid var(--line-strong); background: var(--surface); border-radius: 0 var(--r-md) var(--r-md) 0;
+  .said { margin: 0; padding: var(--s3) var(--s4); border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 var(--r-md) var(--r-md) 0;
     font-size: var(--t-md); line-height: 1.4; color: var(--text); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
   .said.empty { color: var(--muted); border-left-color: var(--line-strong); font-size: var(--t-sm); }
   .busy-dot { display: inline-block; width: 8px; height: 8px; border-radius: var(--r-full); background: var(--warn); margin-right: var(--s2); vertical-align: middle; animation: pulse 1s ease-in-out infinite; }
@@ -249,7 +244,7 @@
     .tier .tread { display: none; }
     .tier .t, .tier.on .t { font-size: var(--t-md); }
     .tier.on { border-left-color: var(--accent); }
-    .tier.on .lab { background: var(--on-soft); }
+    .tier.on .lab { background: var(--accent); }
     .stair-axis { display: none; }
     .graph-body { grid-template-columns: minmax(0, 1fr); }
     .legend { padding-left: 0; }
@@ -287,7 +282,7 @@
     <div class="tiers-head">
       <h2>Kademe</h2>
       <p class="tier-note" id="tierNote" aria-live="polite"></p>
-      <button id="auto" aria-pressed="false"><span class="box" aria-hidden="true"></span><b>Otomatik</b> hatta göre seçer</button>
+      <button id="auto" aria-pressed="false"><b>Otomatik</b> hatta göre seçer</button>
     </div>
     <div class="tiers" id="tiers">
       <button class="tier" data-tier="1" aria-pressed="false"><span class="lab"><span class="n">Kademe 1</span><span class="t">Normal ses</span><span class="r num">6 kbps</span></span><span class="tread"></span></button>
@@ -312,8 +307,8 @@
     </div>
     <div class="legend">
       <span><i class="sw sw-link"></i>hat genişliği, kbps (aktarıcı)</span>
-      <span><i class="sw sw-tier"></i>kademenin hızı</span>
       <span><i class="sw sw-good"></i>iletilen (ack'lerden)</span>
+      <span><i class="sw sw-tier"></i>kademe (hızıyla)</span>
     </div>
   </section>
 
@@ -588,8 +583,8 @@
     if (pts.length > 1) {
       edge();
       g.lineTo(x(pts[pts.length - 1].t), bot); g.lineTo(x(pts[0].t), bot); g.closePath();
-      g.fillStyle = c("--line"); g.globalAlpha = 0.35; g.fill(); g.globalAlpha = 1;
-      edge(); g.strokeStyle = c("--line-strong"); g.lineWidth = 1; g.stroke();
+      g.fillStyle = c("--track"); g.globalAlpha = 0.5; g.fill(); g.globalAlpha = 1;
+      edge(); g.strokeStyle = c("--muted"); g.lineWidth = 1.5; g.stroke();
     }
 
     // goodput and tier: broken where there is no call (or nothing sent)
@@ -607,8 +602,8 @@
       }
       g.stroke();
     };
-    line("tier", (t) => y(TIER_KBPS[t]), c("--accent"), 5, true);
-    g.setLineDash([5, 4]); line("good", y, c("--text-2"), 1.5, false); g.setLineDash([]);
+    line("tier", (t) => y(TIER_KBPS[t]), c("--ink"), 4, true);
+    line("good", y, c("--accent"), 3, false);
 
     // a name on every landing of the stair, on a plate so the lines never run through it
     g.font = `600 14px ${ui}`;
@@ -619,8 +614,8 @@
       last = p.tier;
       const label = `K${p.tier}`, tw = g.measureText(label).width;
       const lx = Math.min(Math.max(x(p.t) + 6, L + 4), w - R - tw - 6), ly = y(TIER_KBPS[p.tier]) - 10;
-      g.fillStyle = c("--bg"); g.fillRect(lx - 4, ly - 13, tw + 8, 18);
-      g.fillStyle = c("--accent"); g.fillText(label, lx, ly);
+      g.fillStyle = c("--panel"); g.fillRect(lx - 4, ly - 13, tw + 8, 18);
+      g.fillStyle = c("--ink"); g.fillText(label, lx, ly);
     }
   }
 
