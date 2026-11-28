@@ -106,6 +106,7 @@ class GatewayConfig:
     audio_port: int = field(default_factory=audiosocket.audio_port)
     mimi_streams: int = 2  # one encoder + one decoder: one call at a time in tier 2
     opus_wide_kbps: float = 16.0  # wide tier-1 rate (8.4, #170); 6 keeps it off
+    mimi_wide_k: int = 16  # tier 2's wide codebook count (8.4, #174); 8 keeps it at the floor
 
 
 @dataclass
@@ -417,6 +418,7 @@ class Gateway:
             monotonic=self.clock,
             send_bytes=self.send_bytes if self._client and self._client.binary else None,
             opus_wide_bps=round(self.cfg.opus_wide_kbps * 1000),
+            mimi_wide_k=self.cfg.mimi_wide_k,
         )
         phone.sender = sender
         self.senders[sender.call_id] = sender

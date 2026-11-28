@@ -18,13 +18,16 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from kadem.codecs.bitpack import WIDE_CODEBOOKS
+
 DEFAULT_STREAMS = 2  # one encoder + one decoder: a single call on the team server
 
 
 def _load_mimi() -> Any:
+    """The gateway's models compute 16 codebooks, so a tier-2 stream can send 8 or 16 (#174)."""
     from kadem.codecs.neural import load_mimi
 
-    return load_mimi()
+    return load_mimi(num_codebooks=WIDE_CODEBOOKS)
 
 
 class MimiPool:

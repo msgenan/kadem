@@ -27,6 +27,9 @@ HISTORY_MS = 45_000  # settled frames kept: TAIL tier-2 frames take 33 s
 TAIL = 100  # frames in the loss count
 RECENT = 3  # newest deliveries in `recent_ms`: one late frame alone is jitter, not a queue
 CARRY = 8  # newest deliveries in `carry`: fewer let 200 ms of jitter look like a queue
+# Newest deliveries in `rate_kbps`: few, so a narrowing caught within a second (#145) is measured on
+# deliveries at the new rate, not on ones still spaced by the send rate from before it.
+RATE = 4
 TIMEOUT_MS = 2500  # the relay acks within queue_ms_max (1500) + latency; later means lost
 
 
@@ -47,13 +50,17 @@ class Sample:
     `delay_ms` is the median delay over the lowest one seen in the call. `recent_ms` is the same for
     the newest `RECENT` deliveries only (by send time), so a queue that started building a moment
     ago shows up before it moves the median; `newest_ms` is the newest delivery's alone (one late
-    frame can be jitter, so only use it next to `carry`). `trend_ms` is the mean delay of the
-    newer half of the deliveries (by send time) minus that of the older half: positive while a
-    queue builds up, negative while it drains. `carry` is the send span over the delivery span
+    frame can be jitter, so only use it next to `carry`). `low_ms` is the lowest delay in the
+    sample on the same scale: a frame's own time on the wire (a 89-byte tier-2 frame takes 240 ms
+    at 3 kbps) is in it, so `recent_ms - low_ms` is what a queue added. `trend_ms` is the mean delay
+    of the newer half of the deliveries (by send time) minus that of the older half: positive while
+    a queue builds up, negative while it drains. `carry` is the send span over the delivery span
     (relay clock) of the newest `CARRY` deliveries: about 1 while the link keeps up, the link's
     share of the send rate while a queue builds (0.25: it carries a quarter of what is sent).
-    `tail_lost` of the newest `tail_frames` frames (up to `tail`, any age within the history) were
-    lost.
+    `rate_kbps` is the payload rate of the newest `RATE` deliveries (at least two) over their
+    delivery span: what the link carries while a queue builds, less while it keeps up (so never
+    more than the link). `tail_lost` of the newest `tail_frames` frames (up to `tail`, any age
+    within the history) were lost.
     """
 
     frames: int = 0
@@ -63,8 +70,10 @@ class Sample:
     delay_ms: float | None = None
     recent_ms: float | None = None
     newest_ms: float | None = None
+    low_ms: float | None = None
     trend_ms: float | None = None
     carry: float | None = None
+    rate_kbps: float | None = None
     in_flight: int = 0
     tail_frames: int = 0
     tail_lost: int = 0
@@ -140,14 +149,19 @@ class LinkMeter:
             trend = fmean(delays[-half:]) - fmean(delays[:half])
         # Send span over delivery span of the newest deliveries: the share of the send rate the
         # link carries. Under 1 a queue builds; a saturated link spaces deliveries by its rate.
-        carry = None
+        carry = rate = None
         newest = sorted(ok, key=lambda s: s.t_send_ms)[-CARRY:]
+        delivered = [s.t_send_ms + (s.delay_ms or 0) for s in newest]
         if len(newest) == CARRY:
             sent_span = newest[-1].t_send_ms - newest[0].t_send_ms
-            delivered = [s.t_send_ms + (s.delay_ms or 0) for s in newest]
             span = max(delivered) - min(delivered)
             if sent_span > 0 and span > 0:
                 carry = sent_span / span
+        # The first delivery opens the span; the bits after it fill it. Two deliveries are enough
+        # behind a queue: the link spaces them by its rate (89 bytes take 0.9 s at 0.8 kbps).
+        rate_span = max(delivered[-RATE:], default=0) - min(delivered[-RATE:], default=0)
+        if len(newest) >= 2 and rate_span > 0:
+            rate = sum(s.nbytes for s in newest[-RATE:][1:]) * 8 / rate_span
         base = self.base_delay_ms or 0
         return Sample(
             frames=len(rows),
@@ -157,8 +171,10 @@ class LinkMeter:
             delay_ms=median(delays) - base if delays else None,
             recent_ms=median(delays[-RECENT:]) - base if delays else None,
             newest_ms=delays[-1] - base if delays else None,
+            low_ms=min(delays) - base if delays else None,
             trend_ms=trend,
             carry=carry,
+            rate_kbps=rate,
             in_flight=len(self._flight),
             tail_frames=len(tail),
             tail_lost=tail_lost,

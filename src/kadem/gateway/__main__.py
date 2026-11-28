@@ -6,7 +6,9 @@ default to the gateway names, so `--name a --peer-to b` dials extension `b` at g
 serves extension `b`. The relay comes from `KADEM_RELAY_URL`, the AudioSocket port from
 `KADEM_GATEWAY_AUDIO_PORT` (default 9092; a second gateway on the same machine uses 9093).
 Tier 1's wide Opus rate (contract 8.4) comes from `--opus-wide-kbps` or `KADEM_OPUS_WIDE_KBPS`
-(default 16; 12 for a comparison; 6 turns it off and tier 1 stays at its 6 kbps floor).
+(default 16; 12 for a comparison; 6 turns it off and tier 1 stays at its 6 kbps floor). Tier 2
+sends 16 Mimi codebooks while the link carries them, 8 otherwise (contract 8.4, #174);
+`--mimi-wide-k 8` (or `KADEM_MIMI_WIDE_K=8`) keeps it at 8, for a comparison or as a fallback.
 
 Try it without a PBX (two terminals per gateway, one for the fake phone):
   uv run python -m kadem.relay
@@ -24,6 +26,7 @@ import contextlib
 import logging
 import os
 
+from kadem.codecs.bitpack import NUM_CODEBOOKS, WIDE_CODEBOOKS
 from kadem.codecs.opus import WIDE_BITRATE
 from kadem.gateway import audiosocket
 from kadem.gateway.app import Gateway, GatewayConfig
@@ -55,7 +58,15 @@ def parse_config(argv: list[str] | None = None) -> tuple[GatewayConfig, argparse
         default=float(os.environ.get("KADEM_OPUS_WIDE_KBPS") or WIDE_BITRATE / 1000),
         help="wide tier-1 rate, e.g. 16 or 12 (default: KADEM_OPUS_WIDE_KBPS or 16; 6: off)",
     )
+    parser.add_argument(
+        "--mimi-wide-k",
+        type=int,
+        default=int(os.environ.get("KADEM_MIMI_WIDE_K") or WIDE_CODEBOOKS),
+        help="tier 2's wide codebook count, 8-16 (default: KADEM_MIMI_WIDE_K or 16; 8: off)",
+    )
     args = parser.parse_args(argv)
+    if not NUM_CODEBOOKS <= args.mimi_wide_k <= WIDE_CODEBOOKS:
+        parser.error(f"--mimi-wide-k must be {NUM_CODEBOOKS}-{WIDE_CODEBOOKS}")
     if args.name == args.peer_to:
         parser.error("--name and --peer-to must differ")
     mode = args.mode or ("call" if args.name < args.peer_to else "meet")
@@ -69,6 +80,7 @@ def parse_config(argv: list[str] | None = None) -> tuple[GatewayConfig, argparse
         audio_port=args.audio_port or audiosocket.audio_port(),
         mimi_streams=args.mimi_streams,
         opus_wide_kbps=args.opus_wide_kbps,
+        mimi_wide_k=args.mimi_wide_k,
         **({"relay_url": args.relay} if args.relay else {}),
     )
     return cfg, args

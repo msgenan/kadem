@@ -16,9 +16,11 @@ import pytest
 
 from kadem.codecs import anlam
 from kadem.codecs.anlam import AnlamFields, Counts, Location, Prosody
+from kadem.codecs.bitpack import NUM_CODEBOOKS, WIDE_CODEBOOKS, payload_size
 from kadem.codecs.neural import PAYLOAD_BYTES_PCM
 from kadem.codecs.opus import BITRATE, WIDE_BITRATE, OpusDecoder, OpusEncoder, TwoRateOpus
 from kadem.codecs.stt import Transcriber, Word
+from kadem.codecs.telephony import PHONE_FRAME_S
 from kadem.edge import relay_client as rc
 from kadem.edge.meaning import TextChannel
 from kadem.edge.tier_select import SelectConfig
@@ -83,16 +85,18 @@ class FakeWhisper:
 
 
 class FakeMimi:
-    """Stands in for the tier-2 encoder: one 45-byte payload per 320 ms of 24 kHz PCM."""
+    """Stands in for the tier-2 encoder: one payload per 320 ms of 24 kHz PCM, 45 bytes with 8
+    codebooks, 89 with 16."""
 
     def __init__(self, model: Any) -> None:
         self.model = model
         self.buf = 0
+        self.codebooks = NUM_CODEBOOKS
 
     def encode_frames(self, pcm: bytes) -> list[bytes]:
         self.buf += len(pcm)
         n, self.buf = divmod(self.buf, PAYLOAD_BYTES_PCM)
-        return [b"\x04" + bytes(44)] * n
+        return [b"\x04" + bytes(payload_size(4, self.codebooks) - 1)] * n
 
 
 class FakeModel:
@@ -160,6 +164,7 @@ async def rig(relay: MemoryRelay, **kw: Any) -> Rig:
         "mimi_encoder": FakeMimi,
         "select": QUICK,
         "opus_wide_bps": BITRATE,  # one tier-1 rate; the wide step has its own tests below
+        "mimi_wide_k": NUM_CODEBOOKS,  # one tier-2 step; the codebook step has its own tests
     }
     leg = SenderLeg(relay.send, **(args | kw))
     pump = asyncio.create_task(relay.pump(leg))
@@ -972,4 +977,108 @@ async def test_wide_rate_6_keeps_one_floor_encoder_and_no_wide_step(relay: Memor
     assert type(encoder) is OpusEncoder and encoder.bitrate == BITRATE
     assert not r.leg._selector.wide_step  # pyright: ignore[reportPrivateUsage]
     assert r.leg.metrics()["opus_kbps"] == 6
+    await r.close()
+
+
+# --- tier 2's codebook step (contract 8.4, #174) ---------------------------------------------
+
+
+@dataclass
+class RateRelay(MemoryRelay):
+    """Acks frames as a FIFO link of `kbps` would deliver them (relay clock); a step down drops
+    the queued audio (contract 4.2)."""
+
+    kbps: float = 3.0
+    free_ms: float = 0.0  # when the link is free again
+
+    async def send(self, msg: dict[str, Any]) -> None:
+        if msg["type"] == "tier_change":
+            self.free_ms = min(self.free_ms, float(rc.epoch_ms()))
+        if msg["type"] != "frame":
+            await super().send(msg)
+            return
+        self.received.append(msg)
+        start = max(float(msg["t_send_ms"]), self.free_ms)
+        self.free_ms = start + len(rc.frame_payload(msg)) * 8 / self.kbps
+        ack = {"type": "ack", "call_id": msg["call_id"], "seq": msg["seq"], "delivered": True}
+        await self.replies.put({**ack, "t_deliver_ms": round(self.free_ms) + 20})
+
+
+async def say_live(leg: SenderLeg, seconds: float) -> None:
+    """Speech pushed at the phone's pace, so the link's queue builds as it would."""
+    pcm = speech(seconds).tobytes()
+    for i in range(0, len(pcm), FRAME_BYTES):
+        await leg.push(pcm[i : i + FRAME_BYTES])
+        await asyncio.sleep(PHONE_FRAME_S)
+
+
+def mimi_k(leg: SenderLeg) -> int | None:
+    return leg.metrics()["mimi_k"]
+
+
+def sizes(frames: list[dict[str, Any]]) -> list[int]:
+    return [len(rc.frame_payload(f)) for f in frames if f["tier"] == 2]
+
+
+async def test_tier2_starts_wide_on_a_link_that_carried_it_and_narrows_inside_speech() -> None:
+    relay = RateRelay(kbps=3.0)
+    r = await rig(relay, mimi_wide_k=WIDE_CODEBOOKS)
+    await until(lambda: r.leg.state == "connected")
+    assert mimi_k(r.leg) is None  # outside tier 2
+
+    async def talk() -> None:  # one utterance that never pauses
+        while r.leg.tier == 1:  # 6.4 kbps on a 3 kbps link: a queue, then tier 2
+            await say_live(r.leg, 0.2)
+        assert mimi_k(r.leg) == WIDE_CODEBOOKS  # tier 1's last measurement: ~3 kbps carried
+        await say_live(r.leg, 1.0)
+        assert set(sizes(relay.frames("audio"))) == {payload_size(4, WIDE_CODEBOOKS)}
+        relay.kbps = 1.6  # now 16 codebooks (2.2 kbps) do not fit, 8 (1.1) do
+        while mimi_k(r.leg) == WIDE_CODEBOOKS and r.leg.tier == 2:
+            await say_live(r.leg, 0.2)
+        await say_live(r.leg, 0.7)
+
+    await asyncio.wait_for(talk(), timeout=15)
+    assert r.leg._segmenter.speaking  # pyright: ignore[reportPrivateUsage]
+    assert r.leg.tier == 2 and mimi_k(r.leg) == NUM_CODEBOOKS
+    assert sizes(relay.frames("audio"))[-1] == payload_size(4, NUM_CODEBOOKS)  # inside speech
+    assert [c["tier"] for c in relay.of_type("tier_change")] == [2]
+    await r.close()
+
+
+async def test_tier2_floor_widens_only_in_a_pause() -> None:
+    relay = MemoryRelay(refuse_tiers=(1,))  # tier 1 never fits again
+    cfg = dataclasses.replace(QUICK, up_hold_ms=300, wide_hold_ms=300)
+    r = await rig(relay, mimi_wide_k=WIDE_CODEBOOKS, select=cfg)
+    await until(lambda: r.leg.state == "connected")
+    relay.drop = True  # no deliveries: tier 2 starts on its floor
+    await say(r.leg, speech(0.6))
+    await until(lambda: r.leg.tier == 2)
+    assert mimi_k(r.leg) == NUM_CODEBOOKS
+    relay.drop = False
+    sent = len(relay.frames("audio"))
+
+    async def talk() -> None:
+        while not r.leg._selector.wide:  # pyright: ignore[reportPrivateUsage]
+            await say(r.leg, speech(0.2))
+            await asyncio.sleep(0.02)
+        for _ in range(4):  # still speaking: the widening waits
+            await say(r.leg, speech(0.2))
+            assert mimi_k(r.leg) == NUM_CODEBOOKS
+
+    await asyncio.wait_for(talk(), timeout=10)
+    await say(r.leg, speech(0.2), silence(1.0))  # the utterance ends: 16 codebooks from here
+    await until(lambda: mimi_k(r.leg) == WIDE_CODEBOOKS)
+    assert set(sizes(relay.frames("audio")[sent:])) == {payload_size(4, NUM_CODEBOOKS)}
+    sent = len(relay.frames("audio"))
+    await say(r.leg, speech(0.8), silence(1.0))
+    assert set(sizes(relay.frames("audio")[sent:])) == {payload_size(4, WIDE_CODEBOOKS)}
+    assert r.leg.tier == 2 and relay.of_type("tier_change")[0]["tier"] == 2
+    await r.close()
+
+
+async def test_the_codebook_step_is_off_at_8_and_with_kadem_off(relay: MemoryRelay) -> None:
+    with pytest.raises(ValueError):
+        await rig(relay, mimi_wide_k=WIDE_CODEBOOKS + 1)
+    r = await rig(relay, mimi_wide_k=NUM_CODEBOOKS, kadem=False)
+    assert r.leg._wide_k is None  # pyright: ignore[reportPrivateUsage]
     await r.close()
