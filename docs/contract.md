@@ -60,7 +60,7 @@ WebSocket `ws://<relay>/ws/peer`. All messages are JSON objects with a `type` fi
 - relay → callee `{"type":"call_busy_notice","call_id":"mac-1","link":"kapali","reason":"no_capacity","t_ms":...}` when a
   call to a connected callee is not accepted (same `reason` as the caller's `call_busy`), so the center can count busy
   calls per link.
-- `reason` in `call_busy` / `tier_busy` is one of `no_capacity` (admission said no), `callee_offline`,
+- `reason` in `call_busy` / `tier_busy` / `call_busy_notice` is one of `no_capacity` (admission said no), `callee_offline`,
   `call_id_in_use`, `bad_tier`, `no_call`. Only `no_capacity` means "line busy"; the others are hard failures.
 - caller → relay `{"type":"tier_change","call_id":"mac-1","tier":2}` → relay answers `tier_accepted` or `tier_busy` (same shape as above); callee receives `tier_changed`.
 - either side → relay `{"type":"hangup","call_id":"mac-1"}` → the other side receives `hangup`.
