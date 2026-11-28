@@ -174,8 +174,7 @@
     f("calls-s").textContent = c.calls ? `${c.calls} arama hatta alındı${c.live ? ` · ${c.live} canlı` : ""}` : "";
     f("reached").textContent = K.count(c.reached);
     f("reached-bar").style.width = c.callers ? `${(100 * c.reached) / c.callers}%` : "0";
-    // Busy needs `call_busy_notice` from the relay; without a busy source show a dash.
-    f("busy").textContent = c.busy_signals || c.busy ? K.count(c.busy) : "—";
+    f("busy").textContent = K.count(c.busy);
     f("busy-s").textContent = c.busy_signals ? `${c.busy_signals} meşgul sinyali` : "meşgul sinyali yok";
     f("first").innerHTML = c.first_info_median_ms == null ? "—" : `${K.seconds(c.first_info_median_ms)}<span class="unit">sn</span>`;
     f("first-s").textContent = c.first_info_ms?.length ? `ilk aramadan · ${c.first_info_ms.length} arayan` : "ilk aramadan ilk bilgiye";

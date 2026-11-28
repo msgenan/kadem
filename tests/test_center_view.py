@@ -68,7 +68,7 @@ def test_side_counters_split_by_kadem_and_count_busy_callers() -> None:
 def test_busy_side_falls_back_to_link_names_and_reports_on_the_link() -> None:
     s = side_counters([], [BusyNotice("a-1", "kapali", 0), BusyNotice("b-1", "acik", 0)])
     assert s["off"]["busy"] == 1 and s["on"]["busy"] == 1
-    # a Kadem-on caller busy on tier 1 that then got tier 3 is not busy
+    # a Kadem-on caller busy on tier 1 that then got tier 3 is not busy (other link: by its report)
     s = side_counters([R("b-2", kadem=True, link="x")], [BusyNotice("b-1", "x", 0)])
     assert s["on"]["busy"] == 0 and s["on"]["busy_signals"] == 1
     assert s["off"] == {**s["off"], "callers": 0, "busy": 0, "first_info_median_ms": None}
@@ -204,3 +204,16 @@ def test_live_hub_decodes_tier1_opus_to_pcm() -> None:
         assert isinstance(item, bytes)
         out += item
     assert len(out) % 2 == 0 and len(out) > 0
+
+
+def test_link_decides_the_side_and_other_links_go_by_kadem() -> None:
+    reports = [
+        R("a-1", kadem=True, link="kapali", lat=LAT, lon=LON),  # link wins over the flag
+        R("b-1", kadem=False, link="acik", lat=LAT + 0.01, lon=LON),
+        R("mac-1", kadem=True, link="main", live=True, lat=LAT + 0.02, lon=LON),
+    ]
+    s = side_counters(reports, [BusyNotice("c-1", "acik", 0)])
+    assert s["off"]["calls"] == 1 and s["on"]["calls"] == 2 and s["on"]["live"] == 1
+    assert s["on"]["busy"] == 1 and s["off"]["busy"] == 0
+    sides = {i["report_ids"][0]: i["side"] for i in incidents(reports)}
+    assert sides == {"a-1": "off", "b-1": "on", "mac-1": "on"}

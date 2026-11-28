@@ -1,9 +1,10 @@
 """Panel view of the center state: Kadem off | on counters and prioritised incidents. Pure logic.
 
-The Sahne 2 panel compares two sides. A report's side comes from its `kadem` flag, so the live
-stage call (link `main`, Kadem on) lands on the "on" side next to the synthetic Kadem-on callers.
-A `call_busy_notice` carries only `call_id` and `link`; its side is taken from an earlier call of
-the same caller, else from another report on that link, else from the load generator's link names.
+The Sahne 2 panel compares two sides, split by relay link (contract 6.2 `links.kapali` /
+`links.acik`): `kapali` is Kadem off, `acik` is Kadem on. Calls on any other link (the live stage
+call comes in on `main`) go by their `kadem` flag, so the live call joins the Kadem-on side. A
+`call_busy_notice` on another link takes the side of an earlier call of the same caller or of
+another report on that link.
 
 A caller redials with a new call id (`lg-kapali-c01-1`, `-2`, ...), so callers are counted by the
 call id without its trailing `-<n>`. First info on the panel is measured from the caller's first
@@ -22,7 +23,7 @@ from kadem.center.merge import merge_reports
 from kadem.center.priority import priority
 
 SIDES = ("off", "on")
-LINK_SIDE_FALLBACK = {"kapali": "off", "acik": "on"}  # load generator links (contract 7)
+LINK_SIDE = {"kapali": "off", "acik": "on"}  # the two Sahne 2 links (contract 6.2, 7)
 TEXT_PREVIEW_CHARS = 160
 
 
@@ -82,6 +83,11 @@ def side_of(kadem: bool) -> str:
     return "on" if kadem else "off"
 
 
+def report_side(report: PanelReport) -> str:
+    """`kapali` -> off, `acik` -> on; other links (the live call on `main`) by the `kadem` flag."""
+    return LINK_SIDE.get(report.link) or side_of(report.kadem)
+
+
 @dataclass
 class _Side:
     callers: set[str] = field(default_factory=set)
@@ -117,8 +123,8 @@ def side_counters(
     first_dial: dict[str, int] = {}
     for r in reports:
         key = caller_key(r.call_id)
-        key_side[key] = side_of(r.kadem)
-        link_side.setdefault(r.link, side_of(r.kadem))
+        key_side[key] = report_side(r)
+        link_side.setdefault(r.link, report_side(r))
         first_dial[key] = min(first_dial.get(key, r.t_call_ms), r.t_call_ms)
     for b in busy:
         key = caller_key(b.call_id)
@@ -126,7 +132,7 @@ def side_counters(
 
     for b in busy:
         key = caller_key(b.call_id)
-        name = key_side.get(key) or link_side.get(b.link) or LINK_SIDE_FALLBACK.get(b.link)
+        name = LINK_SIDE.get(b.link) or key_side.get(key) or link_side.get(b.link)
         if name is None:
             continue
         side = sides[name]
@@ -137,7 +143,7 @@ def side_counters(
     first_info: dict[str, list[int]] = {name: [] for name in SIDES}
     for r in reports:
         key = caller_key(r.call_id)
-        name = side_of(r.kadem)
+        name = report_side(r)
         side = sides[name]
         side.callers.add(key)
         side.accepted.add(key)
@@ -155,7 +161,7 @@ def incidents(reports: Iterable[PanelReport]) -> list[dict[str, Any]]:
     reached = [r for r in reports if r.reached]
     out: list[dict[str, Any]] = []
     for name in SIDES:
-        members = [r for r in reached if side_of(r.kadem) == name]
+        members = [r for r in reached if report_side(r) == name]
         by_id = {r.call_id: r for r in members}
         for inc in merge_reports(members):
             rs = [by_id[i] for i in inc.report_ids]

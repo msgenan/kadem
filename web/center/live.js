@@ -55,14 +55,16 @@
 
   function renderIncident(state, r) {
     const el = $("incident");
-    const sideIncidents = (state.incidents || []).filter((i) => i.side === (r.kadem ? "on" : "off"));
-    const idx = sideIncidents.findIndex((i) => i.report_ids.includes(r.call_id));
+    const all = state.incidents || [];
+    const mine = all.find((i) => i.report_ids.includes(r.call_id));
+    const ranked = mine ? all.filter((i) => i.side === mine.side) : [];
+    const idx = mine ? ranked.indexOf(mine) : -1;
     if (idx < 0) {
       el.className = "note";
       el.textContent = "Arama henüz bir olaya katılmadı.";
       return;
     }
-    const inc = sideIncidents[idx];
+    const inc = mine;
     el.className = "incident";
     el.style.setProperty("--pc", K.BAND_COLOR[K.band(inc.priority)]);
     const others = inc.reports - 1;
