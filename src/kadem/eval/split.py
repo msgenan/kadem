@@ -1,42 +1,33 @@
 """Pure logic for cutting one long reading of the eval sentences into per-sentence clips (#17).
 
-A speaker reads the 20 sentences of `data/eval/sentences.json` into one phone recording, with a
-pause of about 2 s between sentences, and may read a sentence again after a slip.
-`scripts/split_eval.py` decodes the file and runs Whisper; here, testable without either:
-splitting on silence, scoring a transcript against a sentence, and picking which piece (or two
-neighbouring pieces, when a pause inside a sentence was long) becomes which sentence.
+A speaker reads their sentences of `data/eval/sentences.json` into one phone recording and may
+read a sentence again after a slip. Real readers do not leave clear pauses between sentences, so
+the recording is not split on silence: `scripts/split_eval.py` runs Whisper once over the whole
+file with word timestamps, and here, testable without Whisper, each sentence is found as the run
+of heard words most like it, and that run's time span becomes the clip.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
 
-import numpy as np
-
-from kadem.codecs.audio import VAD_FRAME_S, voiced_mask
 from kadem.eval.metrics import normalize
 
-GAP_S = 1.0  # silence at least this long ends a sentence (readers leave ~2 s, commas far less)
-MIN_SPEECH_S = 0.3  # a shorter voiced run is a click or a breath, dropped
-PAD_S = 0.15  # audio kept around each piece, as audio.trim_silence
-MATCH_THRESHOLD = 0.6  # a lower score means the piece is not that sentence
-MAX_JOIN = 2  # a sentence may span this many neighbouring pieces
-
-
-@dataclass(frozen=True)
-class Segment:
-    start: int  # sample index, inclusive
-    end: int  # sample index, exclusive
+PAD_S = 0.15  # audio kept around each sentence, as audio.trim_silence (never past a neighbour word)
+MATCH_THRESHOLD = 0.6  # a lower score means the words are not that sentence
+# Heard words per sentence word: Whisper writes "12" for "on iki", and a slip adds words.
+MIN_LEN_RATIO, MAX_LEN_RATIO = 0.4, 1.6
 
 
 @dataclass(frozen=True)
 class Match:
     sentence_id: str
-    first: int  # index of the first piece
-    last: int  # index of the last piece (inclusive)
+    first: int  # index of the first heard word
+    last: int  # index of the last heard word (inclusive)
     score: float
 
 
@@ -52,69 +43,86 @@ def voice_folder(root: Path, voice: str) -> Path:
     return root / voice
 
 
-def split_on_silence(
-    audio: np.ndarray,
-    sr: int,
-    gap_s: float = GAP_S,
-    min_speech_s: float = MIN_SPEECH_S,
-    pad_s: float = PAD_S,
-) -> list[Segment]:
-    """Voiced stretches separated by at least `gap_s` of silence, padded by `pad_s`."""
-    mask = voiced_mask(audio, sr)
-    voiced = np.flatnonzero(mask)
-    if voiced.size == 0:
-        return []
-    gap_frames = max(1, round(gap_s / VAD_FRAME_S))
-    breaks = np.flatnonzero(np.diff(voiced) > gap_frames)
-    starts = np.concatenate(([voiced[0]], voiced[breaks + 1]))
-    ends = np.concatenate((voiced[breaks], [voiced[-1]])) + 1  # exclusive, in frames
-    win = int(sr * VAD_FRAME_S)
-    pad = int(sr * pad_s)
-    min_frames = min_speech_s / VAD_FRAME_S
-    return [
-        Segment(max(0, int(s) * win - pad), min(audio.size, int(e) * win + pad))
-        for s, e in zip(starts, ends, strict=True)
-        if mask[s:e].sum() >= min_frames
-    ]
+def pick_sentences(sentences: dict[str, str], span: str) -> dict[str, str]:
+    """The sentences one speaker read, as an id range like `s01-s20` (inclusive, file order).
+
+    Matching a reading against every speaker's sentences lets similar sentences of the other
+    speaker win (s20 against s40), so each recording is matched only against its own range.
+    """
+    m = re.fullmatch(r"\s*(\w+)\s*-\s*(\w+)\s*", span)
+    ids = list(sentences)
+    if not m or m[1] not in sentences or m[2] not in sentences:
+        raise ValueError(f"sentence range {span!r}: use two ids from the file, e.g. s01-s20")
+    first, last = ids.index(m[1]), ids.index(m[2])
+    if first > last:
+        raise ValueError(f"sentence range {span!r}: the first id comes after the last")
+    return {sid: sentences[sid] for sid in ids[first : last + 1]}
 
 
 def text_score(reference: str, heard: str) -> float:
     """0..1 likeness after `metrics.normalize` (numbers spelled out, punctuation dropped)."""
-    ref, hyp = " ".join(normalize(reference)), " ".join(normalize(heard))
+    return _ratio(" ".join(normalize(reference)), " ".join(normalize(heard)))
+
+
+def _ratio(ref: str, hyp: str) -> float:
     if not ref or not hyp:
         return 0.0
     return SequenceMatcher(None, ref, hyp, autojunk=False).ratio()
 
 
-def match_segments(
-    texts: list[str],
-    sentences: dict[str, str],
-    threshold: float = MATCH_THRESHOLD,
-    max_join: int = MAX_JOIN,
+def align_words(
+    words: list[str], sentences: dict[str, str], threshold: float = MATCH_THRESHOLD
 ) -> list[Match]:
-    """Which pieces are which sentence, best score first, each piece and sentence used once.
+    """Which run of heard words is which sentence, best score first, each word and sentence once.
 
-    Candidates are single pieces and runs of up to `max_join` neighbours (their texts joined).
-    On equal scores the later run wins: a sentence read again is read again on purpose.
-    Returned in recording order.
+    Candidates are runs of heard words whose length is near the sentence's word count. On equal
+    scores the later run wins: a sentence read again is read again on purpose. Returned in
+    recording order; sentences with no run above `threshold` are missing.
     """
+    refs = {sid: " ".join(normalize(text)) for sid, text in sentences.items()}
+    sizes = {sid: len(ref.split()) for sid, ref in refs.items() if ref}
+    if not words or not sizes:
+        return []
+    longest = math.ceil(max(sizes.values()) * MAX_LEN_RATIO)
     candidates: list[Match] = []
-    for first in range(len(texts)):
-        for last in range(first, min(first + max_join, len(texts))):
-            heard = " ".join(t for t in texts[first : last + 1] if t)
-            for sid, ref in sentences.items():
-                score = text_score(ref, heard)
-                if score >= threshold:
+    matcher = SequenceMatcher(None, autojunk=False)
+    for first in range(len(words)):
+        if not normalize(words[first]):
+            continue  # a run starts on a real word, not on stray punctuation
+        for last in range(first, min(first + longest, len(words))):
+            count = last - first + 1
+            heard = " ".join(normalize(" ".join(words[first : last + 1])))
+            if not heard:
+                continue
+            matcher.set_seq2(heard)  # the heard side is analysed once per run
+            for sid, size in sizes.items():
+                if not size * MIN_LEN_RATIO <= count <= size * MAX_LEN_RATIO:
+                    continue
+                matcher.set_seq1(refs[sid])
+                if matcher.quick_ratio() >= threshold and (score := matcher.ratio()) >= threshold:
                     candidates.append(Match(sid, first, last, score))
     candidates.sort(key=lambda m: (m.score, m.first, -m.last), reverse=True)
     taken: list[Match] = []
-    used_pieces: set[int] = set()
+    used_words: set[int] = set()
     used_sentences: set[str] = set()
     for m in candidates:
-        pieces = set(range(m.first, m.last + 1))
-        if m.sentence_id in used_sentences or pieces & used_pieces:
+        span = set(range(m.first, m.last + 1))
+        if m.sentence_id in used_sentences or span & used_words:
             continue
         taken.append(m)
-        used_pieces |= pieces
+        used_words |= span
         used_sentences.add(m.sentence_id)
     return sorted(taken, key=lambda m: m.first)
+
+
+def clip_bounds(
+    starts: list[float], ends: list[float], m: Match, total_s: float, pad_s: float = PAD_S
+) -> tuple[float, float]:
+    """Seconds to cut for one match: its words padded by `pad_s`, never into a neighbour word."""
+    lo = starts[m.first] - pad_s
+    hi = ends[m.last] + pad_s
+    if m.first > 0:
+        lo = max(lo, ends[m.first - 1])
+    if m.last + 1 < len(starts):
+        hi = min(hi, starts[m.last + 1])
+    return max(0.0, lo), min(total_s, hi)

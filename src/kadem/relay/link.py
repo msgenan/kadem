@@ -19,7 +19,7 @@ _EPS = 1e-9
 @dataclass
 class LinkConfig:
     link_kbps: float = 64.0
-    latency_ms: int = 80
+    latency_ms: int = 20  # contract 4.4 (#155): the stage value, not a slow line
     loss_pct: float = 0.0
     queue_ms_max: int = 1500
     overhead_bytes: int = 0

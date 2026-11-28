@@ -5,6 +5,8 @@ other one `meet` (its phone waits for the far side), unless `--mode` says otherw
 default to the gateway names, so `--name a --peer-to b` dials extension `b` at gateway B, which
 serves extension `b`. The relay comes from `KADEM_RELAY_URL`, the AudioSocket port from
 `KADEM_GATEWAY_AUDIO_PORT` (default 9092; a second gateway on the same machine uses 9093).
+Tier 1 is 6 kbps. An optional wide Opus rate (contract 8.4) comes from `--opus-wide-kbps` or
+`KADEM_OPUS_WIDE_KBPS` (default 6: off), so a round can compare 12 with 16.
 
 Try it without a PBX (two terminals per gateway, one for the fake phone):
   uv run python -m kadem.relay
@@ -20,7 +22,9 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import os
 
+from kadem.codecs.opus import BITRATE
 from kadem.gateway import audiosocket
 from kadem.gateway.app import Gateway, GatewayConfig
 from kadem.gateway.mimi_pool import DEFAULT_STREAMS, MimiPool
@@ -45,6 +49,12 @@ def parse_config(argv: list[str] | None = None) -> tuple[GatewayConfig, argparse
     parser.add_argument("--relay", help="relay URL (default: KADEM_RELAY_URL)")
     parser.add_argument("--mimi-streams", type=int, default=DEFAULT_STREAMS)
     parser.add_argument("--no-warm", action="store_true", help="load models on first use")
+    parser.add_argument(
+        "--opus-wide-kbps",
+        type=float,
+        default=float(os.environ.get("KADEM_OPUS_WIDE_KBPS") or BITRATE / 1000),
+        help="optional wide tier-1 rate, e.g. 12 or 16 (default: KADEM_OPUS_WIDE_KBPS or 6: off)",
+    )
     args = parser.parse_args(argv)
     if args.name == args.peer_to:
         parser.error("--name and --peer-to must differ")
@@ -58,6 +68,7 @@ def parse_config(argv: list[str] | None = None) -> tuple[GatewayConfig, argparse
         kadem=args.kadem,
         audio_port=args.audio_port or audiosocket.audio_port(),
         mimi_streams=args.mimi_streams,
+        opus_wide_kbps=args.opus_wide_kbps,
         **({"relay_url": args.relay} if args.relay else {}),
     )
     return cfg, args

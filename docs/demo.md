@@ -79,7 +79,7 @@ uv run python scripts/stage_link.py --manual
 ```
 
 Öntanımlı çizelge iki linki (`a-b,b-a`) birlikte sürer: 64 → 3 → 0,6 → 3 → 64 kbps, her adımda kayıp %0 ve gecikme
-80 ms. `--manual` ile her adım Enter'a basılana kadar sürer; konuşmanın akışına göre ilerleyin. `--manual`
+20 ms. `--manual` ile her adım Enter'a basılana kadar sürer; konuşmanın akışına göre ilerleyin. `--manual`
 olmadan adım başına 20 sn. Adımları önceden görmek için `--dry-run` (hiçbir şey göndermez). Kendi çizelgeniz için
 `--steps saniye:kbps[:kayıp[:gecikme_ms]],...` ya da `--schedule dosya.json`; kayıp ve gecikmeyi her adımda yazın,
 yazılmayan alan relay'de önceki değerinde kalır.
@@ -104,10 +104,10 @@ Ekranda ölçüm paneli, `a-b` sütunu: "bu hatta kaç arama sığar" G.711 / AM
 sonra, hazırlık:
 
 ```sh
-curl -s -X PUT http://127.0.0.1:8800/api/links/a-b -H 'Content-Type: application/json' -d '{"link_kbps":32,"loss_pct":0,"latency_ms":80}'
+curl -s -X PUT http://127.0.0.1:8800/api/links/a-b -H 'Content-Type: application/json' -d '{"link_kbps":32,"loss_pct":0,"latency_ms":20}'
 ```
 
-(PowerShell: `Invoke-RestMethod -Method Put -ContentType "application/json" -Body '{"link_kbps":32,"loss_pct":0,"latency_ms":80}' http://127.0.0.1:8800/api/links/a-b`.)
+(PowerShell: `Invoke-RestMethod -Method Put -ContentType "application/json" -Body '{"link_kbps":32,"loss_pct":0,"latency_ms":20}' http://127.0.0.1:8800/api/links/a-b`.)
 Yük üreticinin senaryo sesleri yoksa önce `uv run python scripts/make_placeholder_audio.py`.
 
 Sonra sırayla (her biri ~35 sn, sonunda özet basar):
@@ -250,7 +250,9 @@ Her provadan ve sunumdan önce, yukarıdan aşağı:
 
 1. Sunucu: relay servis olarak zaten koşar (`docs/server.md` 2, doğrulama aynı bölümde).
 2. Mac ve Windows: tünel (`docs/server.md` 3). `KADEM_RELAY_URL` varsayılanında kalır (`docs/server.md` 4).
-3. Windows: `uv run python -m kadem.center`, tarayıcıda `http://127.0.0.1:8900/panel`.
+3. Windows: `uv run python -m kadem.center`, tarayıcıda `http://127.0.0.1:8900/panel`. Merkez varsayılan olarak
+   yalnız `127.0.0.1`'i dinler; panel başka bir makineden açılacaksa bilerek `KADEM_CENTER_HOST=0.0.0.0` verin
+   (`POST /api/reset` korumasız).
 4. Mac: `uv run python -m kadem.edge`, tarayıcıda `http://127.0.0.1:8700` (arayan) ve
    `http://127.0.0.1:8800` (relay denetimi, link `main` seçili).
 5. Kontrol listesinin 5. ve 7. maddeleri: merkez `112` olarak bağlı, deneme araması kademe 2'ye inip çıktı.

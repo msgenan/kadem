@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import heapq
 import itertools
 import random
@@ -45,6 +46,20 @@ def test_delay_is_relative_so_a_clock_offset_cancels(offset_ms: int) -> None:
     s = m.sample(1300)
     assert s.delay_ms == pytest.approx((90 + 700) / 2 - 80)
     assert s.trend_ms == pytest.approx((700 + 900) / 2 - (90 + 80) / 2)
+
+
+def test_carry_is_the_share_of_the_send_rate_the_link_delivers() -> None:
+    m = LinkMeter()
+    for seq in range(10):  # every 60 ms, delivered every 240 ms behind a queue: a quarter
+        m.sent(seq, seq * 60, 93)
+        m.acked(seq, True, 1000 + seq * 240, 1000 + seq * 240)
+    assert m.sample(4000).carry == pytest.approx(0.25)
+    keep_up = LinkMeter()
+    for seq in range(10):
+        keep_up.sent(seq, seq * 60, 48)
+        keep_up.acked(seq, True, seq * 60 + 20, seq * 60 + 20)
+    assert keep_up.sample(1000).carry == pytest.approx(1.0)
+    assert LinkMeter().sample(0).carry is None
 
 
 def test_missing_ack_is_lost_after_the_timeout() -> None:
@@ -169,6 +184,97 @@ def test_unanswered_request_is_forgotten() -> None:
     assert sel.decide(BAD, 3000 + CFG.answer_ms) == 2
 
 
+# --- tier 1's wide step (gateway, contract 8.4) -------------------------------------------------
+
+
+def test_wide_step_narrows_first_and_waits_for_the_pause() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.wide
+    assert sel.decide(BAD, 2000) is None and not sel.wide  # 12 -> 6 inside tier 1, no relay
+    assert sel.changed_ms == 2000
+    # Still sending 12 kbps until a pause: those frames do not count against 6.
+    assert sel.decide(BAD, 2000 + CFG.rate_wait_ms - 1) is None
+    sel.rate_applied(3000)
+    assert sel.changed_ms == 3000
+    assert sel.decide(BAD, 3000 + CFG.settle_ms - 1) is None  # settle on the floor rate
+    assert sel.decide(BAD, 3000 + CFG.settle_ms) == 2  # the next bad verdict: tier 2
+
+
+def test_a_narrowing_without_a_pause_lets_tier2_follow_after_the_wait() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(BAD, 2000) is None and not sel.wide
+    assert sel.decide(BAD, 2000 + CFG.rate_wait_ms) == 2  # the talker never paused
+    sel.accepted(2, 2000 + CFG.rate_wait_ms + 50)
+    assert sel.tier == 2 and not sel.wide
+    sel.rate_applied(2000 + CFG.rate_wait_ms + 100)  # tier 1's encoder is gone: nothing to measure
+    assert sel.changed_ms == 2000 + CFG.rate_wait_ms + 50
+
+
+def test_floor_widens_after_the_hold_and_a_failed_widening_backs_off() -> None:
+    sel = TierSelector(2, now_ms=0, wide_step=True)
+    assert sel.decide(GOOD, CFG.up_hold_ms) == 1
+    sel.accepted(1, CFG.up_hold_ms)
+    assert not sel.wide  # up from tier 2: the floor first
+    t = CFG.up_hold_ms
+    assert sel.decide(GOOD, t + CFG.wide_hold_ms - 1) is None
+    assert sel.decide(GOOD, t + CFG.wide_hold_ms) is None and sel.wide  # widen, no relay message
+    t += CFG.wide_hold_ms
+    sel.rate_applied(t + 100)
+    # A widening waiting for its pause can be taken back at once (the floor is still on the wire);
+    # the widening was not proven yet, so its hold grows x4.
+    assert sel.decide(BAD, t + 100 + CFG.settle_ms) is None and not sel.wide
+    assert sel.wide_hold_ms == 4 * CFG.wide_hold_ms
+    t2 = t + 100 + CFG.settle_ms
+    sel.rate_applied(t2)
+    assert sel.decide(GOOD, t2 + CFG.wide_hold_ms) is None and not sel.wide
+    assert sel.decide(GOOD, t2 + 4 * CFG.wide_hold_ms) is None and sel.wide
+
+
+SHARP = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=300, trend_ms=100, carry=0.3,
+                tail_frames=100)  # fmt: skip
+MILD = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=300, trend_ms=100, carry=0.8,
+              tail_frames=100)  # fmt: skip
+
+
+def test_a_sharp_drop_skips_the_floor() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(SHARP, CFG.settle_ms) == 2  # carries 30 %: the floor (~52 %) would not fit
+    sel.accepted(2, CFG.settle_ms + 50)
+    assert sel.tier == 2 and not sel.wide
+    mild = TierSelector(1, now_ms=0, wide_step=True)
+    assert mild.decide(MILD, CFG.settle_ms) is None and not mild.wide  # 80 %: try the floor
+    jitter = Sample(frames=20, delivered=20, delay_ms=5, recent_ms=40, carry=0.3, tail_frames=100)
+    assert TierSelector(1, 0, wide_step=True).decide(jitter, CFG.settle_ms) is None  # no queue
+
+
+def test_a_sharp_drop_while_a_narrowing_waits_asks_for_tier2() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide  # waits for a pause
+    t = CFG.settle_ms
+    assert sel.decide(SHARP, t + CFG.settle_ms - 1) is None  # settle first
+    assert sel.decide(SHARP, t + CFG.settle_ms) == 2  # well before `rate_wait_ms` is over
+
+
+def test_a_failed_widening_goes_back_to_the_floor_even_on_a_sharp_drop() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide
+    t = CFG.settle_ms
+    sel.rate_applied(t)
+    assert sel.decide(GOOD, t + CFG.wide_hold_ms) is None and sel.wide  # widen, not proven yet
+    t += CFG.wide_hold_ms
+    sel.rate_applied(t)
+    assert sel.decide(SHARP, t + CFG.settle_ms) is None and not sel.wide  # the floor fit before
+
+
+def test_without_the_wide_step_tier1_has_one_rate() -> None:
+    sel = TierSelector(1, now_ms=0)
+    assert not sel.wide and sel.decide(BAD, 2000) == 2
+    sel.accepted(2, 2100)
+    assert sel.decide(GOOD, 2100 + CFG.up_hold_ms) == 1
+    sel.accepted(1, 2200 + CFG.up_hold_ms)
+    assert sel.decide(SILENT, 2200 + 3 * CFG.up_hold_ms) is None and not sel.wide
+
+
 # --- against the relay's link model ------------------------------------------------------------
 
 AUDIO = {1: (60, 48), 2: (320, 45)}  # tier -> (ms per frame, payload bytes): 6.4 / 1.125 kbps
@@ -189,6 +295,8 @@ class Call:
         offset_ms: int = 0,
         audio: dict[int, tuple[int, int]] | None = None,
         jitter_ms: int = 0,
+        wide: tuple[int, int] | None = None,
+        pause_ms: int = 1500,
     ) -> None:
         self.offset_ms = offset_ms  # relay clock minus edge clock, in every t_deliver_ms
         self.audio = audio or AUDIO
@@ -198,7 +306,12 @@ class Call:
         self.link = Link(LinkConfig(link_kbps=kbps, loss_pct=loss_pct), random.Random(seed))
         assert self.link.try_reserve("c", 1)
         self.meter = LinkMeter()
-        self.sel = TierSelector(1, 0)
+        self.sel = TierSelector(1, 0, wide_step=wide is not None)
+        # Tier 1's wide frames; the sender applies a rate step at the next pause (every `pause_ms`).
+        self.wide, self.pause_ms = wide, pause_ms
+        self.sent_wide = self.sel.wide
+        self.rates: list[tuple[int, bool]] = []  # (time, wide) when a rate step started
+        self.lost_text = 0
         self.now = self.seq = 0
         self.acks: list[tuple[int, int, bool]] = []
         self.next_audio = self.next_text = 0
@@ -208,10 +321,11 @@ class Call:
     def tier(self) -> int:
         return self.sel.tier
 
-    def _send(self, nbytes: int) -> None:
+    def _send(self, nbytes: int, text: bool = False) -> None:
         self.seq += 1
         self.meter.sent(self.seq, self.now, nbytes)
         out = self.link.send(self.now, nbytes)
+        self.lost_text += text and not out.delivered
         late = self._jitter.randint(0, self.jitter_ms) if self.jitter_ms else 0
         heapq.heappush(self.acks, (max(out.t_ms + late, self.now), self.seq, out.delivered))
 
@@ -234,14 +348,30 @@ class Call:
                 self.meter.acked(seq, delivered, t_ms + self.offset_ms, self.now)
             if self.tier in self.audio and self.now >= self.next_audio:
                 every, nbytes = self.audio[self.tier]
+                if self.tier == 1 and self.sent_wide and self.wide is not None:
+                    every, nbytes = self.wide
                 self._send(nbytes)
                 self.next_audio = self.now + every
             if self.now >= self.next_text:
-                self._send(TEXT_BYTES)
+                self._send(TEXT_BYTES, text=True)
                 self.next_text = self.now + TEXT_EVERY_MS
             if self.now % DECIDE_MS == 0:
                 sample = self.meter.sample(self.now, self.sel.changed_ms, self.sel.window_ms)
                 self._ask(self.sel.decide(sample, self.now))
+                self._retune()
+
+    def _retune(self) -> None:
+        """As `SenderLeg._retune`: a new rate starts in a pause; a matching one is confirmed."""
+        if self.tier != 1:  # tier 1's encoder is gone; back in tier 1 it starts at the floor
+            self.sent_wide = False
+            return
+        want = self.sel.wide
+        if want != self.sent_wide:
+            if self.now % self.pause_ms:
+                return
+            self.sent_wide = want
+            self.rates.append((self.now, want))
+        self.sel.rate_applied(self.now)
 
     def set_kbps(self, kbps: float) -> None:
         self.link.update(self.now, link_kbps=kbps)
@@ -375,3 +505,110 @@ def test_heavy_loss_steps_down_in_order_and_climbs_back_when_it_clears(seed: int
     call.run(cleared + 60_000)
     after = [tier for t, tier in call.changes if t > cleared]
     assert call.tier == 1 and after[-1] == 1 and after[-2:] in ([2, 1], [1])
+
+
+# --- tier 1's wide step against the relay's link model -------------------------------------------
+
+WIDE = (60, 93)  # 3 Opus packets at 12 kbps: 12.4 kbps
+
+
+def test_a_link_too_narrow_for_12_kbps_settles_on_the_floor_in_tier_1() -> None:
+    call = Call(wide=WIDE)
+    call.run(5000)
+    assert call.rates == [] and call.sent_wide
+    call.set_kbps(10.0)  # 12.4 kbps no longer fits, 6.4 does
+    call.run(9000)
+    assert call.rates and call.rates[0][1] is False and call.rates[0][0] <= 8000
+    call.run(60_000)
+    assert call.changes == [] and call.tier == 1  # never down to tier 2
+    # Widening probes fail on this link; each one doubles the hold, so they stay rare.
+    assert sum(1 for _, wide in call.rates if wide) <= 3
+    call.set_kbps(64.0)
+    call.run(60_000 + 2 * CFG.up_hold_max_ms)
+    assert call.sent_wide and call.changes == []
+
+
+def test_a_sharp_drop_skips_the_floor_and_reaches_tier2_no_later_than_one_rate() -> None:
+    # 64 -> 3 kbps: neither rate fits, so the floor is skipped (#160 review: no slower than main).
+    one_rate = Call()
+    one_rate.run(5000)
+    one_rate.set_kbps(3.0)
+    one_rate.run(20_000)
+    call = Call(wide=WIDE)
+    call.run(5000)
+    call.set_kbps(3.0)
+    call.run(20_000)
+    assert call.rates == [] and [t for _, t in call.changes] == [2]
+    assert call.changes[0][0] <= one_rate.changes[0][0]
+    call.set_kbps(64.0)
+    back = call.now
+    call.run(back + 2 * CFG.up_hold_ms + CFG.wide_hold_ms + 2000)
+    assert call.tier == 1 and call.sent_wide  # tier 2 -> floor -> wide, each after its hold
+    ((t_up, _),) = [(t, tier) for t, tier in call.changes if t > back]
+    ((t_wide, _),) = [(t, w) for t, w in call.rates if t > back]
+    assert t_wide - t_up >= CFG.wide_hold_ms
+
+
+def test_10_then_3_kbps_steps_wide_floor_tier2() -> None:
+    call = Call(wide=WIDE)
+    call.run(5000)
+    call.set_kbps(10.0)  # a mild narrowing: 12.4 kbps no longer fits, 6.4 does
+    call.run(15_000)
+    assert call.changes == [] and not call.sent_wide
+    call.set_kbps(3.0)  # from the floor, as without the wide step
+    call.run(25_000)
+    assert [t for _, t in call.changes] == [2] and call.changes[0][0] - 15_000 <= 2000
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_delivery_jitter_is_not_a_sharp_drop(seed: int) -> None:
+    call = Call(seed=seed, jitter_ms=200, wide=WIDE)
+    call.run(120_000)
+    assert call.changes == [] and call.rates == []
+
+
+@pytest.mark.parametrize("kbps", [7.0, 7.3, 7.6])
+def test_a_link_between_the_rates_does_not_oscillate(kbps: float) -> None:
+    # #160 review: 6.8-7.6 kbps cycled 12 -> 6 -> 2 -> 1 -> 12 every ~31 s (19-21 tier changes and
+    # lost text in 300 s). The floor now drains the wide rate's queue in place, and widening has
+    # its own hold that grows x4 per failed try.
+    call = Call(wide=WIDE)
+    call.run(5000)
+    call.set_kbps(kbps)
+    call.run(305_000)
+    assert len(call.changes) <= 2 and call.lost_text == 0
+    assert sum(1 for _, wide in call.rates if wide) <= 3
+
+
+def test_failed_widenings_back_off_x4_and_a_proven_one_resets() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide
+    t = CFG.settle_ms
+    sel.rate_applied(t)
+    assert sel.wide_hold_ms == CFG.wide_hold_ms  # the call's start at 12 kbps was no widening
+    assert sel.decide(GOOD, t + CFG.wide_hold_ms - 1) is None and not sel.wide
+    assert sel.decide(GOOD, t + CFG.wide_hold_ms) is None and sel.wide
+    t += CFG.wide_hold_ms
+    sel.rate_applied(t)
+    assert sel.decide(MILD, t + CFG.settle_ms) is None and not sel.wide  # a queue under the try
+    assert sel.wide_hold_ms == 4 * CFG.wide_hold_ms
+    t += CFG.settle_ms
+    sel.rate_applied(t)
+    assert sel.decide(GOOD, t + 4 * CFG.wide_hold_ms) is None and sel.wide
+    t += 4 * CFG.wide_hold_ms
+    sel.rate_applied(t)
+    sel.decide(GOOD, t + CFG.probe_ms)  # this one held
+    assert sel.wide_hold_ms == CFG.wide_hold_ms
+
+
+def test_the_floor_drains_a_narrowing_queue_in_place() -> None:
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide
+    sel.rate_applied(CFG.settle_ms)
+    t = 2 * CFG.settle_ms
+    queued = Sample(frames=20, delivered=20, delay_ms=900, recent_ms=900, trend_ms=0, carry=1.05,
+                    tail_frames=100)  # fmt: skip
+    assert verdict(queued, CFG) == "bad"
+    assert sel.decide(queued, t) is None and sel.tier == 1  # draining: stay on the floor
+    worse = dataclasses.replace(queued, carry=0.7)
+    assert sel.decide(worse, t + 250) == 2  # not draining: the link narrowed again

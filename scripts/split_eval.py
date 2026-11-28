@@ -1,14 +1,14 @@
 # pyright: reportMissingImports=false
-"""Cut one phone recording of the 20 eval sentences into recordings/eval/<voice>/sNN.wav (#17).
+"""Cut one phone recording of the eval sentences into recordings/eval/<voice>/sNN.wav (#17).
 
-    uv run python scripts/split_eval.py <recording> --voice <name> [--gap 1.0] [--force]
+    uv run python scripts/split_eval.py <recording> --voice <name> --sentences s01-s20 [--force]
 
-The speaker reads data/eval/sentences.json in one take, with about 2 s of silence between
-sentences; a sentence read badly can simply be read again after a pause. The file is decoded
-with PyAV (its bundled FFmpeg, so no ffmpeg binary is needed, on macOS or Windows), split on
-silence, each piece goes through Whisper and is matched to its sentence (the best reading wins),
-and the clips are written as 24 kHz mono 16-bit WAV for `python -m kadem.eval`. Pieces that
-match nothing and sentences with no reading are reported. Pure logic: kadem.eval.split.
+The speaker reads their sentences of data/eval/sentences.json (`--sentences`, an id range) in one
+take; a sentence read badly can simply be read again. The file is decoded with PyAV (its bundled
+FFmpeg, so no ffmpeg binary is needed, on macOS or Windows), Whisper hears the whole file once
+with word timestamps, each sentence is found as the run of words most like it (the best reading
+wins), and the clips are written as 24 kHz mono 16-bit WAV for `python -m kadem.eval`. Speech
+that matches nothing and sentences with no reading are reported. Pure logic: kadem.eval.split.
 """
 
 from __future__ import annotations
@@ -22,16 +22,10 @@ import numpy as np
 
 from kadem.codecs.audio import SAMPLE_RATE, resample, to_int16
 from kadem.eval.__main__ import RECORDINGS, SENTENCES, load_sentences
-from kadem.eval.split import (
-    GAP_S,
-    MATCH_THRESHOLD,
-    match_segments,
-    split_on_silence,
-    text_score,
-    voice_folder,
-)
+from kadem.eval.split import align_words, clip_bounds, pick_sentences, voice_folder
 
 ROOT = Path(__file__).resolve().parents[1]
+UNMATCHED_WORDS = 3  # a shorter stretch of words outside every sentence is not reported
 
 
 def decode(path: Path) -> np.ndarray:
@@ -47,27 +41,22 @@ def decode(path: Path) -> np.ndarray:
     return np.concatenate(parts).astype(np.float32) if parts else np.zeros(0, np.float32)
 
 
-def transcribe(pieces: list[np.ndarray]) -> list[str]:
+def transcribe(audio: np.ndarray) -> tuple[list[str], list[float], list[float]]:
+    """Words Whisper hears in the whole recording, with start and end seconds."""
     with contextlib.suppress(ImportError):
         import torch  # noqa: F401  # first, so the CUDA DLLs are found before faster-whisper
-    from kadem.codecs.stt import WHISPER_SR, default_backend, is_hallucination
+    from kadem.codecs.stt import WHISPER_SR, default_backend
 
-    whisper = default_backend()
-    texts: list[str] = []
-    for i, piece in enumerate(pieces, 1):
-        text = " ".join(whisper.transcribe(resample(piece, SAMPLE_RATE, WHISPER_SR))[0].split())
-        texts.append("" if is_hallucination(text) else text)
-        print(f"  {i}/{len(pieces)} çevrildi", end="\r", flush=True)
-    print()
-    return texts
+    _, words = default_backend().transcribe(resample(audio, SAMPLE_RATE, WHISPER_SR))
+    return [w.text for w in words], [w.start for w in words], [w.end for w in words]
 
 
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    p.add_argument("recording", type=Path, help="telefonla alınmış tek kayıt (m4a, wav, ...)")
+    p.add_argument("recording", type=Path, help="telefonla alınmış tek kayıt (m4a, opus, wav, ...)")
     p.add_argument("--voice", required=True, help="konuşmacı adı, örn. sahip ya da salih")
     p.add_argument(
-        "--gap", type=float, default=GAP_S, help="cümleleri ayıran en kısa sessizlik (sn)"
+        "--sentences", required=True, help="bu konuşmacının okuduğu cümleler, örn. s01-s20"
     )
     p.add_argument(
         "--force", action="store_true", help="bu sesin eski WAV'larını silip yeniden yaz"
@@ -76,11 +65,11 @@ def main(argv: list[str] | None = None) -> None:
 
     try:
         folder = ROOT / voice_folder(RECORDINGS, args.voice)
+        sentences = pick_sentences(load_sentences(ROOT / SENTENCES), args.sentences)
     except ValueError as e:
         sys.exit(f"hata: {e}")
     if not args.recording.is_file():
         sys.exit(f"hata: {args.recording} bulunamadı")
-    sentences = load_sentences(ROOT / SENTENCES)
     old = [folder / f"{sid}.wav" for sid in sentences if (folder / f"{sid}.wav").is_file()]
     if old and not args.force:
         sys.exit(f"hata: {folder} içinde {len(old)} eski kayıt var; üzerine yazmak için --force")
@@ -91,37 +80,32 @@ def main(argv: list[str] | None = None) -> None:
         audio = decode(args.recording)
     except FFmpegError as e:
         sys.exit(f"hata: {args.recording} ses olarak okunamadı ({e})")
-    segments = split_on_silence(audio, SAMPLE_RATE, gap_s=args.gap)
-    print(f"{audio.size / SAMPLE_RATE:.0f} sn ses, {len(segments)} parça bulundu.")
-    if not segments:
+    total_s = audio.size / SAMPLE_RATE
+    print(f"{total_s:.0f} sn ses, Whisper çeviriyor...")
+    words, starts, ends = transcribe(audio)
+    if not words:
         sys.exit("hata: kayıtta konuşma bulunamadı")
-    texts = transcribe([audio[s.start : s.end] for s in segments])
-    matches = match_segments(texts, sentences)
+    matches = align_words(words, sentences)
+    print(f"{len(words)} kelime duyuldu.")
 
     import soundfile as sf
 
     for f in old:
         f.unlink()
     folder.mkdir(parents=True, exist_ok=True)
-    owner = {i: m for m in matches for i in range(m.first, m.last + 1)}
-    for i, (seg, text) in enumerate(zip(segments, texts, strict=True)):
-        at = f"{seg.start / SAMPLE_RATE:6.1f} sn"
-        m = owner.get(i)
+    cursor = 0
+    for m in [*matches, None]:
+        stop = len(words) if m is None else m.first
+        if stop - cursor >= UNMATCHED_WORDS:
+            print(f"  {starts[cursor]:6.1f} sn  --  eşleşmedi: {' '.join(words[cursor:stop])}")
         if m is None:
-            best = max(sentences, key=lambda sid: text_score(sentences[sid], text))
-            why = (
-                f"{best} yeniden okunmuş, iyisi alındı"
-                if best in {x.sentence_id for x in matches}
-                and text_score(sentences[best], text) >= MATCH_THRESHOLD
-                else "eşleşmedi"
-            )
-            print(f"  [{i + 1:2d}] {at}  --  {why}: {text or '(konuşma yok)'}")
-            continue
-        if i == m.first:
-            clip = audio[seg.start : segments[m.last].end]
-            sf.write(folder / f"{m.sentence_id}.wav", to_int16(clip), SAMPLE_RATE, subtype="PCM_16")
-        joined = " (sonraki parçayla birleşik)" if m.last > m.first and i == m.first else ""
-        print(f"  [{i + 1:2d}] {at}  {m.sentence_id} %{m.score * 100:.0f}{joined}: {text}")
+            break
+        lo, hi = clip_bounds(starts, ends, m, total_s)
+        clip = audio[int(lo * SAMPLE_RATE) : int(hi * SAMPLE_RATE)]
+        sf.write(folder / f"{m.sentence_id}.wav", to_int16(clip), SAMPLE_RATE, subtype="PCM_16")
+        heard = " ".join(words[m.first : m.last + 1])
+        print(f"  {lo:6.1f} sn  {m.sentence_id} %{m.score * 100:.0f}: {heard}")
+        cursor = m.last + 1
 
     missing = [sid for sid in sentences if sid not in {m.sentence_id for m in matches}]
     print(f"\n{len(matches)}/{len(sentences)} cümle yazıldı: {folder.relative_to(ROOT)}")

@@ -1,8 +1,10 @@
 import numpy as np
 
 from kadem.codecs.opus import (
+    BITRATE,
     PACKET_SAMPLES,
     SAMPLE_RATE,
+    WIDE_BITRATE,
     OpusDecoder,
     OpusEncoder,
     pack_frame,
@@ -29,6 +31,22 @@ def test_round_trip_length_and_bitrate() -> None:
     payload_bytes = sum(len(f) for f in frames)
     kbps = payload_bytes * 8 / (len(frames) * 0.06) / 1000
     assert 4 <= kbps <= 8, kbps
+
+
+def test_wide_rate_and_one_decoder_for_both_rates() -> None:
+    # Contract 8.4: the gateway sends 12 kbps, then a fresh 6 kbps encoder after a pause; the far
+    # side keeps its one decoder, which reads the rate from each packet.
+    pcm = speech_like()
+    wide, floor = OpusEncoder(WIDE_BITRATE), OpusEncoder(BITRATE)
+    assert (wide.bitrate, floor.bitrate) == (12_000, 6_000)
+    a, b = wide.encode_frames(pcm), floor.encode_frames(pcm)
+    kbps = sum(len(f) for f in a) * 8 / (len(a) * 0.06) / 1000
+    assert 10 <= kbps <= 14, kbps
+    assert sum(map(len, a)) > 1.6 * sum(map(len, b))
+    dec = OpusDecoder()
+    out = [dec.decode_frame(f) for f in a + b]
+    expected = 3 * PACKET_SAMPLES * 2
+    assert all(abs(len(x) - expected) <= PACKET_SAMPLES * 2 for x in out)
 
 
 def test_decoded_audio_correlates_with_input() -> None:
