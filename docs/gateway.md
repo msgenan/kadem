@@ -58,12 +58,14 @@ değiştirilir; diğerleri yerinde kalır, gereksiz modüller `modules.conf` ile
 ```ini
 [modules]
 autoload=yes
+noload => chan_sip.so
 noload => chan_iax2.so
 noload => chan_mgcp.so
 noload => chan_skinny.so
 noload => chan_unistim.so
 noload => chan_ooh323.so
 noload => chan_dahdi.so
+noload => pbx_dundi.so
 noload => res_pjsip_transport_websocket.so
 noload => res_hep.so
 noload => cdr_csv.so
@@ -144,7 +146,9 @@ endpoint/from_user=<kullanici-b>
 
 Santral TCP isterse: `[transport-tcp]` (`protocol=tcp`, `bind=0.0.0.0:5070`) ekleyin, sihirbazlarda
 `transport=transport-tcp` yapın ve `remote_hosts`'a `;transport=tcp` eklemeyin (taşıma `transport` ile seçilir).
-TCP'de santralin INVITE'ı bizim açtığımız bağlantıdan gelir; aşağıdaki SIP kuralı yine zararsızdır.
+TCP'de santralin INVITE'ı bizim açtığımız bağlantıdan gelir; aşağıdaki SIP kuralı yine zararsızdır. Bu TCP ayarı
+denenmedi: `pjsip set logger on` REGISTER'ın hâlâ UDP'den çıktığını gösterirse `remote_hosts`'u
+`<santral-host>:<santral-port>;transport=tcp` yapın.
 
 ### `/etc/asterisk/extensions.conf`
 
@@ -217,8 +221,8 @@ ss -ltnp  | grep asterisk                 # boş olmalı (TCP taşıma seçildiy
 iptables -S INPUT | grep -E '5070|10000'  # dört kural
 ```
 
-Asterisk `0.0.0.0:4569` (IAX), `:5038` (AMI) ya da `:8088` (HTTP) dinliyorsa yukarıdaki dosyalardan biri
-uygulanmamıştır; durdurup düzeltin.
+Asterisk 5070 dışında bir port dinliyorsa (ör. `:5060` chan_sip, `:4520` DUNDi, `:4569` IAX, `:5038` AMI,
+`:8088` HTTP) yukarıdaki dosyalardan biri uygulanmamıştır; durdurup düzeltin.
 
 ## 2. Yankı testi (5 dk, Python'suz)
 
@@ -248,8 +252,10 @@ ssh -N -L 8800:127.0.0.1:8800 -R 127.0.0.1:9093:127.0.0.1:9092 -o ServerAliveInt
 - `ServerAliveInterval=5` ve `ServerAliveCountMax=3`: takılan tünel 15 sn içinde kapanır. AudioSocket bacağında
   okuma zaman aşımı yoktur (#89), FIN göndermeden ölen tünel aramayı açık tutar; bunu tünel ayarı keser.
   Kapanınca komutu yeniden çalıştırın (ya da `autossh -M 0` ile aynı seçenekler).
-- Windows'un kısıtlı anahtarı (`docs/server.md`, "Yalnız tünel anahtarı") `-R`'ye izin vermez. Sunucudaki
-  `authorized_keys` satırına `permitlisten="127.0.0.1:9093"` eklenir (sahip onayıyla):
+- Windows'un kısıtlı anahtarı (`docs/server.md`, "Yalnız tünel anahtarı") `port-forwarding` içerir; `permitopen`
+  yalnız `-L`'yi sınırlar, yani bu anahtar bugün sunucuda herhangi bir loopback portunda `-R` dinleyebilir
+  (`man sshd`, `permitlisten`). `authorized_keys` satırına `permitlisten="127.0.0.1:9093"` eklenir (sahip onayıyla);
+  bu `-R`'yi yalnız 9093'e daraltır:
   `restrict,port-forwarding,permitopen="127.0.0.1:8800",permitlisten="127.0.0.1:9093",command="/bin/false" ssh-ed25519 AAAA... kadem-windows`
 - Sunucuda kontrol: `ss -ltn | grep -E '9092|9093'` yalnız `127.0.0.1` göstermeli.
 
@@ -291,6 +297,7 @@ Port `KADEM_GATEWAY_AUDIO_PORT` (öntanımlı 9092) ya da `--port` ile verilir. 
 | Tek yönlü ses | RTP engelli ya da SDP'de yanlış adres | `external_media_address`, RTP kuralı, sağlayıcı güvenlik duvarı |
 | Ses yok, `488` | kodek | dahilide `alaw,ulaw`; `pjsip show endpoint gw-a` |
 | AudioSocket bağlanmıyor | tünel kapalı, port yanlış, geçit dinlemiyor | sunucuda `ss -ltn \| grep 9092`; tüneli yeniden açın |
+| Tünel yeniden açılmıyor: `remote port forwarding failed` | ağ kopunca sunucudaki eski `sshd` oturumu 9092/9093'ü hâlâ tutuyor (`ServerAlive*` yalnız istemci tarafını keser) | sunucuda `ss -ltnp \| grep -E '9092\|9093'` ile eski `sshd` sürecini bulup kapatın (sahip onayıyla) |
 | Ses bozuk ya da hızlı/yavaş | bayt sırası ya da kare temposu | `scripts/fake_phone.py serve` ile kare/sn'ye bakın |
 
 ## 6. Kapatma (hackathon sonu)
