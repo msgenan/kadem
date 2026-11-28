@@ -7,6 +7,7 @@ from kadem.codecs.opus import (
     WIDE_BITRATE,
     OpusDecoder,
     OpusEncoder,
+    TwoRateOpus,
     pack_frame,
     unpack_frame,
 )
@@ -34,15 +35,15 @@ def test_round_trip_length_and_bitrate() -> None:
 
 
 def test_wide_rate_and_one_decoder_for_both_rates() -> None:
-    # Contract 8.4: the gateway sends 12 kbps, then a fresh 6 kbps encoder after a pause; the far
-    # side keeps its one decoder, which reads the rate from each packet.
+    # Contract 8.4: the gateway sends 16 kbps, then 6 kbps; the far side keeps its one decoder,
+    # which reads the rate from each packet.
     pcm = speech_like()
     wide, floor = OpusEncoder(WIDE_BITRATE), OpusEncoder(BITRATE)
-    assert (wide.bitrate, floor.bitrate) == (12_000, 6_000)
+    assert (wide.bitrate, floor.bitrate) == (16_000, 6_000)
     a, b = wide.encode_frames(pcm), floor.encode_frames(pcm)
     kbps = sum(len(f) for f in a) * 8 / (len(a) * 0.06) / 1000
-    assert 10 <= kbps <= 14, kbps
-    assert sum(map(len, a)) > 1.6 * sum(map(len, b))
+    assert 13 <= kbps <= 18, kbps
+    assert sum(map(len, a)) > 2 * sum(map(len, b))
     dec = OpusDecoder()
     out = [dec.decode_frame(f) for f in a + b]
     expected = 3 * PACKET_SAMPLES * 2
@@ -77,3 +78,27 @@ def test_buffering_across_odd_chunks() -> None:
         chunked += enc.encode(pcm[i : i + step])
     assert len(chunked) == len(whole) == len(pcm) // (PACKET_SAMPLES * 2)
     assert chunked == whole
+
+
+def test_every_rate_is_locked_to_the_phone_band() -> None:
+    # #170: unlocked, 12 kbps codes wideband and 16 kbps SWB/CELT, a band the phone leg lacks.
+    # TOC configs 0-3 are SILK narrowband (RFC 6716, 3.1).
+    pcm = speech_like(2.0)
+    for bps in (BITRATE, 12_000, 16_000):
+        packets = OpusEncoder(bps).encode(pcm)
+        assert packets and all(p[0] >> 3 < 4 for p in packets), bps
+
+
+def test_two_rates_stay_warm_and_switch_at_any_frame() -> None:
+    # #170: the floor encoder sees the same audio as the wide one, frame for frame, so a switch
+    # inside speech gives exactly the floor stream from there on (no fresh encoder, no seam).
+    pcm = speech_like(1.2)
+    two, floor = TwoRateOpus(WIDE_BITRATE), OpusEncoder(BITRATE)
+    assert two.bitrate == WIDE_BITRATE == 16_000
+    half = 13_000 * 2  # not on a frame boundary (2880 bytes): a partial frame is pending
+    a = two.encode_frames(pcm[:half])
+    two.wide = False
+    b = two.encode_frames(pcm[half:])
+    ref = floor.encode_frames(pcm[:half]) + floor.encode_frames(pcm[half:])
+    assert b == ref[len(a) :] and two.bitrate == BITRATE
+    assert sum(map(len, a)) > 2 * sum(map(len, ref[: len(a)]))

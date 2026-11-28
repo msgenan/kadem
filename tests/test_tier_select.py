@@ -230,10 +230,10 @@ def test_floor_widens_after_the_hold_and_a_failed_widening_backs_off() -> None:
     assert sel.decide(GOOD, t2 + 4 * CFG.wide_hold_ms) is None and sel.wide
 
 
-SHARP = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=300, trend_ms=100, carry=0.3,
-                tail_frames=100)  # fmt: skip
-MILD = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=300, trend_ms=100, carry=0.8,
-              tail_frames=100)  # fmt: skip
+SHARP = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=300, newest_ms=300, trend_ms=100,
+                carry=0.3, tail_frames=100)  # fmt: skip
+MILD = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=300, newest_ms=300, trend_ms=100,
+              carry=0.8, tail_frames=100)  # fmt: skip
 
 
 def test_a_sharp_drop_skips_the_floor() -> None:
@@ -243,7 +243,8 @@ def test_a_sharp_drop_skips_the_floor() -> None:
     assert sel.tier == 2 and not sel.wide
     mild = TierSelector(1, now_ms=0, wide_step=True)
     assert mild.decide(MILD, CFG.settle_ms) is None and not mild.wide  # 80 %: try the floor
-    jitter = Sample(frames=20, delivered=20, delay_ms=5, recent_ms=40, carry=0.3, tail_frames=100)
+    jitter = Sample(frames=20, delivered=20, delay_ms=5, recent_ms=40, newest_ms=40, carry=0.3,
+                    tail_frames=100)  # fmt: skip
     assert TierSelector(1, 0, wide_step=True).decide(jitter, CFG.settle_ms) is None  # no queue
 
 
@@ -307,11 +308,12 @@ class Call:
         assert self.link.try_reserve("c", 1)
         self.meter = LinkMeter()
         self.sel = TierSelector(1, 0, wide_step=wide is not None)
-        # Tier 1's wide frames; the sender applies a rate step at the next pause (every `pause_ms`).
+        # Tier 1's wide frames; the sender widens at the next pause (every `pause_ms`).
         self.wide, self.pause_ms = wide, pause_ms
         self.sent_wide = self.sel.wide
         self.rates: list[tuple[int, bool]] = []  # (time, wide) when a rate step started
         self.lost_text = 0
+        self._audio: set[int] = set()  # audio frames not acked yet (relay keys)
         self.now = self.seq = 0
         self.acks: list[tuple[int, int, bool]] = []
         self.next_audio = self.next_text = 0
@@ -324,14 +326,30 @@ class Call:
     def _send(self, nbytes: int, text: bool = False) -> None:
         self.seq += 1
         self.meter.sent(self.seq, self.now, nbytes)
-        out = self.link.send(self.now, nbytes)
+        out = self.link.send(self.now, nbytes, key=self.seq)
         self.lost_text += text and not out.delivered
+        if not text:
+            self._audio.add(self.seq)
         late = self._jitter.randint(0, self.jitter_ms) if self.jitter_ms else 0
         heapq.heappush(self.acks, (max(out.t_ms + late, self.now), self.seq, out.delivered))
+
+    def _drop_stale(self) -> None:
+        """As the relay on an accepted step down (contract 4.2, #163): the old tier's audio still
+        waiting in the queue is dropped (acked as lost now), and what was behind it leaves earlier.
+        """
+        dropped, earlier = self.link.drop_waiting(self.now, self._audio)
+        gone = set(dropped)
+        self.acks = [
+            (self.now, seq, False) if seq in gone else (round(t - earlier.get(seq, 0.0)), seq, ok)
+            for t, seq, ok in self.acks
+        ]
+        heapq.heapify(self.acks)
 
     def _ask(self, tier: int | None) -> None:
         while tier is not None:
             if self.link.try_reserve("c", tier):
+                if tier > self.tier:
+                    self._drop_stale()
                 self.sel.accepted(tier, self.now)
                 if not self.changes:
                     wait = self.link.queued_bytes(self.now) * 8 / self.link.config.link_kbps
@@ -345,6 +363,7 @@ class Call:
             self.now += TICK_MS
             while self.acks and self.acks[0][0] <= self.now:
                 t_ms, seq, delivered = heapq.heappop(self.acks)
+                self._audio.discard(seq)
                 self.meter.acked(seq, delivered, t_ms + self.offset_ms, self.now)
             if self.tier in self.audio and self.now >= self.next_audio:
                 every, nbytes = self.audio[self.tier]
@@ -361,13 +380,13 @@ class Call:
                 self._retune()
 
     def _retune(self) -> None:
-        """As `SenderLeg._retune`: a new rate starts in a pause; a matching one is confirmed."""
+        """As `SenderLeg._retune`: a narrowing starts at once, a widening in a pause (#170)."""
         if self.tier != 1:  # tier 1's encoder is gone; back in tier 1 it starts at the floor
             self.sent_wide = False
             return
         want = self.sel.wide
         if want != self.sent_wide:
-            if self.now % self.pause_ms:
+            if want and self.now % self.pause_ms:
                 return
             self.sent_wide = want
             self.rates.append((self.now, want))
@@ -509,7 +528,8 @@ def test_heavy_loss_steps_down_in_order_and_climbs_back_when_it_clears(seed: int
 
 # --- tier 1's wide step against the relay's link model -------------------------------------------
 
-WIDE = (60, 93)  # 3 Opus packets at 12 kbps: 12.4 kbps
+WIDE = (60, 123)  # 3 NB Opus packets at 16 kbps: 16.4 kbps (the default wide rate, #170)
+WIDE12 = (60, 93)  # at 12 kbps: 12.4 kbps
 
 
 def test_a_link_too_narrow_for_12_kbps_settles_on_the_floor_in_tier_1() -> None:
@@ -528,18 +548,40 @@ def test_a_link_too_narrow_for_12_kbps_settles_on_the_floor_in_tier_1() -> None:
     assert call.sent_wide and call.changes == []
 
 
-def test_a_sharp_drop_skips_the_floor_and_reaches_tier2_no_later_than_one_rate() -> None:
-    # 64 -> 3 kbps: neither rate fits, so the floor is skipped (#160 review: no slower than main).
+@pytest.mark.parametrize("wide", [WIDE, WIDE12])
+@pytest.mark.parametrize("kbps", [1.5, 2.0, 3.0, 4.0, 5.0, 6.0])
+def test_a_sharp_drop_reaches_tier2_no_later_than_one_rate(
+    wide: tuple[int, int], kbps: float
+) -> None:
+    # 64 -> 3 kbps: neither rate fits, so the floor is skipped (#160 review: no slower than main,
+    # #170: the 16 kbps frames' bigger queue goes, the relay drops it at the step down, 4.2).
     one_rate = Call()
     one_rate.run(5000)
-    one_rate.set_kbps(3.0)
+    one_rate.set_kbps(kbps)
     one_rate.run(20_000)
+    call = Call(wide=wide)
+    call.run(5000)
+    call.set_kbps(kbps)
+    call.run(20_000)
+    # At 1.5 kbps tier 2 does not hold either (one rate also goes on to 3): pin the first step.
+    assert [t for _, t in call.changes][: 1 if kbps < 2.0 else None] == [2]
+    # The first tier-2 frame waits behind what is left in the queue at the change: the relay drops
+    # waiting audio but not a frame already on the wire, and a wide one takes longer (#170).
+    arrive = call.changes[0][0] + (call.queue_at_change_ms or 0)
+    main = one_rate.changes[0][0] + (one_rate.queue_at_change_ms or 0)
+    on_wire_ms = wide[1] * 8 / kbps
+    # Under 2 kbps the first wide frame after the drop is acked only after it left the wire, one
+    # decision tick later than the floor's (16 kbps at 1.5 kbps: 6544 vs 5819 ms).
+    late_ms = on_wire_ms + (DECIDE_MS if kbps < 2.0 else 0)
+    assert arrive <= main + (0 if kbps == 3.0 else late_ms)  # 3 kbps: the stage step
+
+
+def test_a_sharp_drop_skips_the_floor_and_climbs_back_wide() -> None:
     call = Call(wide=WIDE)
     call.run(5000)
     call.set_kbps(3.0)
     call.run(20_000)
     assert call.rates == [] and [t for _, t in call.changes] == [2]
-    assert call.changes[0][0] <= one_rate.changes[0][0]
     call.set_kbps(64.0)
     back = call.now
     call.run(back + 2 * CFG.up_hold_ms + CFG.wide_hold_ms + 2000)
@@ -567,12 +609,17 @@ def test_delivery_jitter_is_not_a_sharp_drop(seed: int) -> None:
     assert call.changes == [] and call.rates == []
 
 
-@pytest.mark.parametrize("kbps", [7.0, 7.3, 7.6])
-def test_a_link_between_the_rates_does_not_oscillate(kbps: float) -> None:
+@pytest.mark.parametrize("wide", [WIDE, WIDE12])
+@pytest.mark.parametrize("pause_ms", [1000, 1500, 2500, 4000])
+@pytest.mark.parametrize("kbps", [round(6.8 + i / 10, 1) for i in range(13)])
+def test_a_link_between_the_rates_does_not_oscillate(
+    wide: tuple[int, int], pause_ms: int, kbps: float
+) -> None:
     # #160 review: 6.8-7.6 kbps cycled 12 -> 6 -> 2 -> 1 -> 12 every ~31 s (19-21 tier changes and
-    # lost text in 300 s). The floor now drains the wide rate's queue in place, and widening has
-    # its own hold that grows x4 per failed try.
-    call = Call(wide=WIDE)
+    # lost text in 300 s). The floor drains the wide rate's queue in place, and widening has its
+    # own hold that grows x4 per failed try. #170 at 16 kbps: a widening that queues fills the
+    # relay twice as fast, so it narrows at once (next frame, no settle), not at the next pause.
+    call = Call(wide=wide, pause_ms=pause_ms)
     call.run(5000)
     call.set_kbps(kbps)
     call.run(305_000)

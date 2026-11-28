@@ -5,7 +5,7 @@ ve görüşmeyi bağlantının taşıyabileceği boyuta kendiliğinden indirir, 
 
 | Kademe | Bağlantı | Ne gider | Veri hızı |
 |---|---|---|---|
-| 1 · Normal ses | iyi | Opus ile sıkıştırılmış ses | 6 kbps |
+| 1 · Normal ses | iyi | Opus ile sıkıştırılmış ses (telefon bandı) | 16 kbps, hat daralınca 6 kbps |
 | 2 · Yapay zekâ codec'i | zayıf | Mimi ile sıkıştırılmış ses | 1,1 kbps |
 | 3 · Anlam modu | tıkalı | yazı + tonlama + konum, kişi, yaralı | 10 sn konuşma ≈ 150 bayt |
 

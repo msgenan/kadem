@@ -46,12 +46,14 @@ class Sample:
 
     `delay_ms` is the median delay over the lowest one seen in the call. `recent_ms` is the same for
     the newest `RECENT` deliveries only (by send time), so a queue that started building a moment
-    ago shows up before it moves the median. `trend_ms` is the mean delay of the newer half of the
-    deliveries (by send time) minus that of the older half: positive while a queue builds up,
-    negative while it drains. `carry` is the send span over the delivery span (relay clock) of
-    the newest `CARRY` deliveries: about 1 while the link keeps up, the link's share of the send
-    rate while a queue builds (0.25: it carries a quarter of what is sent). `tail_lost` of the
-    newest `tail_frames` frames (up to `tail`, any age within the history) were lost.
+    ago shows up before it moves the median; `newest_ms` is the newest delivery's alone (one late
+    frame can be jitter, so only use it next to `carry`). `trend_ms` is the mean delay of the
+    newer half of the deliveries (by send time) minus that of the older half: positive while a
+    queue builds up, negative while it drains. `carry` is the send span over the delivery span
+    (relay clock) of the newest `CARRY` deliveries: about 1 while the link keeps up, the link's
+    share of the send rate while a queue builds (0.25: it carries a quarter of what is sent).
+    `tail_lost` of the newest `tail_frames` frames (up to `tail`, any age within the history) were
+    lost.
     """
 
     frames: int = 0
@@ -60,6 +62,7 @@ class Sample:
     loss: float = 0.0
     delay_ms: float | None = None
     recent_ms: float | None = None
+    newest_ms: float | None = None
     trend_ms: float | None = None
     carry: float | None = None
     in_flight: int = 0
@@ -153,6 +156,7 @@ class LinkMeter:
             loss=1 - len(ok) / len(rows),
             delay_ms=median(delays) - base if delays else None,
             recent_ms=median(delays[-RECENT:]) - base if delays else None,
+            newest_ms=delays[-1] - base if delays else None,
             trend_ms=trend,
             carry=carry,
             in_flight=len(self._flight),

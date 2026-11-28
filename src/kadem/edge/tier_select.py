@@ -22,18 +22,20 @@ the relay's admission (contract 4.2) has the last word on going up.
   and doubles `hold_ms` (up to `up_hold_max_ms`), a proven one resets it.
 - Between *good* and *bad* there is a band where nothing happens; it also resets the up timer.
 - **Wide step** (`wide_step`, the gateway's tier 1, contract 8.4): tier 1 has two rates, wide
-  (12 kbps) above its floor (6 kbps, what admission reserves). The call starts wide; a mildly
+  (16 kbps) above its floor (6 kbps, what admission reserves). The call starts wide; a mildly
   narrower link first narrows to the floor and only the next bad verdict asks for tier 2; a link
   that carries less than `floor_share` of the wide rate once a queue has started (`sharp`, from
   `Sample.carry`: a sharp drop) cannot carry the floor either, so it asks for tier 2 at once,
   without waiting for the bad verdict (the wide rate's bigger frames would make that come later).
-  Up from the floor the same hold widens again. These steps never reach the relay: the sender
-  applies the new rate at the next pause between utterances and calls `rate_applied`, and the
-  measurement starts over then.
-  While a narrowing waits for its pause (at most `rate_wait_ms`) the selector only watches for a
-  sharp drop (then tier 2 at once), so frames still sent at 12 kbps do not count against 6; a
-  pause that never comes lets tier 2 follow after the wait. A widening that waits can still be
-  taken back by a bad verdict at once.
+  Up from the floor its own hold widens again; a widening still on probation goes back to the
+  floor as soon as a queue starts under it, without waiting `settle_ms` (the wide rate fills the
+  relay's queue fast, #170). These steps never reach the relay: the sender applies the new rate
+  and calls `rate_applied`, and the measurement starts over then. The gateway narrows at the next
+  frame and widens at the next pause between utterances.
+  A sender that waits for a pause to narrow too (at most `rate_wait_ms`) leaves the selector
+  watching only for a sharp drop meanwhile (then tier 2 at once), so frames still sent wide do
+  not count against the floor; a pause that never comes lets tier 2 follow after the wait. A
+  widening that waits can still be taken back by a bad verdict at once.
 """
 
 from __future__ import annotations
@@ -72,7 +74,9 @@ class SelectConfig:
     sharp_ms: float = 100.0  # ... once the newest deliveries wait this long (not just jitter)
     wide_hold_ms: int = 20000  # floor good this long before widening (hysteresis: > up_hold_ms)
     wide_hold_max_ms: int = 240_000  # x4 per failed widening, reset only by a proven one
-    drain_carry: float = 1.0  # after a narrowing: delivering at least the send rate drains
+    # After a narrowing, a link delivering this share of the send rate or more drains the queue;
+    # under 1: a text frame among the newest `CARRY` deliveries moves `carry` by ~10 % (#170).
+    drain_carry: float = 0.9
     widen_carry: float = 0.95  # an unproven widening that the link carries less of has failed
 
 
@@ -103,9 +107,22 @@ def _queue_under(s: Sample, cfg: SelectConfig, share: float) -> bool:
     return s.carry < share and s.recent_ms >= cfg.sharp_ms
 
 
+def _widening_queued(s: Sample, cfg: SelectConfig) -> bool:
+    """Under a widening on probation: a queue has started, before `carry` has its deliveries."""
+    if s.carry is None:
+        return s.recent_ms is not None and s.recent_ms >= cfg.sharp_ms
+    return _queue_under(s, cfg, cfg.widen_carry)
+
+
 def sharp(s: Sample, cfg: SelectConfig) -> bool:
-    """A sharp drop: the link carries under `floor_share` of the wide rate (the floor's share)."""
-    return _queue_under(s, cfg, cfg.floor_share)
+    """A sharp drop: the link carries under `floor_share` of the wide rate (the floor's share).
+
+    The newest delivery's delay is enough here (`carry` already rules out jitter): on a narrow
+    link wide frames arrive seldom, and waiting for `recent_ms` costs a decision tick (#170).
+    """
+    if s.carry is None or s.newest_ms is None:
+        return False
+    return s.carry < cfg.floor_share and s.newest_ms >= cfg.sharp_ms
 
 
 class TierSelector:
@@ -172,9 +189,11 @@ class TierSelector:
         draining = self._probe_queue and s.carry is not None and s.carry >= cfg.drain_carry
         if v == "bad" and draining and s.tail_lost < cfg.tail_lost_bad:
             v = "ok"
-        # A widening still on probation fails as soon as a queue starts building under it.
-        if self.wide and self._widened_ms is not None and _queue_under(s, cfg, cfg.widen_carry):
-            v = "bad"
+        # A widening still on probation fails as soon as a queue starts building under it, without
+        # waiting to settle: the floor it came from fit, and the wide queue grows fast (#170).
+        if self.wide and self._widened_ms is not None and _widening_queued(s, cfg):
+            self._step_rate(False, now_ms)
+            return None
         if v == "bad" and self.tier < BOTTOM and settled:
             if self.wide:
                 self._step_rate(False, now_ms)  # a mild narrowing: try the floor first

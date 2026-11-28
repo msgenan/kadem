@@ -1,10 +1,10 @@
 """Tier 1 codec: Opus over PyAV (contract sections 2 and 3).
 
-Audio is PCM s16le, mono, 24 kHz, 20 ms packets (480 samples). Opus runs at 6 kbps (`BITRATE`,
-the floor that admission reserves, the default everywhere) or, in a gateway started with an
-optional wide rate, e.g. 12 kbps (`WIDE_BITRATE`, contract 8.4). One contract frame payload is
-3 packets (60 ms), each prefixed by its length as one unsigned byte. The decoder reads the rate
-from each packet, so it needs no setting.
+Audio is PCM s16le, mono, 24 kHz, 20 ms packets (480 samples), locked to narrowband (0-4 kHz, the
+phone band, #170). Opus runs at 6 kbps (`BITRATE`, the floor that admission reserves) and, in the
+gateway, at a wide rate while the link carries it (`WIDE_BITRATE`, 16 kbps, contract 8.4) through
+`TwoRateOpus`. One contract frame payload is 3 packets (60 ms), each prefixed by its length as one
+unsigned byte. The decoder reads the rate from each packet, so it needs no setting.
 """
 
 from __future__ import annotations
@@ -17,7 +17,8 @@ PACKET_SAMPLES = 480  # 20 ms
 PACKET_BYTES_PCM = PACKET_SAMPLES * 2
 PACKETS_PER_FRAME = 3
 BITRATE = 6_000  # tier-1 floor (contract 3)
-WIDE_BITRATE = 12_000  # the usual optional wide rate (gateway, contract 8.4; off by default)
+WIDE_BITRATE = 16_000  # the gateway's wide rate while the link carries it (contract 8.4)
+CUTOFF_HZ = 4_000  # narrowband lock: the phone band (#170)
 
 
 def pack_frame(packets: list[bytes]) -> bytes:
@@ -49,7 +50,7 @@ class OpusEncoder:
     """Buffers PCM of any length and emits completed 20 ms Opus packets.
 
     The rate is fixed for the encoder's life (libopus via PyAV ignores a change after opening);
-    a new rate takes a new encoder.
+    a second rate takes a second encoder (`TwoRateOpus`).
     """
 
     def __init__(self, bitrate: int = BITRATE) -> None:
@@ -59,7 +60,9 @@ class OpusEncoder:
         ctx.layout = "mono"
         ctx.format = "s16"
         ctx.bit_rate = bitrate
-        ctx.options = {"application": "voip", "frame_duration": "20"}
+        # Narrowband (0-4 kHz, libopus max bandwidth NB): the phone leg carries nothing above, and
+        # unlocked Opus spends 12-16 kbps on wideband or SWB/CELT instead (#170).
+        ctx.options = {"application": "voip", "frame_duration": "20", "cutoff": str(CUTOFF_HZ)}
         ctx.open()
         self._ctx = ctx
         self._buf = bytearray()
@@ -91,6 +94,27 @@ class OpusEncoder:
             frames.append(pack_frame(self._pending[:PACKETS_PER_FRAME]))
             del self._pending[:PACKETS_PER_FRAME]
         return frames
+
+
+class TwoRateOpus:
+    """Tier 1 at two rates: a wide and a floor encoder fed the same PCM (contract 8.4, #170).
+
+    Both stay warm and aligned frame for frame, so `wide` can change at any frame, also inside
+    speech: the far decoder goes on from the other stream without a seam (a fresh encoder would
+    start from silence and shift by its lookahead). It costs a second encoder's CPU.
+    """
+
+    def __init__(self, wide_bps: int = WIDE_BITRATE, floor_bps: int = BITRATE) -> None:
+        self._wide, self._floor = OpusEncoder(wide_bps), OpusEncoder(floor_bps)
+        self.wide = True
+
+    @property
+    def bitrate(self) -> int:
+        return (self._wide if self.wide else self._floor).bitrate
+
+    def encode_frames(self, pcm: bytes) -> list[bytes]:
+        wide, floor = self._wide.encode_frames(pcm), self._floor.encode_frames(pcm)
+        return wide if self.wide else floor
 
 
 class OpusDecoder:
