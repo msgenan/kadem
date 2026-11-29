@@ -372,10 +372,13 @@ class Call:
         pause_ms: int = 1500,
         wide2: tuple[int, int] | None = None,
         speech: list[tuple[int, int]] | None = None,
+        texts: list[tuple[int, int]] | None = None,
     ) -> None:
         # Talk spurts (start, end ms): tier 1 sends small frames between them, tier 2 nothing (VAD),
         # and a widening waits for the next silence instead of every `pause_ms` (#184).
         self.speech = speech
+        # (time, bytes) of each text frame, as the gateway sends one per utterance; else periodic.
+        self.texts = sorted(texts) if texts is not None else None
         self.offset_ms = offset_ms  # relay clock minus edge clock, in every t_deliver_ms
         self.audio = audio or AUDIO
         self.jitter_ms = jitter_ms  # extra 0..jitter_ms on each delivery (not a queue)
@@ -459,7 +462,10 @@ class Call:
                 if nbytes:
                     self._send(nbytes)
                 self.next_audio = self.now + every
-            if self.now >= self.next_text:
+            if self.texts is not None:
+                while self.texts and self.texts[0][0] <= self.now:
+                    self._send(self.texts.pop(0)[1], text=True)
+            elif self.now >= self.next_text:
                 self._send(TEXT_BYTES, text=True)
                 self.next_text = self.now + TEXT_EVERY_MS
             if self.now % DECIDE_MS == 0:
@@ -829,7 +835,7 @@ def test_the_floor_drains_a_narrowing_queue_in_place() -> None:
 # --- tier 2's codebook step (gateway, contract 8.4, #174) ---------------------------------------
 
 K16 = 89 * 8 / 320  # 16 codebooks on the wire: 2.225 kbps (8: 1.125)
-QUEUED = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=400, low_ms=0, trend_ms=100,
+QUEUED = Sample(frames=20, delivered=20, delay_ms=60, recent_ms=500, low_ms=0, trend_ms=100,
                 carry=0.6, tail_frames=100)  # fmt: skip
 
 
@@ -916,8 +922,11 @@ def test_tier2_floor_widens_after_its_hold_even_while_tier1_is_refused() -> None
     sel.rate_applied(t + CFG.wide_hold_ms)
     fits = at_rate(2.4, carry=None, recent_ms=240, low_ms=100)  # a text frame set `low`
     assert sel.decide(fits, t + CFG.wide_hold_ms + 500) is None and sel.wide
-    short = at_rate(2.0, carry=None, recent_ms=240, low_ms=100)
-    assert sel.decide(short, t + CFG.wide_hold_ms + 750) is None and not sel.wide  # at once
+    # A link under the wide rate: the queue grows past what delivery jitter adds (#187).
+    jitter = at_rate(2.0, carry=None, recent_ms=240, low_ms=100)
+    assert sel.decide(jitter, t + CFG.wide_hold_ms + 750) is None and sel.wide
+    short = at_rate(2.0, carry=None, recent_ms=600, low_ms=100)
+    assert sel.decide(short, t + CFG.wide_hold_ms + 1000) is None and not sel.wide  # at once
     assert sel.wide_hold_ms == 4 * CFG.wide_hold_ms
 
 
@@ -1112,3 +1121,39 @@ def test_without_the_tier2_step_decisions_match_main(
         call.set_kbps(kbps)
         call.run(until_ms)
     assert (call.changes, call.rates, call.lost_text) == (changes, rates, lost_text)
+
+
+def utterance_texts(speech: list[tuple[int, int]], seed: int) -> list[tuple[int, int]]:
+    """One sealed text frame per utterance, 0.3-1.2 s after it ends (Whisper), 31-86 bytes."""
+    rng = random.Random(seed + 99)
+    return [(b + rng.randint(300, 1200), rng.randint(15, 70) + 16) for _, b in speech]
+
+
+@pytest.mark.parametrize("jitter_ms", [0, 100, 200])
+@pytest.mark.parametrize("mine", [0, 1])
+@pytest.mark.parametrize("seed", range(10))
+def test_the_stage_schedule_keeps_16_codebooks_on_the_4_kbps_step(
+    seed: int, mine: int, jitter_ms: int
+) -> None:
+    """#187: on the stage schedule with 16 codebooks on, tier 2 enters wide on the way down and
+    keeps 16 for the 4 kbps step. Before: as an utterance ended, a text frame after the last
+    payloads set `low_ms` and the silence made `rate_kbps` small, so `_sharp` sent the call to
+    tier 3 on a link that carries 16 codebooks; and 100-200 ms of delivery jitter faked a queue
+    that narrowed 16 to 8 (the b-a leg of round 2b, a gateway on a home uplink)."""
+    speech = turns(seed, mine)
+    call = Call(
+        audio=SEALED, wide=WIDE_SEALED, wide2=WIDE2_SEALED, seed=seed, speech=speech,
+        texts=utterance_texts(speech, seed), jitter_ms=jitter_ms,
+    )  # fmt: skip
+    in_step: list[tuple[int, bool]] = []
+    for i, kbps in enumerate(STAGE_KBPS):
+        call.set_kbps(kbps)
+        while call.now < (i + 1) * 20_000:
+            call.run(call.now + DECIDE_MS)
+            if i == 2 and call.tier == 2:
+                in_step.append((call.now, call.sent_wide))
+    assert call.lost_text == 0
+    if jitter_ms == 200 and not in_step[0][1]:
+        return  # jitter faked a narrower link at the entry: the floor (#183), as on main
+    assert [tier for t, tier in call.changes if 40_000 <= t < 60_000] == [2]
+    assert in_step and all(wide for _, wide in in_step)
