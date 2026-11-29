@@ -203,12 +203,13 @@ tutar ve Asterisk'e 20 ms'lik mutlak saat adımıyla yazar (ek gecikme ~120 ms).
 Kare yetişmezse o adımda sessizlik yazar; birikim 240 ms'yi aşarsa en eski kareleri atıp 120 ms'ye döner. Yalnız
 stdlib; sunucudaki temel kurulum (`~/kadem/.venv`) yeter, model gerekmez. Portlar: A `9094 -> 9092`, B `9095 -> 9093`.
 
-Açma (sunucuda, sahip ya da lider; önce 6. bölümle `asbuf`'u içeren `main` gönderilmiş olmalı). Arama yokken yapın:
+Açma (sunucuda, sahip ya da lider; önce 6. bölümle `asbuf`'u içeren `main` gönderilmiş olmalı). Arama yokken yapın. Sahnede
+`--delay-ms 200` kullanılır (prova 2, Mac Wi-Fi titremesi); kodun öntanımlısı 120 ms olarak kalır.
 
 ```sh
 cat ~/kadem/REVISION                       # asbuf'u içeren main commit'i olmalı
 systemd-run --unit kadem-asbuf-a -p Restart=always --working-directory=/root/kadem \
-  /root/kadem/.venv/bin/python -m kadem.gateway.asbuf --listen 9094 --upstream 9092
+  /root/kadem/.venv/bin/python -m kadem.gateway.asbuf --listen 9094 --upstream 9092 --delay-ms 200
 systemctl is-active kadem-asbuf-a          # active
 ss -ltn | grep 9094                        # yalnız 127.0.0.1:9094
 cp /etc/asterisk/extensions.conf /root/extensions.conf.pre-asbuf   # geri alma için yedek

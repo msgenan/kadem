@@ -53,7 +53,7 @@ bandı; README Ölçümler). Opus 16 kbps bu tabloda ölçülmedi. Kademe 2 daha
 
 **Gecikme ne kadar?**
 Kademe 1: Kadem'in kendi payı (VAD, kodek, relay, alıcı) ölçüm düzeneğinde 284 ms (#154); provada Kadem'in A → B yönünde
-Asterisk'ten Asterisk'e eklediği tek yön gecikme ~420 ms (#190, prova 1). Kademe 3: konuşma bitiminden karşıda sese medyan 3,34 sn, sırayla konuşurken
+Asterisk'ten Asterisk'e eklediği tek yön gecikme ~380 ms (prova 2, #190). Kademe 3: konuşma bitiminden karşıda sese medyan 3,34 sn, sırayla konuşurken
 (#130 Ölçüm 2, üç koşuda 3,2-3,4 sn; iki geçit tek makinede); bunun ~2,1 sn'si Whisper. İki kişi aynı anda
 konuşursa cümleler birikir: aynı düzenekte medyan 10,4 sn, ama iki Whisper aynı GPU'yu paylaşıyordu ve ölçüm
 şüpheli işaretli (#130). Bu yüzden kademe 3'te sırayla konuşulur; iki makineli sayı provada doğrulanır.

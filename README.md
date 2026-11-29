@@ -78,7 +78,7 @@ normalleştirilmiş. Gecikme: Kadem'in A → B yönünde Asterisk'ten Asterisk'e
 | Kademe | Bayt / 10 sn | kbps | WER | Gecikme |
 |---|---|---|---|---|
 | kaynak: G.711 8 kHz | 80 000 | 64,00 | %13,8 | 0 (doğrudan köprü) |
-| 1 Opus 6 kbps | 7 768 | 6,21 | %25,8 | ~420 ms tek yön (prova 1, #190) |
+| 1 Opus 6 kbps | 7 768 | 6,21 | %25,8 | ~380 ms tek yön (prova 2, #190) |
 | 2 Mimi 8 codebook | 1 442 | 1,15 | %46,3 | ses akışı; ölçülmedi |
 | 2 Mimi 16 codebook | 2 852 | 2,28 | %25,8 | ses akışı; ölçülmedi |
 | 3 Anlam paketi | 149 | 0,12 | %13,8 | konuşma sonundan karşıda 3,34 sn (medyan, sırayla konuşma, tek makine; #130 Ölçüm 2) |
