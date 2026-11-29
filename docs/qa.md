@@ -46,14 +46,14 @@ görüşmesi sığmaz (0), AMR 2, kademe 1 4, kademe 2 26 sığar (aynı kaynak)
 sahnede normal telefon sesini gösterir; dar hattan geçmez.
 
 **Ses ne kadar anlaşılır?**
-Sentetik sesle (2 Piper sesi x 20 cümle, telefon bandı) kelime hata oranı: kaynak G.711 %8,5, kademe 1 Opus 6 kbps
-%14,6, kademe 2 Mimi 8 codebook %22,8, kademe 3 %8,5 (`docs/demo.md` Sahne 3, #102). Bu sayılar sentetik sestir ve
-öyle söylenir; gerçek seslerle tablo #17'de üretiliyor (README'de YER TUTUCU). Kademe 2 daha az nettir ama aynı kişinin sesidir; sahnede
+Gerçek seslerle (iki insan sesi, 11 + 12 cümle, telefon bandı) kelime hata oranı: kaynak G.711 %13,8, kademe 1 Opus
+6 kbps %25,8, kademe 2 Mimi 8 codebook %46,3, Mimi 16 codebook %25,8, kademe 3 %13,8 (#17, gerçek sesler, telefon
+bandı; README Ölçümler). Opus 16 kbps bu tabloda ölçülmedi. Kademe 2 daha az nettir ama aynı kişinin sesidir; sahnede
 16 codebook kullanılır.
 
 **Gecikme ne kadar?**
-Kademe 1: Kadem'in kendi payı (VAD, kodek, relay, alıcı) ölçüm düzeneğinde 284 ms (#154); ağızdan kulağa toplam #190
-ile ölçülüyor: YER TUTUCU, henüz sayı yok, sahnede söylenmez. Kademe 3: konuşma bitiminden karşıda sese medyan 3,34 sn, sırayla konuşurken
+Kademe 1: Kadem'in kendi payı (VAD, kodek, relay, alıcı) ölçüm düzeneğinde 284 ms (#154); provada Kadem'in A → B yönünde
+Asterisk'ten Asterisk'e eklediği tek yön gecikme ~420 ms (#190, prova 1). Kademe 3: konuşma bitiminden karşıda sese medyan 3,34 sn, sırayla konuşurken
 (#130 Ölçüm 2, üç koşuda 3,2-3,4 sn; iki geçit tek makinede); bunun ~2,1 sn'si Whisper. İki kişi aynı anda
 konuşursa cümleler birikir: aynı düzenekte medyan 10,4 sn, ama iki Whisper aynı GPU'yu paylaşıyordu ve ölçüm
 şüpheli işaretli (#130). Bu yüzden kademe 3'te sırayla konuşulur; iki makineli sayı provada doğrulanır.
