@@ -19,15 +19,14 @@ import json
 import math
 import time
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-WEB_DIR = Path(__file__).resolve().parents[3] / "web" / "relay"
-DASHBOARD_FILES = ("dashboard.css", "dashboard.js", "tokens.css")
+from kadem.relay.server import DASHBOARD_ASSETS, WEB_DIR
+
 DEFAULT_PORT = 8650
 INTERVAL_S = 0.25
 
@@ -248,7 +247,7 @@ def create_app(start_s: float = 0.0) -> FastAPI:
 
     @app.get("/dashboard/{name}")
     async def dashboard_file(name: str) -> FileResponse:
-        if name not in DASHBOARD_FILES:
+        if name not in DASHBOARD_ASSETS:
             raise HTTPException(404)
         return FileResponse(WEB_DIR / name)
 

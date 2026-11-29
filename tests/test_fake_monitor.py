@@ -121,6 +121,7 @@ def test_app_serves_page_stream_and_link_control() -> None:
     with TestClient(create_app(start_s=26)) as client:
         assert client.get("/dashboard").status_code == 200
         assert client.get("/dashboard/dashboard.js").status_code == 200
+        assert client.get("/dashboard/dashboard-terraces.webp").status_code == 200
         assert client.get("/dashboard/../pyproject.toml").status_code == 404
         with client.websocket_connect("/ws/monitor") as ws:
             assert ws.receive_json()["peers"]["gw-a"]["legs"][0]["tier"] == 3

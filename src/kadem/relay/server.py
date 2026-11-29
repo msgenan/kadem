@@ -31,7 +31,19 @@ log = logging.getLogger("kadem.relay")
 
 MONITOR_INTERVAL_S = 0.25
 WEB_DIR = Path(__file__).resolve().parents[3] / "web" / "relay"
-DASHBOARD_ASSETS = ("dashboard.css", "dashboard.js", "tokens.css")
+# The live dashboard's files (#149), served under /dashboard/<name>;
+# nothing else in web/relay is reachable there.
+DASHBOARD_ASSETS = (
+    "tokens.css",
+    "dashboard.css",
+    "dashboard-model.js",
+    "dashboard-drawer.js",
+    "dashboard.js",
+    "dashboard-terraces.webp",
+    "dashboard-tier-1.svg",
+    "dashboard-tier-2.svg",
+    "dashboard-tier-3.svg",
+)
 
 
 def epoch_ms() -> int:
