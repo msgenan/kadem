@@ -106,7 +106,7 @@ telefon". **Sahnedeki demo** (santral, sunucu, iki geçit): başlatma sırası v
 ```sh
 uv run python -m kadem.gateway --name b --peer-to a     # Windows
 uv run python -m kadem.gateway --name a --peer-to b     # Mac
-uv run python scripts/stage_link.py --steps 20:64:0:20,20:10:0:20,20:4:0:20,40:0.6:0:20,20:4:0:20,40:64:0:20
+uv run python scripts/stage_link.py --steps 20:64:0:20,20:10:0:20,20:4:0:20,40:0.6:0:20,20:4:0:20,60:64:0:20
 ```
 
 Ölçüm paneli `http://127.0.0.1:8800/dashboard`. Adres, dahili numara ve parolalar repoda yoktur; ekipte ayrıca
