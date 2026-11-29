@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import numpy as np
 import pytest
 
@@ -149,29 +151,111 @@ def test_audio_depth_is_bounded_from_the_front() -> None:
     assert p.pull(0.0)[0] == tone(0.02, 2)
 
 
-def test_audio_after_queued_speech_waits_and_does_not_cut_it() -> None:
+def test_audio_after_queued_speech_waits_whole_and_does_not_cut_it() -> None:
     p = Playout(prebuffer_s=0.0, max_audio_s=0.2, max_s=30.0, comfort_db=None)
-    p.add(tone(5.0, 1), 0.0, speech=True)
+    p.add(tone(5.0, 1000), 0.0, speech=True)
     p.pull(0.0)  # TTS is playing
-    for _ in range(20):  # 400 ms of tier 1 audio arrives while it plays
-        p.add(tone(0.02, 2), 0.0)
-    assert p.queued_s == pytest.approx(5.18)  # the TTS is whole, the audio behind it is bounded
-    assert p.dropped_bytes == round(0.2 * 8000) * 2
+    for _ in range(20):  # 400 ms of tier 2 audio arrives while it plays (#206: none is dropped)
+        p.add(tone(0.02, 2000), 0.0)
+    assert p.queued_s == pytest.approx(5.38)
+    assert p.dropped_bytes == 0
     for _ in range(249):
-        assert p.pull(0.0) == (tone(0.02, 1), True)
-    assert p.pull(0.0) == (tone(0.02, 2), False)
+        assert p.pull(0.0) == (tone(0.02, 1000), True)
+    for _ in range(20):
+        assert p.pull(0.0) == (tone(0.02, 2000), False)
 
 
-def test_audio_bound_trims_a_half_played_chunk_around_queued_speech() -> None:
-    p = Playout(prebuffer_s=0.0, max_audio_s=0.2, max_s=30.0, comfort_db=None)
-    p.add(tone(0.1, 1), 0.0)
-    p.pull(0.0)  # 20 ms of the first audio chunk played, 80 ms left
-    p.add(tone(1.0, 2), 0.0, speech=True)
-    p.add(tone(0.2, 3), 0.0)  # audio is now 0.28 s: the oldest 80 ms go, the speech stays
-    assert p.queued_s == pytest.approx(1.2)
-    assert p.dropped_bytes == round(0.08 * 8000) * 2
+def run_line(p: Playout, ticks: int, frame: Callable[[int], bytes], every: int = 1) -> list[bytes]:
+    """`ticks` of 20 ms: `frame(tick)` arrives every `every` ticks, one frame is pulled per tick."""
+    out = []
+    for tick in range(ticks):
+        if tick % every == 0:
+            p.add(frame(tick), tick * 0.02)
+        out.append(p.pull(tick * 0.02)[0])
+    return out
+
+
+def test_audio_backlog_behind_speech_is_kept_then_drains_in_tier2_pauses() -> None:
+    # #206: a 2 s read-out plays while the far side's tier 2 audio arrives in 320 ms Mimi frames;
+    # its sender's VAD sends nothing in pauses.
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.8, max_s=30.0, comfort_db=None)
+    p.add(tone(2.0, 1000), 0.0, speech=True)
+    run_line(p, 250, lambda _: tone(0.32, 2000), every=16)  # 5 s of real time
+    assert p.dropped_bytes == 0  # the backlog is not dropped when the read-out ends
+    assert p.queued_s > 1.5  # it plays about 2 s late until the far side pauses
+    while p.playing:  # the far side pauses: the queue drains
+        p.pull(0.0)
+    p.add(tone(1.0, 3000), 0.0)  # the bound is back to 0.8 s
+    assert p.dropped_bytes == round(0.2 * 8000) * 2
+
+
+def test_audio_backlog_behind_speech_drains_in_tier1_pauses() -> None:
+    # Tier 1 sends a 20 ms frame through pauses too: 1 s of speech, then 1 s of quiet, repeated.
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.8, max_s=30.0, comfort_db=None)
+    p.add(tone(3.0, 1000), 0.0, speech=True)
+    out = run_line(p, 600, lambda t: tone(0.02, 2000 if t % 100 < 50 else 1))  # 12 s
+    assert p.dropped_bytes == 0
+    assert p.queued_s <= 0.8  # back under the bound: the pauses took the 3 s of delay
+    assert out.count(tone(0.02, 2000)) + p.queued_s / 0.02 >= 300  # no speech frame was skipped
+    assert p.skipped_bytes > 0
+
+
+def test_audio_backlog_behind_speech_is_capped() -> None:
+    # #206: at most `MAX_BACKLOG_S` (2.5 s) of backlog; audio past it and the 0.8 s bound goes,
+    # oldest first, as before. Here 5.12 s of tier 2 audio queues behind a 1 s read-out.
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.8, max_s=30.0, comfort_db=None)
+    p.add(tone(1.0, 1000), 0.0, speech=True)
+    for i in range(16):
+        p.add(tone(0.32, 2000 + i), 0.0)
+    assert p.dropped_bytes == 0  # nothing is cut while the read-out is queued
     for _ in range(50):
-        assert p.pull(0.0) == (tone(0.02, 2), True)
+        assert p.pull(0.0)[1] is True
+    p.add(tone(0.32, 2016), 0.0)  # the next frame after the read-out: the bound applies
+    assert p.queued_s == pytest.approx(0.8 + 2.5)
+    assert p.dropped_bytes == round((5.12 + 0.32 - 3.3) * 8000) * 2
+    assert p.pull(0.0) == (tone(0.02, 2006), False)  # frames 0-5 and part of 6 went
+
+
+def test_audio_backlog_under_the_cap_is_not_dropped() -> None:
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.8, max_s=30.0, comfort_db=None)
+    p.add(tone(1.0, 1000), 0.0, speech=True)
+    for _ in range(10):  # 3.2 s behind the read-out: 0.8 + 2.4 s, just under the cap
+        p.add(tone(0.32, 2000), 0.0)
+    for _ in range(50):
+        p.pull(0.0)
+    p.add(tone(0.02, 2000), 0.0)
+    assert p.dropped_bytes == 0
+    assert p.queued_s == pytest.approx(3.22)
+
+
+def test_quiet_audio_is_not_skipped_without_a_backlog() -> None:
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.8, comfort_db=None)
+    out = run_line(p, 100, lambda _: tone(0.02, 0))
+    assert p.skipped_bytes == 0
+    assert out.count(tone(0.02, 0)) == 100
+
+
+def test_audio_behind_held_speech_is_kept_and_plays_after_it() -> None:
+    # #206 with #201: the read-out waits while the near side speaks; the far side's audio behind it
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.8, max_s=30.0, comfort_db=None)
+    p.add(tone(1.0, 1000), 0.0, speech=True)
+    for tick in range(150):  # 3 s held, tier 2 audio arriving in 320 ms frames
+        if tick % 16 == 0:
+            p.add(tone(0.32, 2000), tick * 0.02)
+        assert p.pull(tick * 0.02, hold_speech=True)[1] is False
+    assert p.dropped_bytes == 0
+    for _ in range(50):
+        assert p.pull(3.0)[1] is True
+    assert p.pull(3.0) == (tone(0.02, 2000), False)
+
+
+def test_audio_bound_trims_a_half_played_chunk() -> None:
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.2, comfort_db=None)
+    p.add(tone(0.1, 1), 0.0)
+    p.pull(0.0)  # 20 ms of the first chunk played, 80 ms left
+    p.add(tone(0.2, 3), 0.0)  # audio is now 0.28 s: the oldest 80 ms go
+    assert p.queued_s == pytest.approx(0.2)
+    assert p.dropped_bytes == round(0.08 * 8000) * 2
     for _ in range(10):
         assert p.pull(0.0) == (tone(0.02, 3), False)
     assert p.queued_s == 0.0

@@ -115,9 +115,9 @@ yazılmayan alan relay'de önceki değerinde kalır.
 
 **Kademe 3'te konuşma düzeni (4. adım).** Sırayla tek kişi konuşur; kısa cümle; karşıda okunan cümle bitmeden
 konuşmayın (okuma cümle sonundan ~1,5-2 sn sonra başlar, 2-5 sn sürer; #201). k3'te ve k3'ten k2'ye dönüşte
-bas-konuş gibi konuşun: cümlenizi söyledikten sonra karşının cevabını duymadan yeni cümleye başlamayın. Karşı taraf
-kendi okumasını duymadığı için yalnız "okuma bitince konuş" yetmez; siz konuşurken karşının okuması bekler ve
-dönüşte k2 sesinin önüne geçer (#201).
+bas-konuş gibi konuşun: cümlenizi söyledikten sonra karşının cevabını duymadan yeni cümleye başlamayın. Kimse kendi
+cümlesinin karşıdaki okumasını duymaz, bu yüzden yalnız "okuma bitince konuş" yetmez: siz konuşurken karşının okuması
+bekler, dönüşte k2 sesinin önüne geçer ve onu birkaç saniye geciktirir (#201, #206).
 Cümle konuşma bitince yazıya çevrilir ve karşıda okunur (sakin sırada konuşma sonundan karşıda sese ~3,3 sn).
 İki kişi aynı anda konuşursa cümleler birikir ve gecikme ~10 sn'ye çıkar; sahnede bu durum oluşmamalı. Kademe 2'de
 başlayıp 0,6 kbps'e taşan cümle seslendirilmez: 0,6 adımına geçerken yeni cümleye başlamayın.

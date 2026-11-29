@@ -13,11 +13,17 @@ Two pure stages per inbound leg; times are seconds on one monotonic clock, passe
   noise, so the line does not sound dead: white noise through a one-pole low-pass, so its treble
   falls like a real line's background instead of hissing (#195). `KADEM_COMFORT_DB` sets its level
   in dBFS (`off` plays digital silence). Decoded audio queued past `max_audio_s` is dropped,
-  oldest first, to bound the delay; queued TTS speech is never cut by it (audio that arrives while
-  TTS is queued waits behind it), and the whole queue is bounded by `max_s`. Turn-taking (#201):
-  `pull(hold_speech=True)` (the near side is speaking) does not start queued TTS speech; audio
-  before it plays up to its first sample, then comfort noise, until the hold ends or the speech
-  has waited `max_hold_s`. Speech already playing is never paused.
+  oldest first, to bound the delay. Queued TTS speech is never cut, and audio that arrives while
+  TTS is queued (playing or held) waits behind it whole (#206: a 2-5 s tier 3 read-out would
+  otherwise drop the tier 2 audio of the step back). That backlog, at most `max_backlog_s`, raises
+  the bound, so it is not dropped when the read-out ends (audio past it is, oldest first), and
+  drains in the far side's pauses: while it lasts, quiet 20 ms frames (rms under `quiet_db`) after
+  the first `QUIET_KEEP` of a pause are skipped. Tier 1 sends frames through pauses too, so the
+  queue alone would never run dry; on a line too noisy for the skip, the cap bounds the delay.
+  The whole queue is bounded by `max_s`. Turn-taking (#201): `pull(hold_speech=True)` (the near
+  side is speaking) does not start queued TTS speech; audio before it plays up to its first sample,
+  then comfort noise, until the hold ends or the speech has waited `max_hold_s`. Speech already
+  playing is never paused.
 """
 
 from __future__ import annotations
@@ -38,6 +44,9 @@ PREBUFFER_S = 0.06  # after an underrun, audio waits this long before it plays (
 MAX_AUDIO_S = 0.8  # decoded audio queued beyond this is dropped (over one 320 ms Mimi frame)
 MAX_S = 30.0  # bound for queued TTS speech
 MAX_HOLD_S = 8.0  # TTS waits at most this long for the near side to stop speaking (#201)
+QUIET_DB = -45.0  # a 20 ms frame of decoded audio under this rms (dBFS) is a pause (#206)
+QUIET_KEEP = 5  # the first frames of a pause are kept, so words do not run together (#206)
+MAX_BACKLOG_S = 2.5  # audio behind TTS kept past `max_audio_s` at most; the rest is dropped (#206)
 COMFORT_DB = -70.0  # rms of the comfort noise in dBFS; None plays digital silence (#195: was -62)
 COMFORT_POLE = 0.75  # one-pole low-pass on the comfort noise: 2-4 kHz about 9 dB under 0-1 kHz
 COMFORT_ENV = "KADEM_COMFORT_DB"
@@ -145,11 +154,16 @@ class Playout:
         comfort_db: float | None = COMFORT_DB,
         seed: int | None = None,
         max_hold_s: float = MAX_HOLD_S,
+        quiet_db: float = QUIET_DB,
+        max_backlog_s: float = MAX_BACKLOG_S,
     ) -> None:
         self.prebuffer_s = prebuffer_s
         self.max_audio_s = max_audio_s
         self.max_s = max_s
         self.max_hold_s = max_hold_s
+        self.max_backlog_s = max_backlog_s
+        self._quiet = 10 ** (quiet_db / 20) * 32768
+        self._quiet_run = 0  # quiet frames in a row at the end of the queued audio
         self._held_since: float | None = None  # when TTS speech at the head started waiting
         self._comfort = 0.0 if comfort_db is None else 10 ** (comfort_db / 20) * 32768
         self._rng = np.random.default_rng(seed)
@@ -158,10 +172,12 @@ class Playout:
         self._head = 0  # bytes of the first chunk already played
         self._bytes = 0
         self._audio_bytes = 0  # queued bytes that are not TTS speech
+        self._backlog = 0  # audio bytes allowed past `max_audio_s`: what queued behind TTS
         self._playing = False
         self._since: float | None = None  # when audio arrived in an empty, stopped queue
         self.underruns = 0
         self.dropped_bytes = 0
+        self.skipped_bytes = 0  # quiet audio skipped to drain a backlog
 
     @property
     def queued_s(self) -> float:
@@ -174,6 +190,8 @@ class Playout:
     def add(self, pcm: bytes, now: float, *, speech: bool = False) -> None:
         """Queue 8 kHz s16le PCM; `speech` marks TTS so the echo gate can follow it."""
         pcm = pcm[: len(pcm) - len(pcm) % 2]
+        if not speech:
+            pcm = self._skip_quiet(pcm)
         if not pcm:
             return
         if self._bytes == 0 and not self._playing:
@@ -182,9 +200,13 @@ class Playout:
         self._bytes += len(pcm)
         if not speech:
             self._audio_bytes += len(pcm)
-            excess = self._audio_bytes - round(self.max_audio_s * SAMPLE_RATE) * 2
-            if excess > 0:
-                self._drop_audio(excess)
+            bound = round(self.max_audio_s * SAMPLE_RATE) * 2
+            if self._bytes > self._audio_bytes:  # TTS is queued: the audio waits behind it whole,
+                cap = round(self.max_backlog_s * SAMPLE_RATE) * 2  # (up to `max_backlog_s`)
+                self._backlog = min(max(self._backlog, self._bytes - bound), cap)
+            elif (excess := self._audio_bytes - bound - self._backlog) > 0:
+                self._take(excess)  # no TTS is queued, so this is the oldest audio
+                self.dropped_bytes += excess
         excess = self._bytes - round(self.max_s * SAMPLE_RATE) * 2
         if excess > 0:
             self._take(excess)
@@ -217,7 +239,7 @@ class Playout:
 
     def clear(self) -> None:
         self._chunks.clear()
-        self._head = self._bytes = self._audio_bytes = 0
+        self._head = self._bytes = self._audio_bytes = self._backlog = 0
         self._playing = False
         self._since = None
         self._held_since = None
@@ -253,25 +275,22 @@ class Playout:
                 self._chunks.popleft()
                 self._head = 0
         self._bytes -= len(out)
+        self._backlog = min(self._backlog, self._audio_bytes)  # shrinks as the queue drains
         return bytes(out), speech
 
-    def _drop_audio(self, n: int) -> None:
-        """Drop the oldest `n` bytes of non-speech audio, leaving TTS chunks whole."""
-        kept: deque[tuple[bytes, bool]] = deque()
-        for i, (chunk, is_speech) in enumerate(self._chunks):
-            if i == 0:
-                chunk = chunk[self._head :]
-            if n > 0 and not is_speech:
-                cut = min(n, len(chunk))
-                chunk = chunk[cut:]
-                n -= cut
-                self._bytes -= cut
-                self._audio_bytes -= cut
-                self.dropped_bytes += cut
-            if chunk:
-                kept.append((chunk, is_speech))
-        self._chunks = kept
-        self._head = 0
+    def _skip_quiet(self, pcm: bytes) -> bytes:
+        """`pcm` without the quiet frames that a backlog lets go (#206)."""
+        out = bytearray()
+        for i in range(0, len(pcm), FRAME_BYTES):
+            frame = pcm[i : i + FRAME_BYTES]
+            level = np.sqrt(np.mean(np.frombuffer(frame, "<i2").astype(np.float64) ** 2))
+            self._quiet_run = self._quiet_run + 1 if level < self._quiet else 0
+            if self._quiet_run > QUIET_KEEP and self._backlog >= len(frame):
+                self._backlog -= len(frame)
+                self.skipped_bytes += len(frame)
+            else:
+                out += frame
+        return bytes(out)
 
     def _noise(self, n_bytes: int) -> bytes:
         if self._comfort == 0.0:
