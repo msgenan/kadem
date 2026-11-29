@@ -6,7 +6,7 @@ Bu saatten sonra yeni ses yolu işi yok; anlaşılırlık sahne düzeni ve dür�
 
 ## Adımlar
 1. **06:40'a kadar · son kod (lider, yönetici):** #187 (#196), #189 (#193), #195 (#197) birleşti; #198 (#171 D sesi)
-   testçide 06:35. Bitti: hepsi sunucuya ve iki geçite kurulu, geçitler dd86437 ya da sonrası, iki geçitte
+   testçide 06:35. Bitti: hepsi sunucuya ve iki geçite kurulu, geçitler 0996655 ya da sonrası, iki geçitte
    `KADEM_MIMI_WIDE_K=16` (sahip kararı: sahnede k2 16).
 2. **06:40'a kadar · sahne düzeni (yönetici, docs PR, kod yok):** k3 penceresi (0,6 kbps adımı) 20 -> 35-40 sn;
    k3'te sırayla tek kişi, kısa cümle, cümle arası 3-4 sn; Kadem'siz/Kadem'li kıyas (#173) ana sahne olarak
@@ -20,8 +20,9 @@ Bu saatten sonra yeni ses yolu işi yok; anlaşılırlık sahne düzeni ve dür�
 5. **09:00 · özellik kapanışı:** yalnız hata düzeltilir.
 6. **09:00-11:00 · sunum kartı (Opus):** yedek video kurgusu (en çok 2 dk), README jüri sayfası (ne, mimari, çalıştırma,
    ölçüm tablosu), soru-cevap kartı (patent, KVKK, baz istasyonu/MEC-IMS, neden üç kademe). Deste düzeltmesi: k3 TONLAMA satırı
-   (`kadem-deck/sunum/index.html` ~122: "Hız, ses perdesi, enerji, vurgulu kelimeler") #198 sonrası yalnız hızı
-   taşıyor; ölçülen hâline indirilir. En çok 4 aktif kart.
+   (`kadem-deck/sunum/index.html` ~122: "Hız, ses perdesi, enerji, vurgulu kelimeler") yalnız hız sese uygulanıyor (perde ve enerji
+   hiç uygulanmadı, vurgu #198 ile çıktı); önerilen satır: "Tonlama: konuşma hızı karşıdaki
+   sese uygulanır; perde, enerji ve vurgulu kelimeler pakette taşınır (ekranda)". En çok 4 aktif kart.
 7. **11:00 · prova 2:** süreli tam sunum; sahip anlatır, Salih daraltma + panel; her risk için B planı (video,
    sahte telefonlu yedek demo, SMS).
 8. **12:30 kod dondurma, 13:45 sahne kontrolü (Mac sakin, kartlar kapalı), 14:00 sunum.**
