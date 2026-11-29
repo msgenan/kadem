@@ -132,8 +132,8 @@ KVKK, baz istasyonu entegrasyonu, gecikme ve sınırlar: [docs/qa.md](docs/qa.md
 
 ## Sunum
 
-IZUVERSE sunumu (16 slayt), tarayıcıda canlı deste:
-[docs/presentation/index.html](docs/presentation/index.html) (dosyayı yerelde açın; ok tuşlarıyla ilerler, `K`
+IZUVERSE sunumu (16 slayt), tarayıcıda canlı deste: **<https://msgenan.github.io/kadem/presentation/>**
+ya da repoda [docs/presentation/index.html](docs/presentation/index.html) (yerelde açın; ok tuşlarıyla ilerler, `K`
 konuşmacı görünümü, `?static` tüm slaytlar). PDF sürümü: [docs/presentation/sunum.pdf](docs/presentation/sunum.pdf).
 Font ve görsel kaynakları:
 [docs/presentation/THIRD_PARTY.md](docs/presentation/THIRD_PARTY.md).
@@ -142,3 +142,9 @@ Font ve görsel kaynakları:
 
 `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest`; CI aynısını koşar.
 Ajanlarla çalışma kuralları: [AGENTS.md](AGENTS.md). Kararlar ve gerekçeleri: `.ai/decisions.md`.
+
+## Lisans
+
+Kod [MIT](LICENSE) lisanslıdır. Kullanılan modellerin ve seslerin (Opus, Mimi, Whisper, Piper ve Piper sesleri) kendi
+lisansları vardır ve bu repoya dahil değildir; kullanmadan önce her birinin lisansına bakın. Sunumun yazı tipi ve görsel
+kaynakları: [docs/presentation/THIRD_PARTY.md](docs/presentation/THIRD_PARTY.md).
