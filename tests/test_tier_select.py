@@ -930,6 +930,29 @@ def test_tier2_floor_widens_after_its_hold_even_while_tier1_is_refused() -> None
     assert sel.wide_hold_ms == 4 * CFG.wide_hold_ms
 
 
+@pytest.mark.parametrize(
+    "queued",
+    [{"held_kbps": 1.5}, {"tail_lost": CFG.tail_lost_bad}, {"delay_ms": CFG.delay_bad_ms}],
+)
+def test_tier2_wide_still_narrows_on_a_queue_jitter_cannot_fake(queued: dict[str, Any]) -> None:
+    """#187 review: a jitter-sized spread no longer narrows 16 codebooks, but held acks under the
+    wide rate, a lossy tail or a long median delay still do, without the 450 ms spread."""
+    sel = TierSelector(3, now_ms=0, mimi_wide_kbps=K16)
+    assert sel.decide(SILENT, CFG.up_hold_ms) == 2
+    sel.accepted(2, CFG.up_hold_ms)
+    t = CFG.up_hold_ms
+    for k in range(1, 4):  # tier 1 refused, as in the test above
+        assert sel.decide(GOOD, t + k * CFG.up_hold_ms) == 1
+        assert sel.busy(1, t + k * CFG.up_hold_ms) is None
+    t += CFG.wide_hold_ms
+    assert sel.decide(GOOD, t) is None and sel.wide
+    sel.rate_applied(t)
+    jitter = at_rate(2.0, carry=None, recent_ms=240, low_ms=100)
+    assert sel.decide(jitter, t + 250) is None and sel.wide
+    assert sel.decide(dataclasses.replace(jitter, **queued), t + 500) in (None, 3)
+    assert not sel.wide or sel.tier == 3
+
+
 def test_the_tier2_floor_drains_a_failed_widening_before_carry_has_its_deliveries() -> None:
     sel = TierSelector(2, now_ms=0, mimi_wide_kbps=K16)
     t = CFG.wide_hold_ms
