@@ -72,26 +72,21 @@ kopmadı, relay'de düşen kare 0 (ilk turda 7 510 karenin 0'ı). Kaynak: `.ai/p
 | Ulaşan | 4 / 40 | 40 / 40 |
 | Meşgul duyan deneme | 216 | 0 |
 
-**Kademe başına bayt ve kelime hata oranı** (sentetik ses, 2 Piper sesi x 20 cümle, telefon bandı). Kaynak:
-`docs/demo.md` Sahne 3, #102.
+**Kademe başına bayt ve kelime hata oranı** (gerçek sesler, telefon bandı). Kaynak: #17, gerçek sesler, telefon
+bandı (Salih'in 29 Kas 08:50 koşusu, `python -m kadem.eval --telephone --voices sahip,salih`). İki insan sesi, 11 + 12
+cümle; telefon bandı = 8 kHz kayıt ve G.711 mu-law. WER Whisper large-v3-turbo ile, sayılar ve noktalama
+normalleştirilmiş. Gecikme: Kadem'in A → B yönünde Asterisk'ten Asterisk'e eklediği tek yön gecikme, prova 1 (#190).
 
-| Kademe | Bayt / 10 sn | kbps | WER |
-|---|---|---|---|
-| kaynak: G.711 8 kHz | 80 000 | 64,00 | %8,5 |
-| 1 Opus 6 kbps | 7 765 | 6,21 | %14,6 |
-| 2 Mimi 8 codebook | 1 452 | 1,16 | %22,8 |
-| 3 Anlam paketi | 138 | 0,11 | %8,5 |
-
-**Gerçek seslerle tablo (yer tutucu).** İnsan kayıtlarıyla, kademe 2 için 8 ve 16 codebook ayrı satır:
-#17 (`uv run python -m kadem.eval --telephone`), ağızdan kulağa gecikme #190. "YER TUTUCU" yazan hücreler
-henüz ölçülmedi; sahnede söylenmez, sayılar gelince buraya yazılır.
-
-| Kademe | Bayt / 10 sn | WER | Ne anlaşıldı | Konuşma sonundan karşıda (sn) |
+| Kademe | Bayt / 10 sn | kbps | WER | Gecikme |
 |---|---|---|---|---|
-| 1 Opus 16 / 6 kbps | YER TUTUCU (#17) | YER TUTUCU (#17) | YER TUTUCU (#17) | ses akışı; ağızdan kulağa YER TUTUCU (#190) |
-| 2 Mimi 8 codebook | YER TUTUCU (#17) | YER TUTUCU (#17) | YER TUTUCU (#17) | ses akışı; ağızdan kulağa YER TUTUCU (#190) |
-| 2 Mimi 16 codebook | YER TUTUCU (#17) | YER TUTUCU (#17) | YER TUTUCU (#17) | ses akışı; ağızdan kulağa YER TUTUCU (#190) |
-| 3 Anlam paketi | YER TUTUCU (#17) | YER TUTUCU (#17) | YER TUTUCU (#17) | 3,34 (medyan, sırayla konuşma, tek makine; #130 Ölçüm 2) |
+| kaynak: G.711 8 kHz | 80 000 | 64,00 | %13,8 | 0 (doğrudan köprü) |
+| 1 Opus 6 kbps | 7 768 | 6,21 | %25,8 | ~420 ms tek yön (prova 1, #190) |
+| 2 Mimi 8 codebook | 1 442 | 1,15 | %46,3 | ses akışı; ölçülmedi |
+| 2 Mimi 16 codebook | 2 852 | 2,28 | %25,8 | ses akışı; ölçülmedi |
+| 3 Anlam paketi | 149 | 0,12 | %13,8 | konuşma sonundan karşıda 3,34 sn (medyan, sırayla konuşma, tek makine; #130 Ölçüm 2) |
+
+Kademe 1 Opus 16 kbps bu tabloda ölçülmedi. Kademe 3'ün WER'i kaynağa eşittir, çünkü paket metnin kendisini taşır.
+Kademe 2'de 16 codebook, 8'in iki katı bayta (Opus'un ~%40'ı) Opus 6 kbps ile aynı WER'i verir; varsayılan 16'dır (#204).
 
 ## Çalıştırma
 
