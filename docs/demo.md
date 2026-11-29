@@ -93,12 +93,12 @@ telefonlar kapatılır ve Sahne 1 aynı iki telefonla `call.sh pair` üzerinden 
 Ekranda ölçüm paneli. Telefonlar konuşurken Mac'in 3. penceresinde sahne çizelgesi (k3 penceresi 40 sn):
 
 ```sh
-uv run python scripts/stage_link.py --steps 20:64:0:20,20:10:0:20,20:4:0:20,40:0.6:0:20,20:4:0:20,40:64:0:20
+uv run python scripts/stage_link.py --steps 20:64:0:20,20:10:0:20,20:4:0:20,40:0.6:0:20,20:4:0:20,60:64:0:20
 ```
 
 Çizelge iki linki (`a-b,b-a`) birlikte sürer: 64 → 10 → 4 → 0,6 → 4 → 64 kbps, her adımda kayıp %0 ve gecikme
-20 ms. Adımlar 20 sn; yalnız 0,6 kbps adımı (kademe 3) 40 sn ve son 64 kbps adımı 40 sn (kademe 1'e dönüş görünsün
-diye). Öntanımlı çizelge (argümansız) aynı sırayı 0,6 adımı 20 sn ile koşar; sahnede yukarıdaki tam komut
+20 ms. Adımlar 20 sn; yalnız 0,6 kbps adımı (kademe 3) 40 sn ve son 64 kbps adımı 60 sn (kademe 1'e dönüş ve Opus
+genişlemesi görünsün diye). Öntanımlı çizelge (argümansız) aynı sırayı 0,6 adımı 20 sn ile koşar; sahnede yukarıdaki tam komut
 kullanılır. Bir adımı erken bitirmek için Enter; `--manual` ile her adım Enter'a basılana kadar sürer. Adımları
 önceden görmek için aynı komuta `--dry-run` ekleyin (hiçbir şey göndermez). Kendi çizelgeniz için
 `--steps saniye:kbps[:kayıp[:gecikme_ms]],...` ya da `--schedule dosya.json`; kayıp ve gecikmeyi her adımda yazın,
@@ -111,7 +111,7 @@ yazılmayan alan relay'de önceki değerinde kalır.
 | 3 | 4 kbps | Birkaç saniye kayıp ve kuyruk, sonra kademe 2 (Mimi, 16 codebook) |
 | 4 | 0,6 kbps, 40 sn | Kademe 3: ses gitmez, her konuşma bir yazı paketi olur, karşı geçit Piper ile okur |
 | 5 | 4 kbps | Sessizlikte yukarı deneme, kabul edilince kademe 2 |
-| 6 | 64 kbps, 40 sn | Kademe 1'e döner, gecikme ~86 ms; Opus 16 kbps'e genişler |
+| 6 | 64 kbps, 60 sn | Kademe 1'e döner, gecikme ~86 ms; Opus 16 kbps'e genişler |
 
 **Kademe 3'te konuşma düzeni (4. adım).** Sırayla tek kişi konuşur; kısa cümle; karşıda okunan cümle bitmeden
 konuşmayın (okuma cümle sonundan ~1,5-2 sn sonra başlar, 2-5 sn sürer; #201). k3'te ve k3'ten k2'ye dönüşte
@@ -121,6 +121,9 @@ bekler, dönüşte k2 sesinin önüne geçer ve onu birkaç saniye geciktirir (#
 Cümle konuşma bitince yazıya çevrilir ve karşıda okunur (sakin sırada konuşma sonundan karşıda sese ~3,3 sn).
 İki kişi aynı anda konuşursa cümleler birikir ve gecikme ~10 sn'ye çıkar; sahnede bu durum oluşmamalı. Kademe 2'de
 başlayıp 0,6 kbps'e taşan cümle seslendirilmez: 0,6 adımına geçerken yeni cümleye başlamayın.
+
+**Operatör notu (6. adım).** Kademe 1'e dönünce cümle aralarında 2-3 sn susun: genişleme (6 kbps'ten üst hıza
+çıkış) yalnız sessizlikte denenir, ~30 sn sürer.
 
 **Operatör notu.** 3. adımda (4 kbps, iniş) iki geçidin günlüğünde de `<çağrı>: tier 2 at 16 codebooks` satırı
 görünmeli (`a-b` Mac'te, `b-a` Windows'ta). Görünmüyorsa o geçit 8 codebook'ta kalmıştır: `KADEM_MIMI_WIDE_K=16`
