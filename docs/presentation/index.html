@@ -12,7 +12,7 @@
 <body>
 <!-- Akış: akış taslağı (repo dışı) (sahip onayı 29 Kas). Ana bölüm 16 slayt, 570 sn.
      Kısaltma sırası (süre sınırı gelirse, notlarda da yazılı):
-       1) 4 Opus ve Mimi atlanır, 3'te tek cümle "Opus bir ses kodeki, Claude değil" (-25 sn)
+       1) 4 Opus ve Mimi atlanır, 3'te tek cümle "Opus bir ses kodeki" (-25 sn)
        2) 9 Sahne 2 canlı yük üretici yerine yalnız sayaç (-20 sn)
        3) 12 Gerçek şebekede atlanır, 7'de tek cümle MEC/IMS (-35 sn)
      Koşullu satırlar [data-if]: values.js DECK_FLAGS (seal = #142, mimi16 = #174). -->
@@ -52,7 +52,7 @@
     <div class="rib-seg s3 hi" data-motion="rise" data-delay="2.1"><p class="rl" data-raw>KADEME 3<small>anlam: yazı ve tonlama</small></p><p class="rv"><span data-num="kbps.t3"></span><small> kbps</small></p></div>
     <p class="note-line low" data-step="1">Geçit hattı sürekli ölçer: <b>hat daralınca kademe iner, açılınca geri çıkar.</b> İnsan karışmaz.</p>
     <p class="src" data-raw>#17, gerçek sesler, telefon bandı (8 kHz, G.711). Kademe 1 taban hızında, kademe 2 8 katmanda.</p>
-    <aside class="notes">Bugünkü telefon sesi <span data-num="kbps.g711"></span> kilobit. Kadem'in ilk kademesi Opus: taban altı kilobit, hat izin verdikçe on altı. İkincisi yapay zekâ kodeki Mimi, bir kilobit. Üçüncüsünde ses hiç gitmiyor, <b>yalnız anlam gidiyor: saniyede yüz bit.</b> Geçit hattı ölçüp kendisi iniyor ve geri çıkıyor. [KISALTMA 1: 4. slayt atlanırsa burada ekle: "Opus bir ses kodeki, Claude Opus değil."]</aside>
+    <aside class="notes">Bugünkü telefon sesi <span data-num="kbps.g711"></span> kilobit. Kadem'in ilk kademesi Opus: taban altı kilobit, hat izin verdikçe on altı. İkincisi yapay zekâ kodeki Mimi, bir kilobit. Üçüncüsünde ses hiç gitmiyor, <b>yalnız anlam gidiyor: saniyede yüz bit.</b> Geçit hattı ölçüp kendisi iniyor ve geri çıkıyor. [KISALTMA 1: 4. slayt atlanırsa burada ekle: "Opus bir ses kodeki."]</aside>
   </section>
 
   <!-- 4 Opus ve Mimi -->
@@ -61,7 +61,7 @@
     <h2 class="h-title t2" data-motion="line-rise">Opus bir ses kodeki, Mimi yapay zekâ kodeki: <span class="pen">ikisi de konuşmayı sıkıştırır</span></h2>
     <div class="codecs" data-motion="stagger" data-gap=".25" data-delay=".7">
       <div class="codec">
-        <p class="ck" data-raw>KADEME 1 / SES KODEKİ<span class="u-tag">CLAUDE OPUS DEĞİL</span></p>
+        <p class="ck" data-raw>KADEME 1 / SES KODEKİ</p>
         <p class="cn">Opus</p>
         <p class="cv">Açık ve standart ses kodeki (IETF); internet aramalarında yaygın. Sesin dalga biçimini sıkıştırır.</p>
         <p class="cr"><span data-num="kbps.t1"></span> kbps taban, hat izin verdikçe <span data-num="kbps.t1.genis"></span> kbps</p>
@@ -74,7 +74,7 @@
       </div>
     </div>
     <p class="note-line low" data-step="1">Daha az bayt, daha çok bozulma: <b>bu yüzden en alt kademede ses değil, anlam gidiyor.</b></p>
-    <aside class="notes">Bir not: <b>Opus burada bir ses kodeki, Claude Opus değil.</b> İnternet aramalarında kullanılan açık bir standart. Mimi ise bir yapay zekâ kodeki: sesi küçük kodlara çeviriyor, karşı taraf sesi bu kodlardan yeniden üretiyor. Daha az bayt, ama daha çok bozulma. [KISALTMA 1: süre kısaysa bu slayt atlanır, -25 sn.]</aside>
+    <aside class="notes">Opus internet aramalarında kullanılan açık bir standart. Mimi ise bir yapay zekâ kodeki: sesi küçük kodlara çeviriyor, karşı taraf sesi bu kodlardan yeniden üretiyor. Daha az bayt, ama daha çok bozulma. [KISALTMA 1: süre kısaysa bu slayt atlanır, -25 sn.]</aside>
   </section>
 
   <!-- 5 Uygulamasız -->
