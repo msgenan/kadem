@@ -34,6 +34,13 @@ edge does for a browser caller, with the phone leg as the microphone and no push
   narrowing starts at the next frame, also inside speech, with no seam; a widening waits for the
   next pause between utterances. Back up from tier 2 the call lands on the floor. Kadem off, or
   `opus_wide_bps` 6000, stays at 6 kbps with one encoder.
+- **Tier-2 codebooks** (contract 8.4, #174): tier 2 sends 8 Mimi codebooks (the floor admission
+  reserves) unless `mimi_wide_k` turns on its wide step (off by default): then, with Kadem on, 16
+  while the link carries them and 8 otherwise. It is one Mimi stream that computes 16; only how
+  many go in a payload changes, so a narrowing takes effect at the next payload, also inside
+  speech, and the far decoder reads the count from the payload's length. A widening waits for a
+  pause between utterances. A step down from tier 1 starts at 16 when tier 1's last measurement
+  shows the link carrying it, else at 8; a climb from tier 3 starts at 8.
 - **Mimi**: the tier-2 encoder takes its own model from the gateway's `MimiPool` and gives it back
   when the leg goes up to tier 1 or ends. Through tier 3 it keeps the model, so a return to tier 2
   goes on with the stream the far decoder is in (the far side resets its decoder only after tier-1
@@ -61,13 +68,20 @@ import logging
 import time
 from collections import deque
 from collections.abc import AsyncIterable, Awaitable, Callable
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import numpy as np
 
 from kadem.codecs import anlam
 from kadem.codecs.anlam import Location
 from kadem.codecs.audio import SAMPLE_RATE, frame_db, to_int16
+from kadem.codecs.bitpack import (
+    FRAME_MS,
+    FRAMES_PER_PAYLOAD,
+    NUM_CODEBOOKS,
+    WIDE_CODEBOOKS,
+    payload_size,
+)
 from kadem.codecs.neural import PAYLOAD_BYTES_PCM
 from kadem.codecs.opus import (
     BITRATE,
@@ -84,7 +98,7 @@ from kadem.edge.measure import LinkMeter
 from kadem.edge.tier_select import BOTTOM, SelectConfig, TierSelector, verdict
 from kadem.gateway import frames
 from kadem.gateway.mimi_pool import MimiPool
-from kadem.gateway.seal import LegSeal
+from kadem.gateway.seal import TAG_BYTES, LegSeal
 from kadem.gateway.segmenter import ONSET_S, EchoGate, Segmenter
 from kadem.gateway.segmenter import Utterance as Speech
 
@@ -113,7 +127,11 @@ class AudioEncoder(Protocol):
     def encode_frames(self, pcm: bytes) -> list[bytes]: ...
 
 
-def _mimi_encoder(model: Any) -> AudioEncoder:
+class MimiStream(AudioEncoder, Protocol):
+    codebooks: int  # codes per Mimi frame in the next payloads
+
+
+def _mimi_encoder(model: Any) -> MimiStream:
     from kadem.codecs.neural import MimiEncoder
 
     return MimiEncoder(model=model)
@@ -166,13 +184,14 @@ class SenderLeg:
         dial: str | None = None,
         text: TextChannel | None = None,
         mimi: MimiPool | None = None,
-        mimi_encoder: Callable[[Any], AudioEncoder] = _mimi_encoder,
+        mimi_encoder: Callable[[Any], MimiStream] = _mimi_encoder,
         gate: EchoGate | None = None,
         select: SelectConfig | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         send_bytes: SendBytes | None = None,
         seal_key: bytes | None = None,
         opus_wide_bps: int = WIDE_BITRATE,  # BITRATE: no wide step, one encoder
+        mimi_wide_k: int = NUM_CODEBOOKS,  # tier 2's wide step; 8 (default) keeps it off (#174)
     ) -> None:
         self._send = send
         self._send_bytes = send_bytes
@@ -191,6 +210,10 @@ class SenderLeg:
         self._monotonic = monotonic
         # Tier 1's wide rate above the 6 kbps floor (contract 8.4); Kadem off keeps the floor.
         self._wide_bps = opus_wide_bps if kadem and opus_wide_bps > BITRATE else None
+        # Tier 2's wide codebook count above the 8 floor; the pool's models compute that many.
+        if not NUM_CODEBOOKS <= mimi_wide_k <= WIDE_CODEBOOKS:
+            raise ValueError(f"mimi_wide_k must be {NUM_CODEBOOKS}..{WIDE_CODEBOOKS}")
+        self._wide_k = mimi_wide_k if kadem and mimi_wide_k > NUM_CODEBOOKS else None
 
         self.state = "idle"  # idle -> calling -> connected -> ended | busy | error
         self.reason: str | None = None
@@ -266,6 +289,7 @@ class SenderLeg:
             if self._send_bytes and isinstance(leg, int) and not isinstance(leg, bool):
                 self._leg = leg
             self._selector = self._new_selector(self.tier, now)
+            self._retune(entering=True)  # a dial redone in tier 2: its floor
         elif kind == "call_busy" and self.state == "calling":
             await self._busy(msg)
         elif kind == "tier_accepted" and self.state == "connected":
@@ -296,16 +320,39 @@ class SenderLeg:
     # --- tiers -----------------------------------------------------------------------------
 
     def _new_selector(self, tier: int, now_ms: int) -> TierSelector:
-        return TierSelector(tier, now_ms, self._select, wide_step=self._wide_bps is not None)
+        return TierSelector(
+            tier,
+            now_ms,
+            self._select,
+            wide_step=self._wide_bps is not None,
+            mimi_wide_kbps=self._wide_k_kbps(),
+        )
 
-    def _retune(self) -> None:
-        """Apply the selector's tier-1 rate; call it under the audio lock.
+    def _wide_k_kbps(self) -> float | None:
+        """Tier 2's wide step on the wire (payload bytes, the seal's tag included)."""
+        if self._wide_k is None:
+            return None
+        nbytes = payload_size(FRAMES_PER_PAYLOAD, self._wide_k)
+        nbytes += TAG_BYTES if self._seal is not None else 0
+        return nbytes * 8 / (FRAMES_PER_PAYLOAD * FRAME_MS)
+
+    def _tier2_k(self) -> int:
+        """The codebook count the selector wants now: wide while the link is, else the floor."""
+        return self._wide_k if self._wide_k and self._selector.wide else NUM_CODEBOOKS
+
+    def _retune(self, *, entering: bool = False) -> None:
+        """Apply the selector's tier-1 rate or tier-2 codebooks; call it under the audio lock.
 
         Both rates' encoders are warm on the same audio (`TwoRateOpus`), so a narrowing starts at
         the next frame, also inside speech: a widening that queues fills the relay fast, and the
         floor stream goes on without a seam (#170). A widening waits for a pause between
         utterances; tier 1 sends all the time (#176), so it does not wait for an empty frame.
+        Tier 2 does the same with its codebooks (one Mimi stream computes 16, #174) at a pause
+        with nothing pending; a tier just `entering` starts at its step at once.
         """
+        if self.tier == 2:
+            self._retune_k(entering)
+            return
         encoder = self._encoders.get(1)
         if self.tier != 1 or not isinstance(encoder, TwoRateOpus):
             return
@@ -315,6 +362,20 @@ class SenderLeg:
                 return
             encoder.wide = wide
             log.info("%s: tier 1 at %d kbps", self.call_id, encoder.bitrate // 1000)
+        self._selector.rate_applied(rc.epoch_ms())
+
+    def _retune_k(self, entering: bool) -> None:
+        encoder = self._encoders.get(2)
+        if encoder is None or self._wide_k is None:
+            return
+        stream = cast(MimiStream, encoder)  # tier 2's encoder is always a Mimi stream
+        k = self._tier2_k()
+        if stream.codebooks != k:
+            pause = not self._segmenter.speaking and self._pending_pcm <= 0
+            if k > stream.codebooks and not (entering or pause):
+                return
+            stream.codebooks = k
+            log.info("%s: tier 2 at %d codebooks", self.call_id, k)
         self._selector.rate_applied(rc.epoch_ms())
 
     async def _ensure_encoder(self, tier: int) -> bool:
@@ -338,7 +399,9 @@ class SenderLeg:
                 self.codec_ready["2"] = False
                 return False
             try:
-                self._encoders[2] = self._mimi_encoder(model)
+                stream = self._mimi_encoder(model)
+                stream.codebooks = NUM_CODEBOOKS  # the selector picks the step once granted
+                self._encoders[2] = stream
             except BaseException:
                 self._mimi.release(model)
                 raise
@@ -391,7 +454,9 @@ class SenderLeg:
                 if heard is not None:
                     self._transcribe(heard, self._audio_tier)
                 self._covered = False  # the rest leaves no audio
-        self._selector.accepted(tier, rc.epoch_ms())
+            self._selector.accepted(tier, rc.epoch_ms())
+            if tier == 2:
+                self._retune(entering=True)  # into tier 2 at the step the selector chose
 
     async def _tick_loop(self) -> None:
         while not self.done.is_set():
@@ -410,9 +475,10 @@ class SenderLeg:
         sample = self._meter.sample(now, sel.changed_ms, sel.window_ms)
         if self.kadem:
             await self._ask_tier(sel.decide(sample, now))
-        if self.tier == 1 and self._wide_bps is not None:
+        stepped = self._wide_bps if self.tier == 1 else self._wide_k if self.tier == 2 else None
+        if stepped is not None:
             async with self._audio_lock:
-                self._retune()  # a rate step decided in a pause starts now
+                self._retune()  # a step decided now, or in a pause, starts now
         self._verdict = verdict(sample, sel.cfg)
 
     # --- audio and text --------------------------------------------------------------------
@@ -618,6 +684,13 @@ class SenderLeg:
             return None
         return encoder.bitrate / 1000
 
+    def _mimi_k(self) -> int | None:
+        """Tier 2's current codebook count (16 or 8), None outside tier 2."""
+        encoder = self._encoders.get(2)
+        if self.tier != 2 or encoder is None:
+            return None
+        return cast(MimiStream, encoder).codebooks
+
     def metrics(self) -> dict[str, Any]:
         s = self._sample
         return {
@@ -628,6 +701,7 @@ class SenderLeg:
             "state": self.state,
             "tier": self.tier,
             "opus_kbps": self._opus_kbps(),
+            "mimi_k": self._mimi_k(),
             "auto": self.kadem,
             "kadem": self.kadem,
             "verdict": self._verdict,

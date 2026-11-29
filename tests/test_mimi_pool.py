@@ -7,6 +7,7 @@ import threading
 
 import pytest
 
+from kadem.gateway import mimi_pool
 from kadem.gateway.mimi_pool import MimiPool
 
 
@@ -184,3 +185,20 @@ def test_threads_never_share_a_model() -> None:
     assert len(models) == 3
     assert len({id(m) for m in models}) == 3
     assert len(loader.loaded) == 3
+
+
+@pytest.mark.parametrize("codebooks", [None, 16])
+def test_the_default_loader_computes_8_codebooks_unless_told(
+    monkeypatch: pytest.MonkeyPatch, codebooks: int | None
+) -> None:
+    # Tier 2's wide step is off by default (#174): the models compute the 8 codes main did.
+    asked: list[int] = []
+
+    def load(n: int = 8) -> FakeMimi:
+        asked.append(n)
+        return FakeMimi()
+
+    monkeypatch.setattr(mimi_pool, "_load_mimi", load)
+    pool = MimiPool(1) if codebooks is None else MimiPool(1, codebooks=codebooks)
+    assert pool.acquire() is not None
+    assert asked == [codebooks or 8]

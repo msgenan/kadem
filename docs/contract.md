@@ -47,11 +47,16 @@ PBX can start an outbound one. None of these addresses, numbers or passwords go 
 | Tier | Name | Codec | Target rate | Payload of one `frame` |
 |---|---|---|---|---|
 | 1 | Normal ses | Opus, 24 kHz mono, narrowband (0-4 kHz), 16 kbps while the link is wide (gateway, 8.4) / 6 kbps floor, 20 ms packets | 6 kbps (floor) | 3 Opus packets (60 ms), each prefixed by its length (u8) |
-| 2 | Yapay zekâ codec'i | Mimi, 8 codebooks × 11 bit per 80 ms | 1.1 kbps | `u8 n_frames` + bit-packed codes of `n_frames` Mimi frames (default 4 = 320 ms) |
+| 2 | Yapay zekâ codec'i | Mimi, 8 codebooks × 11 bit per 80 ms (16 optional in the gateway, off by default, 8.4) | 1.1 kbps (floor; 16 codebooks 2.2 kbps) | `u8 n_frames` + bit-packed codes of `n_frames` Mimi frames (default 4 = 320 ms), K codebooks each |
 | 3 | Anlam modu | No audio: text + prosody + key fields only (section 5) | ~0.1-0.15 kbps | One `AnlamPacket` |
 
 Tier-2 bit packing (`kadem.codecs.bitpack`): codes are written MSB first, frame by frame, and within a frame
-codebook by codebook (8 × 11 bit, 4 frames = 45 bytes with the header). `n_frames` 0 is invalid.
+codebook by codebook (8 × 11 bit, 4 frames = 45 bytes with the header; 16 × 11 bit, 89 bytes). `n_frames` 0 is
+invalid. The codebook count K (8 to 32) is not signalled: the receiver reads it from the payload length,
+`K = (len - 1) * 8 // (n_frames * 11)`, and a length that fits no K is invalid (#174). Each K has its own
+lengths, so payloads of different K may follow each other in one stream, and a receiver that reads K this way
+plays a sender of any K. Tier 2's **floor** is 8 codebooks, what admission reserves (4.2); the edge and the load
+generator always send it.
 
 Tier 1's **floor** is 6 kbps, what admission reserves (4.2). The gateway sends tier 1 at a **wide** rate,
 16 kbps by default (8.4, #170), while the link carries it, and at the floor otherwise. Opus is locked to
@@ -117,7 +122,8 @@ and receive `frame` messages as binary WebSocket messages. Every other message s
 
 **Admission.** Tier 1 reserves 6 kbps (its floor rate, section 3, also while a gateway sends it at its wide
 rate, 16 kbps by default: the extra is unreserved, and the sender's measurement steps back to the floor when the link cannot carry
-it), tier 2 reserves 1.1 kbps of the link. A call or tier change is accepted only
+it), tier 2 reserves 1.1 kbps of the link (its 8-codebook floor, also while a gateway sends 16, 8.4). A call
+or tier change is accepted only
 if the sum of reservations stays ≤ 90 % of `link_kbps`; otherwise `busy`. Tier 3 reserves nothing: its packets are
 queued best-effort like SMS. With `kadem:false` a caller only ever asks for tier 1 (today's behaviour).
 When `link_kbps` is lowered under existing reservations, calls stay up but frames queue and drop — that is
@@ -441,6 +447,30 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   not fill the relay's queue while it waits for a pause (owner decision A, #170). A **widening** still takes
   effect only between two utterances (VAD silence; tier 1 keeps sending there, #176). The measurement starts over when the new rate starts. Kadem
   off stays at the floor with one encoder. The gateway's `tx` metrics (4.5) add `opus_kbps` (the current tier-1 rate, `null` outside tier 1).
+- **Tier-2 codebooks** (#174, owner decision; default 8, 16 optional): by default the sending gateway sends tier
+  2 at 8 Mimi codebooks (1.1 kbps) only, and tier selection is as without this step. `--mimi-wide-k 16` or
+  `KADEM_MIMI_WIDE_K=16` turns the step on: with Kadem on, tier 2 then goes at 16 Mimi codebooks (2.2 kbps; 2.6
+  sealed) while the link carries them and at the 8-codebook floor (1.1 kbps) otherwise; messages and fields are
+  the same either way. With the step on, the following holds. The gateway's Mimi models compute 16
+  codebooks; the first 8 of them are the 8-codebook codes, so a step is only how many go in a payload: a
+  **narrowing takes effect at the next payload, also inside speech**, and a widening at the next pause between
+  utterances. The ladder in tier 2 is the tier-1 one (8.4 above): a bad measurement at 16 narrows to 8, only
+  the next one asks for tier 3; a sharp drop (a queue under which the link delivers less than 55 % of the
+  16-codebook rate, by `carry` or by the delivery rate of the newest 2-4 deliveries, or, before any delivery
+  shows the queue, by the acks it holds back: the oldest frame in flight and the frames acked ahead of it, over
+  its age less the call's fastest ack) asks for tier 3 at once; the floor widens after its own hold (20 s, ×4
+  after each failed widening, reset by one that held; a refused up-step to tier 1 does not reset it), and a
+  widening still on probation goes back to 8 as soon as a queue starts under it and the link delivers less than
+  95 % of the 16-codebook rate, or two 16-codebook payloads that queued behind each other show the link under
+  that rate. While the floor drains the queue a narrowing left it does not step down for 6 s at most, and only
+  while nothing is lost. A step down from tier 1 starts at 16 only if tier 1's last measurement showed the link
+  delivering at least 1.15 times the 16-codebook rate, measured on the newest 2-4 deliveries that each queued
+  behind the one before (right after a sharp drop, deliveries still spaced by the send rate from before it
+  would overstate the link), else at 8; a climb from tier 3 and a dial redone in tier 2 start at 8. A queue is measured from the
+  lowest delay of the frames since the last step, so a big frame's own time on a narrow link (89 bytes take
+  240 ms at 3 kbps) is not one. Steps send no relay message, and the step down to tier 3 is measured at the
+  floor like any other. The gateway's `tx` metrics add `mimi_k` (the current codebook count, `null` outside
+  tier 2).
 - **Text side channel** (section 3): with Kadem on, the sending gateway transcribes its phone leg (8 kHz,
   resampled to 16 kHz) and sends one `utterance` AnlamPacket per VAD-cut utterance in every tier, alongside the
   audio. The same VAD cuts both. Tier 3 sends no audio frames, only the utterance packets.

@@ -18,23 +18,32 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from kadem.codecs.bitpack import NUM_CODEBOOKS
+
 DEFAULT_STREAMS = 2  # one encoder + one decoder: a single call on the team server
 
 
-def _load_mimi() -> Any:
+def _load_mimi(codebooks: int = NUM_CODEBOOKS) -> Any:
+    """A model computing `codebooks` codes per frame: 8, or 16 for tier 2's wide step (#174)."""
     from kadem.codecs.neural import load_mimi
 
-    return load_mimi()
+    return load_mimi(num_codebooks=codebooks)
 
 
 class MimiPool:
     """Hands out at most `size` Mimi models, each to one stream at a time."""
 
-    def __init__(self, size: int = DEFAULT_STREAMS, load: Callable[[], Any] = _load_mimi) -> None:
+    def __init__(
+        self,
+        size: int = DEFAULT_STREAMS,
+        load: Callable[[], Any] | None = None,
+        *,
+        codebooks: int = NUM_CODEBOOKS,
+    ) -> None:
         if size < 1:
             raise ValueError(f"pool size must be at least 1, got {size}")
         self._size = size
-        self._load = load
+        self._load = load or (lambda: _load_mimi(codebooks))
         self._lock = threading.Lock()
         self._idle: list[Any] = []
         self._busy: list[Any] = []  # compared by identity, models need not be hashable

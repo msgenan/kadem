@@ -1,9 +1,12 @@
 # pyright: reportMissingImports=false
 """Tier 2 codec: Mimi neural codec, streaming (contract sections 2 and 3).
 
-Audio is PCM s16le, mono, 24 kHz. Mimi turns every 80 ms (1920 samples) into 8 codes of 11 bits.
-One contract frame payload is `FRAMES_PER_PAYLOAD` Mimi frames (320 ms) packed by
-`kadem.codecs.bitpack` (45 bytes, 1.125 kbps).
+Audio is PCM s16le, mono, 24 kHz. Mimi turns every 80 ms (1920 samples) into K codes of 11 bits,
+K the codebooks the model is loaded with (8 by default). One contract frame payload is
+`FRAMES_PER_PAYLOAD` Mimi frames (320 ms) packed by `kadem.codecs.bitpack`: 45 bytes (1.125
+kbps) with 8 codebooks, 89 bytes (2.225 kbps) with 16. The first codebooks of a larger K are the
+same codes (residual quantization), so an encoder can send fewer than it computes
+(`MimiEncoder.codebooks`), and a decoder decodes whatever K a payload carries (#174).
 
 Encoder and decoder each hold their own model in streaming mode, so they keep state across calls
 like `OpusEncoder`/`OpusDecoder`. `torch` and `moshi` are optional extras, imported only when a
@@ -81,8 +84,12 @@ def _eager() -> Iterator[None]:
                 _eager_cm = None
 
 
-def load_mimi(device: str | None = None) -> Any:
-    """Load Mimi from the Hugging Face cache (see `scripts/fetch_models.py`) in streaming mode."""
+def load_mimi(device: str | None = None, num_codebooks: int = NUM_CODEBOOKS) -> Any:
+    """Load Mimi from the Hugging Face cache (see `scripts/fetch_models.py`) in streaming mode.
+
+    `num_codebooks` is how many codes the model's encoder computes per frame; decoding takes any
+    count up to 32 whatever it is.
+    """
     import torch
     from huggingface_hub import hf_hub_download
     from moshi.models import loaders
@@ -92,7 +99,7 @@ def load_mimi(device: str | None = None) -> Any:
     model = loaders.get_mimi(
         hf_hub_download(MIMI_REPO, MIMI_WEIGHTS),
         device=device,
-        num_codebooks=NUM_CODEBOOKS,
+        num_codebooks=num_codebooks,
     )
     if int(model.frame_size) != FRAME_SAMPLES:
         raise RuntimeError(f"unexpected Mimi frame size {model.frame_size}")
@@ -117,16 +124,23 @@ def _disable_cuda_graphs() -> None:
 
 
 class MimiEncoder:
-    """Buffers PCM of any length and emits tier-2 payloads of `FRAMES_PER_PAYLOAD` Mimi frames."""
+    """Buffers PCM of any length and emits tier-2 payloads of `FRAMES_PER_PAYLOAD` Mimi frames.
 
-    def __init__(self, device: str | None = None, model: Any = None) -> None:
+    Each payload carries the first `codebooks` codes of every frame; the caller may change it at
+    any time (at most what the model computes), and it applies from the next payload on.
+    """
+
+    def __init__(
+        self, device: str | None = None, model: Any = None, codebooks: int = NUM_CODEBOOKS
+    ) -> None:
         self._model = model if model is not None else load_mimi(device)
         self._device = next(self._model.parameters()).device
         self._buf = bytearray()
         self._pending: list[list[int]] = []
+        self.codebooks = codebooks
 
     def encode(self, pcm: bytes) -> list[list[int]]:
-        """Feed PCM s16le mono 24 kHz; return 8 codes per Mimi frame completed by this call."""
+        """Feed PCM s16le mono 24 kHz; return the model's codes per Mimi frame completed now."""
         import torch
 
         self._buf += pcm
@@ -146,14 +160,19 @@ class MimiEncoder:
         """Like `encode`, but groups frames into contract payloads; leftovers wait for later."""
         self._pending.extend(self.encode(pcm))
         payloads: list[bytes] = []
+        k = self.codebooks
         while len(self._pending) >= FRAMES_PER_PAYLOAD:
-            payloads.append(pack_codes(self._pending[:FRAMES_PER_PAYLOAD]))
+            payloads.append(pack_codes([f[:k] for f in self._pending[:FRAMES_PER_PAYLOAD]], k))
             del self._pending[:FRAMES_PER_PAYLOAD]
         return payloads
 
 
 class MimiDecoder:
-    """Decodes one tier-2 payload to PCM s16le mono 24 kHz (1920 samples per Mimi frame)."""
+    """Decodes one tier-2 payload to PCM s16le mono 24 kHz (1920 samples per Mimi frame).
+
+    The payload's codebook count is read from its length, so payloads of different K can follow
+    each other in one stream.
+    """
 
     def __init__(self, device: str | None = None, model: Any = None) -> None:
         self._model = model if model is not None else load_mimi(device)
