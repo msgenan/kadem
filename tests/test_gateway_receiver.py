@@ -124,6 +124,25 @@ async def test_tier3_utterance_is_spoken_and_closes_the_echo_gate() -> None:
     await rx.close()
 
 
+async def test_tier3_speech_waits_until_the_near_side_stops_speaking() -> None:  # #201
+    phone, clock = FakePhone(b""), Clock()
+    gate, speaker = EchoGate(tail_s=0.3), FakeSpeaker(0.5)
+    rx = make(phone, clock, gate=gate, speaker=speaker)
+    gate.near_speaking = True  # this phone's caller is inside an utterance
+    await rx.handle(utterance(0, 3))
+    await rx.drain()
+    await play_out(rx, clock, 1.0)
+    assert gate.is_open(clock.t)  # the caller is not muted mid-sentence
+    assert not np.any(np.frombuffer(bytes(phone.played), "<i2"))
+    assert rx.playout.queued_s == pytest.approx(0.5)
+    gate.near_speaking = False  # the utterance ended: the far side's sentence is read now
+    await play_out(rx, clock, 0.1)
+    assert not gate.is_open(clock.t)
+    await play_out(rx, clock, 0.8)
+    assert np.count_nonzero(np.frombuffer(bytes(phone.played), "<i2")) == 4000
+    await rx.close()
+
+
 async def test_tier1_utterance_is_not_spoken() -> None:
     phone, clock = FakePhone(b""), Clock()
     speaker = FakeSpeaker()
