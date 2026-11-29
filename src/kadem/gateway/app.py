@@ -29,7 +29,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -218,19 +218,18 @@ class Gateway:
             with contextlib.suppress(Exception):
                 await self._client.close()
 
-    def _spawn(self, coro: Awaitable[Any], name: str) -> asyncio.Task[Any]:
-        async def guarded() -> None:
-            try:
-                await coro
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                log.exception("%s: %s failed", self.peer, name)
-
-        task = asyncio.create_task(guarded(), name=name)
+    def _spawn(self, coro: Coroutine[Any, Any, Any], name: str) -> asyncio.Task[Any]:
+        # The task runs `coro` itself (no wrapper), so one cancelled before its first step
+        # closes `coro` instead of leaving it never awaited (#189: ringback stopped at once).
+        task = asyncio.create_task(coro, name=name)
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(self._task_done)
         return task
+
+    def _task_done(self, task: asyncio.Task[Any]) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            log.error("%s: %s failed", self.peer, task.get_name(), exc_info=exc)
 
     # --- relay ---------------------------------------------------------------------------------
 
