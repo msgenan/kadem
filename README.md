@@ -134,7 +134,8 @@ KVKK, baz istasyonu entegrasyonu, gecikme ve sınırlar: [docs/qa.md](docs/qa.md
 
 IZUVERSE sunumu (16 slayt), tarayıcıda canlı deste:
 [docs/presentation/index.html](docs/presentation/index.html) (dosyayı yerelde açın; ok tuşlarıyla ilerler, `K`
-konuşmacı görünümü, `?static` tüm slaytlar). Font ve görsel kaynakları:
+konuşmacı görünümü, `?static` tüm slaytlar). PDF sürümü: [docs/presentation/sunum.pdf](docs/presentation/sunum.pdf).
+Font ve görsel kaynakları:
 [docs/presentation/THIRD_PARTY.md](docs/presentation/THIRD_PARTY.md).
 
 ## Geliştirme

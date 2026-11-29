@@ -18,3 +18,4 @@ repos:
       - id: trailing-whitespace
       - id: check-yaml
       - id: check-added-large-files
+        exclude: ^docs/presentation/sunum\.pdf$  # owner decision: the deck PDF (2.6 MB) stays in the repo
