@@ -1,4 +1,4 @@
-# Kadem devir notu (28 Kas 22:47, kart sıfırlaması öncesi son hâl)
+# Kadem devir notu (29 Kas 05:20, ikinci kart sıfırlaması; Süreç kalır)
 
 Yeni açılan her kart önce `.ai/cards/ortak.md`, sonra bu dosyayı okur. Ayrıntı gerekirse: `.ai/plan-gateway.md`,
 `docs/contract.md`, `docs/gateway.md`, `docs/server.md`, `.ai/research/gateway-*.md`, `.ai/progress.md` (günlük).
@@ -36,31 +36,34 @@ Sunucu zayıf (4 eski vCPU, 3,8 GB, GPU yok): modeller dizüstülerde. Üretim h
   hackathon sonunda silinir). Hiçbir değer repoya, issue'ya, mesaja, log'a girmez.
 - Santral paneli ortak: yalnız 201/202 bizim; şifreyle girişi sahip yapar.
 
-## Durum (22:47)
-- N1, N2 bitti. N3 (son 29 Kas 03:00): 24 işin 13'ü kapalı. Main d5a9d10 (`snapshot-gateway` etiketi).
-- **Sahne 1 gerçek telefonlarla çalışıyor.** 22:28 ilk görüşme; 22:39-22:42 tam tur: santral sahibi ve Salih'i aradı,
-  geçit A (Mac) + B (Salih'in Windows'u), iki yönde kademe 1-2-3-2-1, kopma yok, 0 düşen kare (7 510), relay içi
-  gecikme k1 ~85 ms, k2 ~200 ms, daralma anında 0,85-1,8 sn. İkili çerçeve: k1 hat üstü 31,5k -> 9,3k B/10 sn.
-- Sunucu: Asterisk 20.6, 201/202 kayıtlı, iptables yalnız santral, relay a168e53, `/etc/kadem/kadem.env` numaralar
-  dahil (hackathon sonu silinir). Mac'te geçit A ve tüneller kapalı (tura başlarken yeniden açılır; `docs/gateway.md`).
-- Açık PR'lar:
-  - #138 (#118 Mimi to_thread, dal `118-mimi-thread` 4337a25): testçi modelsiz onayladı, **main ile çakışıyor**,
-    main'e göre güncellenip birleşecek.
-  - #142 draft (#132 mühür + kısa anons, dal `132-app-seal` d58e59d): kalan gerçek model turu ve hat üstü bayt.
-  - #146 draft (#130 ölçüm betiği, dal `130-tier3-latency` e0c3489): Ölçüm 3 ve Whisper düzeltmesi yapılmadı.
-  - #124 (Salih, canlı panel): sahibin görünüm onayı bekliyor.
-- Duran worktree'ler (birleşmemiş, silme): `kadem-wt-118`, `kadem-wt-130`, `kadem-wt-132`. Açık geçici kart yok.
-- Yedek: eski uygulama demosu `snapshot-app-1800` etiketinde.
+## Durum (29 Kas 05:20)
+- N1, N2, N3 kapandı; açıklar N4 (09:00) altında. Main e863eda (#186).
+- Gece birleşenler: #166 #167 #168 #169 #173 #175 #178 #179 #180 #181 #182 #185 #186. Kapanan eski issue'lar:
+  #63 #57 #14 #11 #101 #137.
+- **Tur 2 (04:48-04:54), gerçek iki telefon:** kopma yok; relay içi k1 23-33 ms, k2 110 ms; inişte tepe 0,35 sn; relay
+  düşen kare 0. Kadem'siz kıyas araması ile k1 aynı (tavan santral/PSTN G.711). Sahip: pıt pıt yok, tekrar yok,
+  takılma yok; kalan: genel netlik, cızırtı, gecikme hissi. Mimi 16 codebook (tur 2b): Salih "robot duymadı".
+- Sunucu: relay main aeb5522 sonrası (#186 relay'i değiştirmedi); `call.sh direct` kurulu (kıyas araması);
+  yedek `/etc/kadem/backup-2224`. Asterisk, 201/202 ve `/etc/kadem/kadem.env` aynı.
+- Kuru koşu raporu: `~/projects/_output/kadem/dryrun-0400.md`. Dinleme sayfası: `~/projects/_output/kadem/listen/index.html`.
+- Deste (#19) bitti: `~/projects/kadem-deck/sunum`. Yedek video yok (provadan çıkarılacak).
+- Açık PR: yalnız taslak #146 (#130 ölçüm), #142 (#132 mühür + anons). Duran worktree'ler çok
+  (`ls -d ~/projects/kadem-wt-*`); birleşmiş olanları yeni lider temizler, birleşmemişleri silme.
 
 ## Sıradaki adımlar (öncelik sırasıyla)
-1. #144 kademe 1 kalitesi + gecikme (sahip izlenimi), #145 kademe geçişleri pürüzsüz.
-2. #137 kuru koşu bulguları; #138 main'e göre güncelle ve birleştir; #143 sözleşme 1/8.3 metni.
-3. #130 kademe 3 gecikmesi (#146'dan devam), #142 mühür turu; panel #124 sahip onayı.
-4. Sahne 2 kapasite (#84), Sahne 3 ölçüm (#17, #18).
-5. 03:00-07:00 nöbetli uyku; 07:00-09:00 iki prova + yedek video (#19); 09:00 özellik kapanışı, 12:30 kod dondurma,
-   13:45 sahne kontrolü, 14:00 sunum.
+1. **P0, 09:00'a kadar:** #187 Mimi 16 sahnede (k2 5 kbps, b-a yanlış dönüş), #188 uyarlanabilir oynatma tamponu,
+   #189 play_paced hatası, #190 gecikme + cızırtı ölçümü (son 08:30).
+2. **P1, 11:00'e kadar:** #171 D sesi, #177, #191 16'ya hızlı dönüş.
+3. **P2:** #183 kalanı, yedek video (provadan kayıt).
+4. Prova 1: 07:00 (o anki main). Prova 2: ~11:00. 12:30 kod dondurma, 13:45 sahne kontrolü, 14:00 sunum.
+
+## Kurallar (gece öğrenilen)
+- Tur ve sahnede Mac sakin: CPU açlığı ses attırır (gece yük 42'de ses kaybı). En çok 4 aktif kart.
+- API anahtarı Claude Code'da kredi hatası verdi: `~/.config/kadem/anthropic_api_key.off` (kapalı); doğrudan API
+  çağrısı çalışıyor.
+- Yalnız metin düzelten sözleşme PR'ını lider sormadan birleştirir (#158); anlam değiştiren sözleşme sahip + Salih onayıyla.
 
 ## Sıfırlama sırası
 1. Lider: açık işler güvenli noktada dursun, dallar push edilsin, PR'lar ya birleşsin ya da açık listesi yazılsın.
-2. Süreç: bu dosyayı son duruma günceller; lider docs PR ile main'e alır ve main'i `snapshot-gateway-<saat>` ile etiketler.
+2. Süreç: bu dosyayı son duruma günceller ve docs PR'ını açar; yeni lider birleştirir ve main'i `snapshot-gateway-<saat>` ile etiketler.
 3. Bütün kartlar kapanır; `.ai/cards/open.sh` ile yeniden açılır; ilk mesaj: "ortak.md, sonra handoff.md oku".
