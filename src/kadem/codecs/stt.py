@@ -123,7 +123,11 @@ class Transcriber:
     @property
     def backend(self) -> Backend:
         if self._backend is None:
-            self._backend = default_backend()
+            from kadem.codecs import stt_worker  # imports this module; Whisper runs in a worker
+
+            self._backend = (
+                stt_worker.shared_backend() if stt_worker.enabled() else default_backend()
+            )
         return self._backend
 
     def transcribe(self, pcm: bytes | np.ndarray) -> Transcript | None:
