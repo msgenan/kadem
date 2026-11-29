@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 572" width="1000" height="572" role="img" aria-labelledby="t d">
 <title id="t">Kadem mimarisi</title>
-<desc id="d">Telefon A ve Telefon B santrale PSTN G.711 ile bağlı. Santral SIP ile ekip sunucusundaki Asterisk'e bağlanır. Asterisk her telefon bacağını AudioSocket ve ssh -R tüneliyle Geçit A'ya (Mac) ve Geçit B'ye (Windows, GPU) verir; A bacağında isteğe bağlı 120 ms ara tampon var. Geçitler arasındaki dar hat sunucudaki relay'dir: a-b ve b-a iki ayrı yön.</desc>
+<desc id="d">Telefon A ve Telefon B santrale PSTN G.711 ile bağlı. Santral SIP ile ekip sunucusundaki Asterisk'e bağlanır. Asterisk her telefon bacağını AudioSocket ve ssh -R tüneliyle Geçit A'ya (Mac) ve Geçit B'ye (Windows, GPU) verir; A bacağında 200 ms ara tampon var. Geçitler arasındaki dar hat sunucudaki relay'dir: a-b ve b-a iki ayrı yön.</desc>
 <defs>
 <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#675c4b"/></marker>
 <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#1d4f91"/></marker>
@@ -35,7 +35,7 @@
 <text x="843.0" y="328.0" font-size="12" fill="#675c4b" text-anchor="end" font-weight="400">ssh -R tüneli</text>
 <rect x="300" y="209" width="90" height="38" rx="8" fill="#fbf8ef" stroke="#675c4b" stroke-width="1.2" stroke-dasharray="3 3"/>
 <text x="345.0" y="225.0" font-size="11.5" fill="#4d4437" text-anchor="middle" font-weight="600">ara tampon</text>
-<text x="345.0" y="240.0" font-size="11" fill="#675c4b" text-anchor="middle" font-weight="400">120 ms</text>
+<text x="345.0" y="240.0" font-size="11" fill="#675c4b" text-anchor="middle" font-weight="400">200 ms</text>
 <rect x="400" y="392" width="200" height="106" rx="10" fill="#dbe5f2" stroke="#1d4f91" stroke-width="1.6"/>
 <text x="500.0" y="422.0" font-size="16" fill="#1d4f91" text-anchor="middle" font-weight="700">relay</text>
 <text x="500.0" y="443.0" font-size="12.5" fill="#4d4437" text-anchor="middle" font-weight="400">dar hat simülatörü</text>
