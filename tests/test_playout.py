@@ -190,6 +190,44 @@ def test_speech_is_marked_and_bounded_by_max_s_only() -> None:
 # --- #144 defaults ---------------------------------------------------------------------------
 
 
+def test_speech_waits_while_held_then_plays_whole() -> None:  # #201
+    p = Playout(prebuffer_s=0.0, comfort_db=None)
+    p.add(tone(0.1, 500), 0.0, speech=True)
+    for i in range(5):  # the near side speaks: the far side's TTS does not start
+        assert p.pull(0.02 * i, hold_speech=True) == (bytes(FRAME_BYTES), False)
+    assert p.queued_s == pytest.approx(0.1) and p.underruns == 0
+    out = [p.pull(0.1 + 0.02 * i) for i in range(5)]
+    assert all(speech for _, speech in out)
+    assert np.all(np.frombuffer(b"".join(pcm for pcm, _ in out), "<i2") == 500)
+
+
+def test_started_speech_is_not_paused_by_a_hold() -> None:  # #201
+    p = Playout(prebuffer_s=0.0, comfort_db=None)
+    p.add(tone(0.1, 500), 0.0, speech=True)
+    assert p.pull(0.0)[1]
+    assert all(p.pull(0.02 * i, hold_speech=True)[1] for i in range(1, 5))
+    assert p.queued_s == 0
+
+
+def test_audio_before_held_speech_plays_and_stops_at_its_start() -> None:  # #201
+    p = Playout(prebuffer_s=0.0, comfort_db=None)
+    p.add(tone(0.03, 1000), 0.0)
+    p.add(tone(0.1, 500), 0.0, speech=True)
+    a, sa = p.pull(0.0, hold_speech=True)
+    b, sb = p.pull(0.02, hold_speech=True)
+    assert not sa and not sb and p.underruns == 0
+    assert np.all(np.frombuffer(a, "<i2") == 1000)
+    assert np.all(np.frombuffer(b, "<i2")[:80] == 1000) and not np.any(np.frombuffer(b, "<i2")[80:])
+    assert p.queued_s == pytest.approx(0.1)
+    assert p.pull(0.04) == (tone(0.02, 500), True)
+
+
+def test_held_speech_plays_after_max_hold() -> None:  # #201: a stuck near side does not mute it
+    p = Playout(prebuffer_s=0.0, comfort_db=None, max_hold_s=0.09)
+    p.add(tone(0.1, 500), 0.0, speech=True)
+    assert [p.pull(0.02 * i, hold_speech=True)[1] for i in range(8)] == [False] * 5 + [True] * 3
+
+
 def test_default_reorder_recovers_a_swap_inside_40ms_and_skips_a_gap_after_it() -> None:
     r = Reorder()  # REORDER_S = 40 ms (#144)
     r.push(audio(1), 0.0)

@@ -17,7 +17,9 @@ edge does for a browser caller, with the phone leg as the microphone and no push
   audio, else tier 3 (cut in tier 3, or across a step down to it). The far gateway reads only tier-3
   utterances aloud, so speech that was heard is not read again (#145).
 - **Echo gate**: while the receiver leg plays the far side into the same phone (`EchoGate`), the
-  frames count as silence and go to the encoder as zeros, so the far side is not sent back.
+  frames count as silence and go to the encoder as zeros, so the far side is not sent back. While
+  the caller is inside an utterance the leg sets `near_speaking`, so the receiver does not start
+  the far side's TTS (which would shut the gate) in the middle of the sentence (#201).
 - **Tiers**: acks feed a `LinkMeter`, a `TierSelector` steps the call down at once on a bad link
   and back up slowly; a dial that finds the line full asks again one tier lower with the same
   `call_id`. Kadem off stays in tier 1 and a full line ends the leg as `busy`.
@@ -504,6 +506,8 @@ class SenderLeg:
         was = self._segmenter.speaking
         ended = self._segmenter.push(pcm, muted=muted)
         speaking = self._segmenter.speaking
+        if self._gate is not None:
+            self._gate.near_speaking = speaking  # the far side's TTS waits for this turn (#201)
         self._preroll.append(wide)
         if speaking and not was:  # an utterance starts: audio may start again after tier 3
             self._hold_audio = False
@@ -626,6 +630,8 @@ class SenderLeg:
         """The phone hung up: send what is left, then hang this leg up. Safe to call twice."""
         if self.done.is_set():
             return
+        if self._gate is not None:
+            self._gate.near_speaking = False  # the far side's TTS must not wait for a gone caller
         if self.state == "connected":
             try:
                 last = self._segmenter.flush()
