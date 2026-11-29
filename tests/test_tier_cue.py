@@ -146,6 +146,16 @@ def test_cue_is_mixed_over_audio_without_delaying_it() -> None:
     assert np.array_equal(samples(out), expected)
 
 
+def test_cue_over_loud_audio_is_clipped_not_wrapped() -> None:
+    p = Playout(comfort_db=None, prebuffer_s=0.0)
+    loud = np.array([32000, -32000] * round(0.1 * SAMPLE_RATE), dtype="<i2").tobytes()
+    p.add(loud, 0.0)
+    p.cue(tone("down"))
+    out = samples(b"".join(p.pull(0.02 * i)[0] for i in range(CUE_FRAMES)))
+    expected = np.clip(samples(loud[: out.size * 2]) + samples(tone("down")), -32768, 32767)
+    assert np.array_equal(out, expected)  # saturates at full scale, never wraps around
+
+
 def test_cue_waits_for_tts_that_is_playing_and_does_not_cut_it() -> None:
     p = Playout(comfort_db=None, prebuffer_s=0.0)
     speech = np.full(round(0.1 * SAMPLE_RATE), 3000, dtype="<i2").tobytes()  # 5 frames
