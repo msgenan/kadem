@@ -1,12 +1,12 @@
 # Kadem ilerleme (Süreç kartı tutar)
 
 ## Şu an
-- **Saat:** 29 Kas 05:20
-- **Aktif kilometre taşı:** N4 prova (09:00): 7 açık, 2 kapalı. N1-N3 kapandı.
-- **Durum:** Tur 2 (04:48-04:54) gerçek iki telefonla kopmasız; k1 relay 23-33 ms, k2 110 ms, inişte tepe 0,35 sn, düşen 0. Sahip: pıt pıt, tekrar, takılma yok; kalan genel netlik, cızırtı, gecikme hissi. Kart sıfırlaması 05:15 (sahip onayı, Süreç kalır); handoff.md güncel.
-- **Sıradaki 2 saat:** yeni lider + yönetici; P0 #187 Mimi 16 sahnede, #188 oynatma tamponu, #189 play_paced, #190 gecikme+cızırtı ölçümü (08:30). 07:00 prova 1 (o anki main).
-- **En büyük risk:** yedek video yok; genel netlik/cızırtı; tur ve sahnede Mac sakin olmalı (en çok 4 aktif kart).
-- **Sıradaki sabit an:** 07:00 prova 1, ~11:00 prova 2, 12:30 kod dondurma, 13:45 sahne kontrolü, 14:00 sunum.
+- **Saat:** 29 Kas 11:35
+- **Aktif kilometre taşı:** N4 kapandı; açık issue/PR 0. Sıradaki 12:30 kod dondurma, 13:45 sahne kontrolü (lider), 14:00 sunum.
+- **Durum:** Prova 2 yapıldı: kopma yok, uyarı sesi doğru, k3 okundu, k1 A->B ~380 ms, A'ya RTP boşluğu %6 -> %0. Kurulu: sunucu relay 3cde282 + çekmece 8f95b5e; geçit A ve B 589310a (KADEM_TIER_CUE=1, A'da KADEM_STT_PROCESS=1). Yedek video `~/projects/_output/kadem/video/kadem-yedek-v1.mp4` (89 sn); deste 16 slayt, sunum.pdf/pptx 11:26 (Salih'e gitti). Açık kart yok.
+- **Sıradaki 2 saat:** 12:30 dondurma; 13:45 sahne kontrolü; 14:00 sunum.
+- **En büyük risk:** Mac Wi-Fi titremesi (ethernet yok); sahnede hotspot denenebilir.
+- **Sıradaki sabit an:** 12:30 kod dondurma, 13:45 sahne kontrolü, 14:00 sunum.
 
 ## Günlük
 - 11:20 Süreç kartı açıldı. Kilometre taşları: M0 2 açık/2 kapalı, M1 4/1, M2 5/0, M3 3/0, M4 2/0, M5 1/0.
@@ -148,3 +148,46 @@
 - 04:50 Süreç: birleşti #185 (#184: k1 yalnız taban konuşma taşırken genişler) ve #186 (sahne takviminde son 64 kbps adımı 40 sn). Kuru koşu 2 yazarda. Açık PR yalnız taslak #146, #142.
 - 05:15 Lider: tur 2 (04:48-04:54) kopmasız, k1 relay 23-33 ms, k2 110 ms; Kadem'siz kıyasla k1 aynı (tavan PSTN G.711). Mimi 16'da Salih robot duymadı. Kart sıfırlaması (sahip onayı, Süreç kalır). Plan: P0 #187-#190 09:00'a kadar, P1 #171 #177 #191 11:00, P2 #183 + yedek video.
 - 05:20 Süreç: handoff.md sıfırlama için güncellendi, docs PR açılıyor.
+- 05:25 Sahip notu (yeni lidere): Mimi 16'nın kazancından emin değil. #187'de doğrula: 07:00 provasında aynı aramada k2 bir 8, bir 16 katmanla iki yönde dinlenir; belirgin fark yoksa sahnede 8 kalır (#187 yorumunda).
+- 05:35 Süreç: eski lider ve yönetici kapandı (yazar-19 de kapalı); yeni lider ve yönetici aynı bölmelerde açıldı, ilk mesajda handoff + sahibin Mimi 8/16 notu + eski yöneticinin worktree listesi.
+- 05:40 Lider (yeni) hazır: yöneticiye #187 (daraltılmış) ve #189, sonra #190, #188 provadan sonra. Hedef 06:40. Yedek: #187 yetişmezse provada --mimi-wide-k 16 ile iki ayrı aramada kıyas.
+- 05:30 GitHub: Salih #187e geçit B tur 2b logunu koydu (Mimi 16, NO_CUDA_GRAPH). Lidere iletildi.
+- 05:45 GitHub: Salih #194 açtı (#17 tablosunda k2 Mimi 16 ayrı satır). Lidere iletildi.
+- 05:4x Lider (kazanma planı girdisi): kök neden k3 cümle yolu (sakin sırada 3,3 sn, eşzamanlıda medyan 10,4 sn; k2den k3e taşan cümle seslendirilmiyor), sonra k2 8 codebook WER %47,7 (16: %28,6), sonra geçişler. Öneri: kodsuz sahne düzeni (k3 penceresi 35-40 sn, sırayla kısa cümle), #195 konfor gürültüsü 06:40 sınırlı. Ortak plan sahibe götürüldü.
+- 05:4x GitHub: Salih #194 birleşti (#17 tablosunda k2 Mimi 16 ayrı satır).
+- 05:4x Lider: main 78d9be8 (#194). Sırada #193 (testçi + CI tamam, Salih Windows teyidi), #196 (#187, testçi raporu 06:25), #195 (PR 06:20). Tam Mimi 8/16 tablosu Salihte ~07:20, provadan sonra.
+- 05:4x GitHub: Salih #198 açtı (#171: k3 cümlesi tek Piper çağrısında, noise_w 0.6). Lidere iletildi.
+- 05:4x Lider: #197 birleşti (#195 konfor gürültüsü -70 dBFS + tiz kesik, KADEM_COMFORT_DB ile geri alınır), main f4061e1. Sahip onayı (bu oturum): testçi + CI yeşil PR'ları lider birleştirir, sözleşme hariç.
+- 05:4x Lider: #193 (#189) birleşti, main e5093a6. #190 için sahip + Salih ses paketi yakalamaya onay verdi (provadaki iki arama, sunucuda çözülür, hemen silinir). Bekleyen #196 (#187), #198 (#171).
+- 05:4x Sahip kararı: #198 (#171 D sesi) provadan önce girer; testçi hedefi 06:35, 06:40 kurulumuna dahil.
+- 05:48 Sahip kararı: k2 sahnede 16 Mimi codebook. Lidere iletildi.
+- 05:50 Lider: #196 (#187) birleşti, main dd86437. 06:40 kurulumu iki geçitte KADEM_MIMI_WIDE_K=16 (sahne değeri). Provadan sonra küçük PR: varsayılan 16 + sözleşme 8.4 cümlesi + deste DECK_FLAGS Mimi16.
+- 05:50 Sahip onayı: ortak kazanma planı (.ai/plan-final.md) geçerli; jüri telefonu yok. Lidere iletildi.
+- 05:55 Lider: yöneticiye adım 2 docs PR (Sonnet: demo.md sahne sırası, k3 35-40 sn, operatör notu, plan-final.md) ve adım 4 dryrun anlaşılırlık ölçümü (Opus, 06:40ta durur, çıktı _output/kadem/intelligibility.md). Kesilen issuelar kapanış yorumuyla N4ten çıkacak.
+- 05:52 Sahip onayı: Salih görevleri (geçit B 16, prova operatörü, #194 8/16 satırları, opsiyonel #177, Sahne 2 provası + yedek demo, sahnede operatör). Lidere iletildi.
+- 05:55 Lider: #198 (#171 D sesi) birleşti, main 0996655 = 06:40 kurulum commit'i. Anlatım notu: k3'te 'vurgu korunur' denmez (tek Piper çağrısı), tonlama hızı korunur. Dinleme: _output/kadem/listen/tts-d/.
+- 06:00 Lider: #199 birleşti (plan adım 2: demo.md sahne sırası, k3 40 sn tam komut, operatör notu; plan-final.md repoda). Adım 1 ve 2 kodu tamam; kalan 06:40 kurulum.
+- 06:05 GitHub: Salih #200 açtı (#177: kademe inişinden sonra relayin bayat düşürmeleri kayıp sayılmaz, panel). Lidere iletildi.
+- 06:07 Lider: #200 06:40 kurulumuna girmez (LinkMeter seçicinin girdisi, kritik yol); provadan sonra testçiyle değerlendirilir. Kurulum commiti bae3b64 (0996655 ile aynı kod).
+- 06:10 Lider: KRİTİK #201 (adım 4 ölçümü): k3'te cümlenin yalnız 0,6-0,9 sn'si okunuyor, k3 WER %95,5; k1 %14, k2 16 %36, k2 8 %43. Kayıt eski main (aeb5522); prova 0996655+ ile gösterecek. Teşhis kartı 06:40'a kadar, düzeltme son 09:00.
+- 06:12 Lider (#201 ön teşhis): metnin kendisi eksik, oynatma değil. Gönderen geçitte STTye giren ses 0,6-0,9 sn (bölütleme/kesim gönderende); alıcı parçayı tam okuyor (0,3 sn). Ek: k2->k3te cümle sonu kayboluyor, k3->k2de cümle kuyruğu duyulmuyor. Provada 0996655+ ile gönderen logundaki utterance süreleri bakılacak.
+- 06:20 Lider (#201 teşhis): kök neden yankı kapısı (EchoGate). Karşıda k3 cümlesi okunurken (cümle sonundan ~1,5-2 sn sonra başlar, 2-5 sn sürer) mikrofon susturuluyor; o anda konuşanın cümlesi 0,5 sn sonra kesiliyor. TTS ile örtüşmeyen cümle tam gidiyor (B s26, 4,4 sn). Prova kuralı: k3te karşıda okunan cümle bitmeden konuşma. Düzeltme önerisi provadan sonra sahip onayıyla: yerel konuşma sürerken k3 okumasını beklet.
+- 06:41 Süreç: 06:40 kurulumu bitti (yazar-kurulum, kod yok). Mac 6 Claude oturumu, yük 2,3; lidere prova öncesi yazar-qa ve yazar-201b kapat/beklet denildi.
+- 06:45 Lider: yazar-qa ve yazar-201b boşta (push edildi, koşu yok), 07:45te devam. Provada aktif: yazar-190 (ölçüm) + lider (log izleme).
+- 07:19 Süreç: #202 birleşmiş (06:12, #201 için k3 sıra alma + yankı kapısı operatör notu, docs). Prova 1 sürüyor; Mac yükü 1,5, yeni PR yok.
+- 07:50 Lider: prova 1 Kadem'li arama yapılmadı (geçit A 06:40'tan beri arama yok, pcap tetiği verilmedi). #201 düzeltmesine sahip onayı var (dal 201b-k3-turn-taking 62836fa). Öneri: 08:00'e kadar prova başlamazsa yazarlara devam.
+- 07:52 Lider: sahip uyuya kaldı, prova 1 yok. Yazarlara devam verildi. Kısa prova #201 birleşince ~08:45 (Salih uygunsa), olmazsa 11:00 prova 2.
+- 08:20 Süreç: prova 08:09'da başladı (yönetici: Mac'te ağır koşu durduruldu). #204 (varsayılan k2 16 codebook, #187) ve #205 (README jüri sayfası + soru-cevap kartı) 08:11'de birleşti.
+- 08:35 Lider: prova 1 yapıldı (08:12 kıyas, 08:14-08:18 Kadem'li 1-2-3-2-1, kopma yok). Sahip: Kadem'li k1 bile iki yönde boğuk, kıyas net. Pcap: spektrum farkı 1-2 dB; A'ya giden RTP'de %6 zaman damgası boşluğu (direct %0,1), gw-a 23 underrun/5,3 sn gizleme, B'ye tempo p95 45 ms, k1 uçtan uca 420 ms. Yeni P0 yazar-k1 teşhis (08:55). Birleşti #200 #204 #205; #207 (#201) testçide. Silinecek: sunucu /tmp/kadem190.
+- 08:50 Süreç: #207 (#201: yerel konuşma sürerken karşının k3 okumasını beklet) 08:33'te birleşti. k1 teşhisi: GIL desteklenmedi, SSH Nagle hipotezi güçlü (tünel testi sahip onayıyla koşuldu). #208 (telefon kare temposu, Windows 1 ms zamanlayıcı) açık.
+- 08:52 GitHub: Salih #17ye gerçek ses tablosu: WER kaynak %13,8, k1 Opus 6 %25,8, k2 Mimi 8 %46,3, k2 Mimi 16 %25,8, k3 %13,8; bayt/10 sn 80000/7768/1442/2852/149. Lidere iletildi (deste kaynağı).
+- 08:55 Lider: README ve deste WER tek kaynak #17 tablosu (yönetici, 09:45). #208 testçiden geçti, sahip onayıyla birleşecek.
+- 08:58 GitHub: Salih #208deki iki inceleme notunu 3573770te giderdi (play_paced takılma sınırı). Lidere iletildi.
+- 09:0x GitHub: #208 (Salih, telefon kare temposu, Windows 1 ms zamanlayıcı) birleşti.
+- 09:20 Süreç: birleşti #208 (kare temposu), #209 (k2 sesi k3 okumasının arkasında, 2,5 sn tavan ekleniyor), #210 (README gerçek ses tablosu, #17). #211 (Whisper ayrı süreçte, isteğe bağlı) testçiden geçti. Lider ölçümü: titreme kaynağı Mac Wi-Fi. Mac ağı değişti, canlı bağlantı koptu, lider toparlıyor.
+- 09:47 Lider: #207 #208 #209 #211 #212 #213 #214 main'de (3cde282) ve kurulu: sunucu relay + A yönüne AudioSocket ara tamponu, geçit A Whisper işçisiyle. ~10:00 deneme araması, 11:00 prova 2 kayıtlı, yedek video 12:30.
+- 10:20 Süreç: birleşti #215 (sözleşme 8.4 yankı kapısı sıra cümlesi, #203). Kapanış sonrası sahip onaylı yeni işler: #216 kademe uyarı sesi (KADEM_TIER_CUE=1, isteğe bağlı), canlı ölçüm panelinin sunum görünümü (Opus, Higgsfield yalnız görsel için izinli). 11:00'den sonra Mac'te ağır koşu yok.
+- 10:03 Lider: deneme araması iyi, sahip 'ses öncekinden kesinlikle daha net'. Sunucu ara tamponu 12395 kare, 1 boşalma, 0 kırpma (eski %6 boşluk kalktı); a-b 64'e dönüşten 26 sn sonra 16 kbps; gw-a 43 boşalma, atma 2,98 -> 1,24 sn, gizleme 4,82 sn. (Süreç 10:20'de kaçırdı, 10:25'te işlendi.)
+- 10:50 Süreç: birleşti #216 (kademe uyarı sesi, KADEM_TIER_CUE=1, varsayılan kapalı) ve #218 (uyarı sesi yankı kapısında yalnız k3'te sayılır). Açık PR yalnız taslak #146, #142. 11:00 prova 2.
+- 11:0x Lider: PROVA 2 bitti. Kopma yok, uyarı sesi doğru, k3'te iki söz okundu, 64'e dönüşten 29 sn sonra 16 kbps; gw-a 32 boşalma / 1,18 sn atma / 3,30 sn gizleme. k1 A->B 380 ms, B->A 455-535 ms; A'ya RTP boşluğu %0,0. Ama sunucu A tamponu 682 boşalma + 679 kırpma. stage_link 10 kbps'te PUT hatasıyla durdu (elle devam). Kayıt başarısız (screencapture), yeniden çekim. Birleşti #221 (paneldeki Kadem'siz kıyas düğmesi), #222 (docs k1 gecikme ~380 ms).
+- 11:3x Lider özeti: bugün birleşen #200 #204 #205 #207-#216 #218-#222. Açık issue/PR 0 (#201 #132 #18 #19 #190 notlarla kapandı; #146 #142 kapandı, dallar duruyor). Yedek video v1 (89 sn), deste 16 slayt pdf/pptx. Silinecekler: sunucu /tmp/kadem190, kadem-asbuf-a + dialplan geri alma (docs/server.md 9), kadem.env numaraları; worktree 17b (kayıtlar, sahip kararı).
