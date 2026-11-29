@@ -193,3 +193,44 @@ Ağ 22'yi keserse ya da sunucuya ulaşılamazsa: tünelleri kapatın, Mac'te
 `KADEM_RELAY_HOST=0.0.0.0 uv run python -m kadem.relay` başlatın (varsayılan yalnız `127.0.0.1`; Windows'un bağlanması
 için ağa açık olmalı, demodan sonra kapatın), Windows'ta `KADEM_RELAY_URL=ws://<mac-ip>:8800` verin (iki makine aynı ağda ve birbirini görüyor olmalı; yoksa
 telefon hotspot'u).
+
+## 9. Titreme tamponu (AudioSocket ara tamponu, öntanımlı kapalı)
+
+Geçitten telefona giden ses, geçit onu 20 ms'de bir yolladıktan sonra Wi-Fi/SSH yolunu bir kez daha geçer; karelerin
+~%4'ü 40-120 ms geç gelir ve Asterisk'te tampon olmadığı için telefona giden RTP'de boşluk olur (provada ~%6).
+`kadem.gateway.asbuf` sunucuda Asterisk ile tünel portu arasına girer: geçitten gelen sesi ilk kareden 120 ms geride
+tutar ve Asterisk'e 20 ms'lik mutlak saat adımıyla yazar (ek gecikme ~120 ms). Telefon -> geçit yönüne dokunmaz.
+Kare yetişmezse o adımda sessizlik yazar; birikim 240 ms'yi aşarsa en eski kareleri atıp 120 ms'ye döner. Yalnız
+stdlib; sunucudaki temel kurulum (`~/kadem/.venv`) yeter, model gerekmez. Portlar: A `9094 -> 9092`, B `9095 -> 9093`.
+
+Açma (sunucuda, sahip ya da lider; önce 6. bölümle `asbuf`'u içeren `main` gönderilmiş olmalı). Arama yokken yapın:
+
+```sh
+systemd-run --unit kadem-asbuf-a -p Restart=always --working-directory=/root/kadem \
+  /root/kadem/.venv/bin/python -m kadem.gateway.asbuf --listen 9094 --upstream 9092
+ss -ltn | grep 9094                        # yalnız 127.0.0.1:9094
+sed -i 's/127.0.0.1:9092)/127.0.0.1:9094)/' /etc/asterisk/extensions.conf
+asterisk -rx "dialplan reload"
+asterisk -rx "dialplan show kadem-out-a" | grep AudioSocket   # 127.0.0.1:9094 görünmeli
+journalctl -u kadem-asbuf-a -f             # arama başına "call N: up" ve "call N: down, ... underruns ..."
+```
+
+B için aynısı `kadem-asbuf-b`, `--listen 9095 --upstream 9093` ve `9093)` -> `9095)` ile (`kadem-out-b`).
+
+- Kapanış satırındaki `underruns` sessizlikle doldurulan adım, `trimmed` atılan kare sayısıdır; ikisi de 0'a yakın
+  olmalı. `underruns` sürekli artıyorsa yol 120 ms'den çok titriyordur: `--delay-ms 160` ile yeniden başlatın.
+- Geçit tüneli kapalıyken Asterisk bağlanırsa ara tampon bağlantıyı hemen kapatır, arama tamponsuz hâliyle aynı
+  biçimde düşer.
+- 6. bölümle yeni `main` gönderildikten sonra koşan süreç eski kodla kalır: `systemctl restart kadem-asbuf-a`.
+
+Geri alma (arama yokken; dialplan değişikliği yalnız yeni aramalara uygulanır, süreci durdurmak açık aramayı keser):
+
+```sh
+sed -i 's/127.0.0.1:9094)/127.0.0.1:9092)/' /etc/asterisk/extensions.conf
+asterisk -rx "dialplan reload"
+asterisk -rx "dialplan show kadem-out-a" | grep AudioSocket   # yine 127.0.0.1:9092
+systemctl stop kadem-asbuf-a
+```
+
+`/etc/kadem/render.sh` yeniden koşturulursa `extensions.conf` yine 9092/9093 ile yazılır, yani tampon devreden çıkar
+(süreç boşta kalır, zararsızdır; `systemctl stop` ile kapatın).
