@@ -1,7 +1,8 @@
 // Kadem live dashboard (#149): operator drawer. Closed on load; "Kontroller" button or O opens, Esc closes, ?open opens.
 // Link presets and slider: PUT /api/links/{dir} on the data source (contract 4.4). Demo call: the #150 control process
 // on 127.0.0.1:8700 (?demo=<url> overrides): GET /api/demo/status, POST /api/demo/call, POST /api/demo/hangup.
-// While a call or hangup request is in flight both buttons are locked (#153).
+// "Kıyas (Kadem'siz)" posts /api/demo/call?mode=direct (#172): the phones bridged in Asterisk without Kadem, which
+// needs only the PBX check. While a call or hangup request is in flight every button is locked (#153).
 "use strict";
 
 const DRAWER = (() => {
@@ -22,6 +23,14 @@ const DRAWER = (() => {
   const CALL_NAME = { idle: "Arama yok", dialing: "Aranıyor", active: "Görüşme sürüyor", unknown: "Arama durumu bilinmiyor" };
   const DEMO = (KADEM.params.get("demo") || "http://127.0.0.1:8700").replace(/\/$/, "");
   const POLL_MS = 2000;
+  // Which demo buttons are locked, from the last status and the request in flight (null, "call", "direct", "hangup").
+  // A direct call needs only the PBX, as the server's admit() does; any request in flight locks all three.
+  const locks = (demo, busyReq) => {
+    if (!demo) return { call: true, direct: true, hangup: true };
+    const s = demo.call.state, busy = s === "dialing" || s === "active", inFlight = busyReq !== null;
+    const pbxOk = !!demo.checks.pbx && demo.checks.pbx.state === "ok";
+    return { call: !demo.ready || busy || inFlight, direct: !pbxOk || s !== "idle" || inFlight, hangup: !busy || inFlight };
+  };
 
   const ic = (d) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const I = { // Lucide (ISC)
@@ -47,6 +56,7 @@ const DRAWER = (() => {
         <dl class="dr-checks"></dl>
         <div class="dr-call"><div class="dr-state" role="status"></div>
           <div class="dr-btns"><button class="btn primary" data-a="call" type="button">${ic(I.phone)}Aramayı başlat</button>
+          <button class="btn" data-a="direct" type="button" title="Telefonlar santralde doğrudan bağlanır, Kadem devrede değil">${ic(I.phone)}Kıyas (Kadem'siz)</button>
           <button class="btn stop" data-a="hangup" type="button">${ic(I.off)}Kapat</button></div>
           <div class="dr-why" role="alert"></div></div>
       </section>
@@ -100,27 +110,30 @@ const DRAWER = (() => {
       render();
     });
 
-    // demo call: status polled while the drawer is open; a request in flight locks both buttons
+    // demo call: status polled while the drawer is open; a request in flight locks every button
     let demo = null, busyReq = null, why = "", pollWhy = ""; // why: the last request's error; pollWhy: the last poll's
+    let direct = false; // the call up now was started here as the comparison; the status does not carry the mode
     const renderDemo = () => {
       const checks = el.querySelector(".dr-checks"), state = el.querySelector(".dr-state");
-      const callBtn = el.querySelector('[data-a="call"]'), hangBtn = el.querySelector('[data-a="hangup"]');
+      const callBtn = el.querySelector('[data-a="call"]'), directBtn = el.querySelector('[data-a="direct"]');
+      const hangBtn = el.querySelector('[data-a="hangup"]');
       el.querySelector('[data-f="fake"]').textContent = demo && demo.fake ? "yerel deneme (--fake)" : "";
+      const lk = locks(demo, busyReq);
+      callBtn.disabled = lk.call; directBtn.disabled = lk.direct; hangBtn.disabled = lk.hangup;
       if (!demo) {
         checks.innerHTML = "";
         state.innerHTML = `Demo denetimi kapalı<small>uv run python -m kadem.gateway.demo prepare</small>`;
-        callBtn.disabled = hangBtn.disabled = true;
         el.querySelector(".dr-why").textContent = why || pollWhy;
         return;
       }
       checks.innerHTML = Object.entries(demo.checks).map(([k, c]) =>
         `<div class="check" data-s="${UI.esc(c.state)}"><i></i><dt>${CHECK_NAME[k] || UI.esc(k)}</dt><dd>${UI.esc(c.detail)}</dd></div>`).join("");
       const busy = demo.call.state === "dialing" || demo.call.state === "active";
+      if (!busy && busyReq === null) direct = false;
       state.innerHTML = busyReq === "hangup" ? "Kapatılıyor" : busyReq === "call" ? "Arama başlatılıyor"
-        : (CALL_NAME[demo.call.state] || UI.esc(demo.call.state)) + (demo.call.detail && demo.call.detail.toLowerCase() !== (CALL_NAME[demo.call.state] || "").toLowerCase()
+        : busyReq === "direct" ? "Kıyas araması başlatılıyor"
+        : (CALL_NAME[demo.call.state] || UI.esc(demo.call.state)) + (busy && direct ? " · Kadem'siz kıyas" : "") + (demo.call.detail && demo.call.detail.toLowerCase() !== (CALL_NAME[demo.call.state] || "").toLowerCase()
           ? `<small>${UI.esc(demo.call.detail)}</small>` : "");
-      callBtn.disabled = !demo.ready || busy || busyReq !== null;
-      hangBtn.disabled = !busy || busyReq !== null;
       const down = Object.entries(demo.checks).filter(([, c]) => c.state !== "ok").map(([k]) => CHECK_NAME[k] || k);
       el.querySelector(".dr-why").textContent = why || (!busy && down.length ? "Hazır değil: " + down.join(", ") : "");
     };
@@ -135,15 +148,18 @@ const DRAWER = (() => {
     const post = async (what) => {
       busyReq = what; why = ""; renderDemo();
       try {
-        const r = await fetch(`${DEMO}/api/demo/${what}`, { method: "POST" });
+        const path = what === "direct" ? "call?mode=direct" : what;
+        const r = await fetch(`${DEMO}/api/demo/${path}`, { method: "POST" });
         const body = await r.json().catch(() => ({}));
         if (body.status) demo = body.status;
         else if (body.checks) demo = body;
+        if (r.ok && what !== "hangup") direct = what === "direct";
         if (!r.ok) why = body.error ? body.error.charAt(0).toUpperCase() + body.error.slice(1) : `İstek reddedildi (${r.status})`;
       } catch { why = "Demo denetimine ulaşılamadı"; }
       busyReq = null; renderDemo();
     };
     el.querySelector('[data-a="call"]').addEventListener("click", () => post("call"));
+    el.querySelector('[data-a="direct"]').addEventListener("click", () => post("direct"));
     el.querySelector('[data-a="hangup"]').addEventListener("click", () => post("hangup"));
     let pollT = null;
     const watch = (open) => {
@@ -163,5 +179,5 @@ const DRAWER = (() => {
     if (KADEM.params.has("open")) setOpen(true);
     return { render };
   }
-  return { mount };
+  return { mount, locks };
 })();
