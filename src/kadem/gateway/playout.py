@@ -28,6 +28,10 @@ Two pure stages per inbound leg; times are seconds on one monotonic clock, passe
   end of the call; quiet frames after the first `QUIET_KEEP` of a pause are skipped while the
   queue holds `target_s` (the arriving frame included), so it settles there: one 60 ms Opus frame
   plus a jitter cushion of about `prebuffer_s`.
+  Tier cue (`gateway.cue`, off by default): `cue(pcm)` queues a short tone that is mixed over the
+  frames `pull` gives, outside the queue, so no bound, cap or quiet skip drops it and it adds no
+  delay. It does not start while TTS speech is playing or the near side is speaking (`hold_speech`),
+  and TTS speech does not start under it; `pull` counts its frames as speech for the echo gate.
 """
 
 from __future__ import annotations
@@ -183,6 +187,8 @@ class Playout:
         self._backlog = 0  # audio bytes allowed past `max_audio_s`: what queued behind TTS
         self._playing = False
         self._since: float | None = None  # when audio arrived in an empty, stopped queue
+        self._cues: deque[bytes] = deque()  # tier cues waiting; the first may be playing
+        self._cue_pos = 0  # bytes of the first cue already played
         self.underruns = 0
         self.dropped_bytes = 0
         self.skipped_bytes = 0  # quiet audio skipped to drain a backlog
@@ -223,12 +229,43 @@ class Playout:
             self._take(excess)
             self.dropped_bytes += excess
 
+    def cue(self, pcm: bytes) -> None:
+        """Queue a tier cue (8 kHz s16le); one not yet started is replaced by the newer one."""
+        pcm = pcm[: len(pcm) - len(pcm) % 2]
+        if not pcm:
+            return
+        while len(self._cues) > (1 if self._cue_pos else 0):  # keep only one that is playing
+            self._cues.pop()
+        self._cues.append(pcm)
+
     def pull(self, now: float, *, hold_speech: bool = False) -> tuple[bytes, bool]:
-        """The next 20 ms frame (always `FRAME_BYTES`) and whether any of it is TTS speech.
+        """The next 20 ms frame (always `FRAME_BYTES`) and whether any of it is TTS speech or a cue.
 
         `hold_speech`: the near side is speaking, so TTS speech that has not started yet waits.
         """
-        hold = self._hold(now, hold_speech)
+        cueing = bool(self._cues) and (self._cue_pos > 0 or self._cue_may_start(hold_speech))
+        pcm, speech = self._pull(now, self._hold(now, hold_speech) or cueing)
+        if not cueing:
+            return pcm, speech
+        return self._mix_cue(pcm), True
+
+    def _cue_may_start(self, hold_speech: bool) -> bool:
+        """No TTS speech is part-played and the near side is not speaking."""
+        midway = bool(self._chunks) and self._chunks[0][1] and self._head > 0
+        return not hold_speech and not midway
+
+    def _mix_cue(self, pcm: bytes) -> bytes:
+        cue = self._cues[0]
+        part = cue[self._cue_pos : self._cue_pos + len(pcm)]
+        self._cue_pos += len(part)
+        if self._cue_pos >= len(cue):
+            self._cues.popleft()
+            self._cue_pos = 0
+        out = np.frombuffer(pcm, "<i2").astype(np.int32)
+        out[: len(part) // 2] += np.frombuffer(part, "<i2")
+        return np.clip(out, -32768, 32767).astype("<i2").tobytes()
+
+    def _pull(self, now: float, hold: bool) -> tuple[bytes, bool]:
         if hold and self._speech_next():
             return self._noise(FRAME_BYTES), False
         if not self._playing:
@@ -254,6 +291,8 @@ class Playout:
         self._playing = False
         self._since = None
         self._held_since = None
+        self._cues.clear()
+        self._cue_pos = 0
 
     def _speech_next(self) -> bool:
         """The next byte to play is the first byte of a TTS speech chunk."""

@@ -24,6 +24,9 @@ While TTS speech is written to the leg, the echo gate (shared with the sending l
 phone) is told, so the far side's words are not cut and sent back. TTS does not start while the
 sending leg says its caller is speaking (`EchoGate.near_speaking`, #201): the gate would mute the
 rest of that sentence. Logs carry sizes, never text.
+
+With `KADEM_TIER_CUE=1` (`gateway.cue`, off by default) a change of the inbound tier plays a short
+tone into the phone (`Playout.cue`), counted by the echo gate like TTS speech.
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ from kadem.codecs.opus import OpusDecoder
 from kadem.codecs.telephony import StreamResampler
 from kadem.edge import relay_client as rc
 from kadem.edge.listener import concealment
+from kadem.gateway import cue as tiercue
 from kadem.gateway import frames as binframes
 from kadem.gateway.leg import SAMPLE_RATE as PHONE_RATE
 from kadem.gateway.leg import PhoneLeg
@@ -82,6 +86,7 @@ class Receiver:
         reorder: Reorder | None = None,
         clock: Callable[[], float] = time.monotonic,
         seal_key: bytes | None = None,
+        tier_cue: bool | None = None,
     ) -> None:
         self.leg = leg
         self.call_id = call_id or leg.leg_id
@@ -92,6 +97,9 @@ class Receiver:
         self.playout = playout if playout is not None else Playout(comfort_db=comfort_db_from_env())
         self.reorder = reorder if reorder is not None else Reorder()
         self.clock = clock
+        on = tiercue.enabled() if tier_cue is None else tier_cue  # None: from KADEM_TIER_CUE
+        self._cue = tiercue.TierCue() if on else None
+        self.cues = 0  # tier cues queued
         self._opus = OpusDecoder()
         self._down = StreamResampler(SAMPLE_RATE, PHONE_RATE)
         self._prev_audio: tuple[int, str, int, int] | None = None
@@ -248,6 +256,10 @@ class Receiver:
                 self._queue.task_done()
 
     async def _decode(self, frame: Frame) -> None:
+        if self._cue is not None and (way := self._cue.frame(frame.kind, frame.tier, self.clock())):
+            self.playout.cue(tiercue.tone(way))
+            self.cues += 1
+            log.info("[%s] tier cue %s (tier %d)", self.call_id, way, frame.tier)
         if frame.kind == "audio":
             await self._audio(frame)
         elif frame.kind == "utterance":
