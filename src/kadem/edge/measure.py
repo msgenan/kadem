@@ -113,14 +113,29 @@ class LinkMeter:
         self.base_delay_ms: int | None = None  # lowest raw delay of the call
         self.base_ack_ms: int | None = None  # fastest ack of the call, send to ack (edge clock)
         self._flight: dict[int, tuple[int, int]] = {}  # seq -> (t_send_ms, nbytes)
+        self._audio_tier: dict[int, int] = {}  # seq -> tier, for audio frames in flight
         self._settled: deque[Settled] = deque()
 
-    def sent(self, seq: int, t_send_ms: int, nbytes: int) -> None:
+    def sent(self, seq: int, t_send_ms: int, nbytes: int, audio_tier: int | None = None) -> None:
+        """A frame left; `audio_tier` is its tier when it carries audio (for `acked`)."""
         self._flight[seq] = (t_send_ms, nbytes)
+        if audio_tier is not None:
+            self._audio_tier[seq] = audio_tier
 
-    def acked(self, seq: int, delivered: bool, t_deliver_ms: int, now_ms: int) -> None:
+    def acked(
+        self, seq: int, delivered: bool, t_deliver_ms: int, now_ms: int, tier: int | None = None
+    ) -> None:
+        """An ack; `tier` is the call's tier now.
+
+        An undelivered audio frame of a lower tier number than `tier` is one the relay dropped on
+        purpose after a step down (contract 4.2, `dropped_stale`): it is forgotten, not counted as
+        loss, so the shown loss does not jump to 60 % right after a tier change (#177).
+        """
         sent = self._flight.pop(seq, None)
+        audio_tier = self._audio_tier.pop(seq, None)
         if sent is None:  # unknown, already timed out or duplicate
+            return
+        if not delivered and tier is not None and audio_tier is not None and audio_tier < tier:
             return
         t_send, nbytes = sent
         delay = t_deliver_ms - t_send if delivered else None
@@ -134,6 +149,7 @@ class LinkMeter:
         for seq, (t_send, nbytes) in list(self._flight.items()):
             if now_ms - t_send >= self.timeout_ms:
                 del self._flight[seq]
+                self._audio_tier.pop(seq, None)
                 self._settled.append(Settled(seq, t_send, now_ms, nbytes, False, None))
         while self._settled and self._settled[0].t_settle_ms < now_ms - self.window_ms:
             self._settled.popleft()

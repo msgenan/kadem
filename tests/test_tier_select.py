@@ -37,6 +37,33 @@ def test_goodput_loss_and_one_way_delay() -> None:
     assert (s.tail_frames, s.tail_lost) == (4, 1)
 
 
+def test_stale_drops_after_a_step_down_are_not_loss() -> None:
+    # #177: after 1 -> 2 the relay drops the queued tier-1 audio on purpose (delivered:false).
+    m = LinkMeter(window_ms=1000)
+    for seq in range(4):
+        m.sent(seq, t_send_ms=seq * 10, nbytes=50, audio_tier=1)
+    m.acked(0, True, t_deliver_ms=50, now_ms=50, tier=1)
+    for seq in (1, 2, 3):  # the step down to tier 2 was accepted: stale drops
+        m.acked(seq, False, t_deliver_ms=60, now_ms=60, tier=2)
+    m.sent(4, t_send_ms=70, nbytes=20, audio_tier=2)
+    m.acked(4, True, t_deliver_ms=100, now_ms=100, tier=2)
+    s = m.sample(now_ms=200)
+    assert s.frames == 2 and s.delivered == 2
+    assert s.loss == 0
+
+
+def test_real_loss_still_counts_in_the_new_tier_and_for_text() -> None:
+    m = LinkMeter(window_ms=1000)
+    m.sent(0, t_send_ms=0, nbytes=20, audio_tier=2)  # audio of the current tier
+    m.sent(1, t_send_ms=10, nbytes=30)  # a text frame (no audio tier)
+    m.sent(2, t_send_ms=20, nbytes=20, audio_tier=2)
+    m.acked(0, False, t_deliver_ms=40, now_ms=40, tier=2)
+    m.acked(1, False, t_deliver_ms=50, now_ms=50, tier=3)
+    m.acked(2, True, t_deliver_ms=60, now_ms=60, tier=2)
+    s = m.sample(now_ms=200)
+    assert s.frames == 3 and s.delivered == 1
+
+
 @pytest.mark.parametrize("offset_ms", [-5000, 0, 5000])
 def test_delay_is_relative_so_a_clock_offset_cancels(offset_ms: int) -> None:
     # t_send is the edge's clock, t_deliver the relay's: the offset is in every raw delay.
