@@ -104,15 +104,7 @@ Mühür yazıldı ve test edildi: her kare ChaCha20-Poly1305 ile şifrelenir ve 
 türetilir (sözleşme 8.4, `src/kadem/gateway/seal.py`). Sahnedeki geçit sürecinde henüz açık değil (#132); açılmadan
 "hat şifreli" denmez.
 
-## Patent ve fikri mülkiyet
-
-**Patent başvurunuz var mı?**
-Hayır. Önceki teknik araştırması da yapılmadı; "ilk biz yaptık" demiyoruz. Kullandığımız parçalar hazır ve açık
-modeller (Opus, Mimi, Whisper, Piper). Bizim işimiz birleşim: aynı görüşmede yön başına kademe seçimi, kademeye
-çıkışın hatta yer ayrılmasına bağlanması, her kademede sesin yanında giden yazı ve uygulamasız, şebeke tarafında
-duran geçit. Korunabilir olup olmadığı patent araştırmasından sonra söylenir.
-
-[Sahip: hackathon sonrası niyet, örneğin "önce bir operatörle pilot, sonra koruma" ya da başka bir cümle.]
+## Lisans
 
 **Modellerin lisansı ticari kullanıma uygun mu?**
 Henüz doğrulanmadı; ürünleşmeden önce her model ve ses verisi için tek tek kontrol edilecek. Sahnede "evet"

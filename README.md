@@ -135,7 +135,7 @@ duruyor: [docs/demo.md](docs/demo.md), "Yedek uygulama demosu".
 
 ## Sık sorulanlar
 
-Patent, KVKK, baz istasyonu entegrasyonu, gecikme ve sınırlar: [docs/qa.md](docs/qa.md).
+KVKK, baz istasyonu entegrasyonu, gecikme ve sınırlar: [docs/qa.md](docs/qa.md).
 
 ## Geliştirme
 
