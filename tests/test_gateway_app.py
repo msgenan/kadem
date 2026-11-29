@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass, field
@@ -467,3 +468,59 @@ async def test_a_reused_leg_id_routes_to_the_new_call() -> None:
     await gw.on_relay({"type": "call_incoming", "call_id": "next", "tier": 3, "leg": 5})
     await gw.on_binary(frame)
     assert gw.legs == {5: "next"} and gw.sunk == {"new": 1, "next": 1}
+
+
+async def test_a_tone_stopped_before_it_starts_leaves_no_unawaited_coroutine() -> None:
+    # #189: the far side already plays when a phone comes up, so `handle_phone` spawns the
+    # ringback and `_start_receiver` stops it in the same step, before the task ever runs.
+    cfg = GatewayConfig("b", "a", Route("b", "meet"), relay_url="ws://127.0.0.1:9")
+    gw = Gateway(cfg, text=TextChannel(sample_rate=SAMPLE_RATE))
+    phone = Phone("p1")
+    ring = gateway_app.play_paced(phone, tone(1.0, 4.0), loop_forever=True)
+    task = gw._spawn(ring, "ring")
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    # CORO_CREATED here is the "coroutine 'play_paced' was never awaited" warning at teardown.
+    assert inspect.getcoroutinestate(ring) == inspect.CORO_CLOSED
+    assert not phone.played and not gw._tasks
+
+
+async def test_a_failing_spawned_task_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    cfg = GatewayConfig("b", "a", Route("b", "meet"), relay_url="ws://127.0.0.1:9")
+    gw = Gateway(cfg, text=TextChannel(sample_rate=SAMPLE_RATE))
+
+    async def boom() -> None:
+        raise ValueError("boom")
+
+    with caplog.at_level("ERROR", logger="kadem.gateway"):
+        task = gw._spawn(boom(), "boom")
+        with contextlib.suppress(ValueError):
+            await task
+        await asyncio.sleep(0)  # done callbacks run on the next loop step
+    assert "gw-b: boom failed" in caplog.text and not gw._tasks
+
+
+async def test_a_phone_answering_a_waiting_call_leaves_no_ringback_unawaited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #189 end to end: A dials before B's phone is up, so B's phone answers the waiting pair in
+    # `phone_up` and the ringback is stopped in the same step it was spawned.
+    rings: list[Any] = []
+    play_paced = gateway_app.play_paced
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        rings.append(coro := play_paced(*args, **kwargs))
+        return coro
+
+    monkeypatch.setattr(gateway_app, "play_paced", recording)
+    async with rig() as r:
+        phone_a, phone_b = Phone("leg-a-42"), Phone("leg-b-07")
+        r.call(r.a, phone_a)
+        await until(lambda: r.b.pairing.pairs)
+        r.call(r.b, phone_b)
+        await until(lambda: len(r.relay.calls) == 2 and r.a.inbound and r.b.inbound)
+        await asyncio.sleep(0)
+        assert rings and all(inspect.getcoroutinestate(c) != inspect.CORO_CREATED for c in rings)
+        await phone_a.hangup()
+        await until(lambda: phone_b.hung_up.is_set(), timeout=3)
