@@ -136,6 +136,16 @@ def test_cue_mixes_over_comfort_noise_and_counts_for_the_echo_gate() -> None:
     assert out[-1][0] == bytes(FRAME_BYTES)
 
 
+def test_a_cue_without_echo_does_not_count_for_the_echo_gate() -> None:
+    p = Playout(comfort_db=None, prebuffer_s=0.0)
+    p.cue(tone("down"), echo=False)
+    out = [p.pull(0.02 * i) for i in range(CUE_FRAMES)]
+    assert b"".join(pcm for pcm, _ in out) == tone("down")
+    assert [flag for _, flag in out] == [False] * CUE_FRAMES
+    p.add(bytes(FRAME_BYTES), 1.0, speech=True)  # TTS under no cue still counts
+    assert p.pull(1.0) == (bytes(FRAME_BYTES), True)
+
+
 def test_cue_is_mixed_over_audio_without_delaying_it() -> None:
     p = Playout(comfort_db=None, prebuffer_s=0.0)
     audio = np.full(round(0.2 * SAMPLE_RATE), 1000, dtype="<i2").tobytes()
@@ -275,4 +285,23 @@ async def test_receiver_cue_closes_the_echo_gate() -> None:
     assert not gate.is_open(clock.t)
     await play_out(rx, clock, 2.0)
     assert rx.spoken == 1
+    await rx.close()
+
+
+async def test_receiver_tier1_to_2_cue_leaves_the_echo_gate_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the tier 3 cue goes with TTS; a tier 1/2 cue must not mute the caller's next words."""
+    monkeypatch.setattr(receiver_mod, "_mimi_decoder", lambda model: FakeMimiDecoder())
+    phone, clock = FakePhone(b""), Clock()
+    gate = EchoGate()
+    rx = make(phone, clock, gate=gate, mimi=MimiPool(size=1, load=FakeModel), tier_cue=True)
+    for msg in _tier_frames():
+        await rx.handle(msg)
+    await rx.drain()
+    assert rx.cues == 1
+    for _ in range(50):
+        clock.t += 0.02
+        await rx.tick(clock.t)
+        assert gate.is_open(clock.t)
     await rx.close()

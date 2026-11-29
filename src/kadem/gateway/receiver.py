@@ -26,7 +26,8 @@ sending leg says its caller is speaking (`EchoGate.near_speaking`, #201): the ga
 rest of that sentence. Logs carry sizes, never text.
 
 With `KADEM_TIER_CUE=1` (`gateway.cue`, off by default) a change of the inbound tier plays a short
-tone into the phone (`Playout.cue`), counted by the echo gate like TTS speech.
+tone into the phone (`Playout.cue`); only the tier 3 cue, played with TTS, is counted by the echo
+gate, so a tier 1/2 cue does not mute the caller's next words.
 """
 
 from __future__ import annotations
@@ -257,7 +258,7 @@ class Receiver:
 
     async def _decode(self, frame: Frame) -> None:
         if self._cue is not None and (way := self._cue.frame(frame.kind, frame.tier, self.clock())):
-            self.playout.cue(tiercue.tone(way))
+            self.playout.cue(tiercue.tone(way), echo=frame.tier == 3)  # with TTS only
             self.cues += 1
             log.info("[%s] tier cue %s (tier %d)", self.call_id, way, frame.tier)
         if frame.kind == "audio":

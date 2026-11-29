@@ -31,7 +31,9 @@ Two pure stages per inbound leg; times are seconds on one monotonic clock, passe
   Tier cue (`gateway.cue`, off by default): `cue(pcm)` queues a short tone that is mixed over the
   frames `pull` gives, outside the queue, so no bound, cap or quiet skip drops it and it adds no
   delay. It does not start while TTS speech is playing or the near side is speaking (`hold_speech`),
-  and TTS speech does not start under it; `pull` counts its frames as speech for the echo gate.
+  and TTS speech does not start under it; `pull` counts its frames as speech for the echo gate only
+  when queued with `echo=True` (the tier 3 cue, played with TTS), so a tier 1/2 cue does not mute
+  the near side.
 """
 
 from __future__ import annotations
@@ -187,7 +189,7 @@ class Playout:
         self._backlog = 0  # audio bytes allowed past `max_audio_s`: what queued behind TTS
         self._playing = False
         self._since: float | None = None  # when audio arrived in an empty, stopped queue
-        self._cues: deque[bytes] = deque()  # tier cues waiting; the first may be playing
+        self._cues: deque[tuple[bytes, bool]] = deque()  # (cue, counts for the echo gate)
         self._cue_pos = 0  # bytes of the first cue already played
         self.underruns = 0
         self.dropped_bytes = 0
@@ -229,17 +231,20 @@ class Playout:
             self._take(excess)
             self.dropped_bytes += excess
 
-    def cue(self, pcm: bytes) -> None:
-        """Queue a tier cue (8 kHz s16le); one not yet started is replaced by the newer one."""
+    def cue(self, pcm: bytes, *, echo: bool = True) -> None:
+        """Queue a tier cue (8 kHz s16le); one not yet started is replaced by the newer one.
+
+        `echo`: `pull` counts its frames as speech for the echo gate.
+        """
         pcm = pcm[: len(pcm) - len(pcm) % 2]
         if not pcm:
             return
         while len(self._cues) > (1 if self._cue_pos else 0):  # keep only one that is playing
             self._cues.pop()
-        self._cues.append(pcm)
+        self._cues.append((pcm, echo))
 
     def pull(self, now: float, *, hold_speech: bool = False) -> tuple[bytes, bool]:
-        """The next 20 ms frame (always `FRAME_BYTES`) and whether any of it is TTS speech or a cue.
+        """The next 20 ms frame (`FRAME_BYTES`) and whether any of it is TTS speech or an echo cue.
 
         `hold_speech`: the near side is speaking, so TTS speech that has not started yet waits.
         """
@@ -247,7 +252,8 @@ class Playout:
         pcm, speech = self._pull(now, self._hold(now, hold_speech) or cueing)
         if not cueing:
             return pcm, speech
-        return self._mix_cue(pcm), True
+        echo = self._cues[0][1]
+        return self._mix_cue(pcm), speech or echo
 
     def _cue_may_start(self, hold_speech: bool) -> bool:
         """No TTS speech is part-played and the near side is not speaking."""
@@ -255,7 +261,7 @@ class Playout:
         return not hold_speech and not midway
 
     def _mix_cue(self, pcm: bytes) -> bytes:
-        cue = self._cues[0]
+        cue = self._cues[0][0]
         part = cue[self._cue_pos : self._cue_pos + len(pcm)]
         self._cue_pos += len(part)
         if self._cue_pos >= len(cue):
