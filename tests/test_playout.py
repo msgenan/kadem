@@ -413,3 +413,25 @@ def test_default_prebuffer_absorbs_wifi_jitter_up_to_110ms() -> None:
 
     assert gaps(Playout(comfort_db=None)) == 0
     assert gaps(Playout(prebuffer_s=0.06, comfort_db=None)) > 0
+
+
+def test_tier1_line_noise_above_the_quiet_floor_is_never_skipped() -> None:
+    # A real line whose noise floor sits above QUIET_DB (-35 dBFS vs -45): no frame counts as a
+    # pause, so nothing drains. The queue keeps main's depth: no gain, but no loss and no underrun.
+    p = Playout(comfort_db=None)
+    p.add(tone(0.6, 3000), 0.0)
+    floor = tone(0.06, round(10 ** (-35 / 20) * 32768))
+    _tier1_line(p, 6.0, lambda i: tone(0.06, 2000) if i % 34 < 17 else floor)
+    assert p.skipped_bytes == 0
+    assert p.dropped_bytes == 0
+    assert p.underruns == 0
+    assert p.queued_s >= 0.6
+
+
+def test_tier1_short_gaps_inside_speech_are_never_skipped() -> None:
+    # 60 ms gaps between words (3 quiet 20 ms frames, under QUIET_KEEP) stay even in a deep queue.
+    p = Playout(comfort_db=None)
+    p.add(tone(0.6, 3000), 0.0)
+    _tier1_line(p, 6.0, lambda i: tone(0.06, 2000) if i % 3 else tone(0.06, 1))
+    assert p.skipped_bytes == 0
+    assert p.queued_s >= 0.6
