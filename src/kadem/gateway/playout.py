@@ -15,9 +15,11 @@ Two pure stages per inbound leg; times are seconds on one monotonic clock, passe
   in dBFS (`off` plays digital silence). Decoded audio queued past `max_audio_s` is dropped,
   oldest first, to bound the delay. Queued TTS speech is never cut, and audio that arrives while
   TTS is queued (playing or held) waits behind it whole (#206: a 2-5 s tier 3 read-out would
-  otherwise drop the tier 2 audio of the step back). That backlog raises the bound until the queue
-  drains at the next pause, so it adds its delay once and is not dropped when the read-out ends.
-  The whole queue is bounded by `max_s`. Turn-taking (#201): `pull(hold_speech=True)` (the near
+  otherwise drop the tier 2 audio of the step back). That backlog raises the bound, so it is not
+  dropped when the read-out ends, and drains in the far side's pauses: while it lasts, quiet 20 ms
+  frames (rms under `quiet_db`) after the first `QUIET_KEEP` of a pause are skipped. Tier 1 sends
+  frames through pauses too, so the queue alone would never run dry. The whole queue is bounded by
+  `max_s`. Turn-taking (#201): `pull(hold_speech=True)` (the near
   side is speaking) does not start queued TTS speech; audio before it plays up to its first sample,
   then comfort noise, until the hold ends or the speech has waited `max_hold_s`. Speech already
   playing is never paused.
@@ -41,6 +43,8 @@ PREBUFFER_S = 0.06  # after an underrun, audio waits this long before it plays (
 MAX_AUDIO_S = 0.8  # decoded audio queued beyond this is dropped (over one 320 ms Mimi frame)
 MAX_S = 30.0  # bound for queued TTS speech
 MAX_HOLD_S = 8.0  # TTS waits at most this long for the near side to stop speaking (#201)
+QUIET_DB = -45.0  # a 20 ms frame of decoded audio under this rms (dBFS) is a pause (#206)
+QUIET_KEEP = 5  # the first frames of a pause are kept, so words do not run together (#206)
 COMFORT_DB = -70.0  # rms of the comfort noise in dBFS; None plays digital silence (#195: was -62)
 COMFORT_POLE = 0.75  # one-pole low-pass on the comfort noise: 2-4 kHz about 9 dB under 0-1 kHz
 COMFORT_ENV = "KADEM_COMFORT_DB"
@@ -148,11 +152,14 @@ class Playout:
         comfort_db: float | None = COMFORT_DB,
         seed: int | None = None,
         max_hold_s: float = MAX_HOLD_S,
+        quiet_db: float = QUIET_DB,
     ) -> None:
         self.prebuffer_s = prebuffer_s
         self.max_audio_s = max_audio_s
         self.max_s = max_s
         self.max_hold_s = max_hold_s
+        self._quiet = 10 ** (quiet_db / 20) * 32768
+        self._quiet_run = 0  # quiet frames in a row at the end of the queued audio
         self._held_since: float | None = None  # when TTS speech at the head started waiting
         self._comfort = 0.0 if comfort_db is None else 10 ** (comfort_db / 20) * 32768
         self._rng = np.random.default_rng(seed)
@@ -166,6 +173,7 @@ class Playout:
         self._since: float | None = None  # when audio arrived in an empty, stopped queue
         self.underruns = 0
         self.dropped_bytes = 0
+        self.skipped_bytes = 0  # quiet audio skipped to drain a backlog
 
     @property
     def queued_s(self) -> float:
@@ -178,6 +186,8 @@ class Playout:
     def add(self, pcm: bytes, now: float, *, speech: bool = False) -> None:
         """Queue 8 kHz s16le PCM; `speech` marks TTS so the echo gate can follow it."""
         pcm = pcm[: len(pcm) - len(pcm) % 2]
+        if not speech:
+            pcm = self._skip_quiet(pcm)
         if not pcm:
             return
         if self._bytes == 0 and not self._playing:
@@ -262,6 +272,20 @@ class Playout:
         self._bytes -= len(out)
         self._backlog = min(self._backlog, self._audio_bytes)  # shrinks as the queue drains
         return bytes(out), speech
+
+    def _skip_quiet(self, pcm: bytes) -> bytes:
+        """`pcm` without the quiet frames that a backlog lets go (#206)."""
+        out = bytearray()
+        for i in range(0, len(pcm), FRAME_BYTES):
+            frame = pcm[i : i + FRAME_BYTES]
+            level = np.sqrt(np.mean(np.frombuffer(frame, "<i2").astype(np.float64) ** 2))
+            self._quiet_run = self._quiet_run + 1 if level < self._quiet else 0
+            if self._quiet_run > QUIET_KEEP and self._backlog >= len(frame):
+                self._backlog -= len(frame)
+                self.skipped_bytes += len(frame)
+            else:
+                out += frame
+        return bytes(out)
 
     def _noise(self, n_bytes: int) -> bytes:
         if self._comfort == 0.0:
