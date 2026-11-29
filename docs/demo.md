@@ -113,7 +113,8 @@ yazılmayan alan relay'de önceki değerinde kalır.
 | 5 | 4 kbps | Sessizlikte yukarı deneme, kabul edilince kademe 2 |
 | 6 | 64 kbps, 40 sn | Kademe 1'e döner, gecikme ~86 ms; Opus 16 kbps'e genişler |
 
-**Kademe 3'te konuşma düzeni (4. adım).** Sırayla tek kişi konuşur; kısa cümle; cümleler arasında 3-4 sn bekleyin.
+**Kademe 3'te konuşma düzeni (4. adım).** Sırayla tek kişi konuşur; kısa cümle; karşıda okunan cümle bitmeden
+konuşmayın (okuma cümle sonundan ~1,5-2 sn sonra başlar, 2-5 sn sürer; #201).
 Cümle konuşma bitince yazıya çevrilir ve karşıda okunur (sakin sırada konuşma sonundan karşıda sese ~3,3 sn).
 İki kişi aynı anda konuşursa cümleler birikir ve gecikme ~10 sn'ye çıkar; sahnede bu durum oluşmamalı. Kademe 2'de
 başlayıp 0,6 kbps'e taşan cümle seslendirilmez: 0,6 adımına geçerken yeni cümleye başlamayın.
@@ -121,6 +122,9 @@ başlayıp 0,6 kbps'e taşan cümle seslendirilmez: 0,6 adımına geçerken yeni
 **Operatör notu.** 3. adımda (4 kbps, iniş) iki geçidin günlüğünde de `<çağrı>: tier 2 at 16 codebooks` satırı
 görünmeli (`a-b` Mac'te, `b-a` Windows'ta). Görünmüyorsa o geçit 8 codebook'ta kalmıştır: `KADEM_MIMI_WIDE_K=16`
 ayarlı değil ya da geçit eski sürümde (dd86437 ya da sonrası gerekir).
+4. adımda (kademe 3) `gw-a` günlüğündeki `sender ...-a-b: utterance N s` satırında N cümle süresine (4-5 sn) yakın
+olmalı. N 0,6-0,9 sn ise ya da satır hiç yoksa ve 0-3 sn önce `receiver [...-b-a] ... (tier 3), spoken` satırı varsa
+bu yankı kapısı çarpışmasıdır (#201): karşı tarafın okunan cümlesi konuşmanın üstüne geldi ve konuşma susturuldu.
 
 Kuru koşuda (main `aeb5522`, adımlar 20 sn) iki yön de 1 → 2 → 3 → 2 → 1 merdivenini yaptı; inişler 1-5 sn, 64 kbps'e
 dönüş 1-6 sn sürdü. `b-a` yönü 4 kbps'e inişte ~12 sn kademe 1'de kaldı (#184 bunu hedefler). Yukarı çıkış yalnız
