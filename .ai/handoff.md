@@ -22,7 +22,7 @@ Sunucu zayıf (4 eski vCPU, 3,8 GB, GPU yok): modeller dizüstülerde. Üretim h
 
 ## Sahip kararları (özet)
 - K1 telefon bacağı sunucuda Asterisk; K2 **sistem arar** (santral sahibi ve Salih'i dışarı arar; ortak numara
-  0212 945 42 34 başka ekibin asistanına gidiyor, 992 kuralına dokunulmaz); K3 ses yalnız konuşurken (VAD);
+  başka ekibin asistanına gidiyor, 992 kuralına dokunulmaz); K3 ses yalnız konuşurken (VAD);
   K4 lider + yönetici, kritik yol Opus, testçi/mekanik Sonnet, kart sınırı yok, kota engel değil.
 - Sorunsuz PR'ları lider sormadan birleştirir; sözleşme değişikliği sahip (+ Salih) onayıyla.
 - Hat çerçevesi ikili (binary); hat şifreli (seal, ChaCha20-Poly1305); içeriksiz log; KVKK: saklamıyoruz, normal
