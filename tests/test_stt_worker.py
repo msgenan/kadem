@@ -145,14 +145,16 @@ async def test_text_channel_gets_utterances_through_the_worker(backend: ProcessB
     assert utt.payload
 
 
-def test_transcriber_uses_the_shared_worker_unless_turned_off(
+def test_transcriber_uses_the_shared_worker_only_when_turned_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     local = FakeWhisper()
     monkeypatch.setattr(stt, "default_backend", lambda: local)
     monkeypatch.delenv(stt_worker.ENV, raising=False)
+    assert Transcriber().backend is local  # off by default
+    monkeypatch.setenv(stt_worker.ENV, "0")
+    assert Transcriber().backend is local
+    monkeypatch.setenv(stt_worker.ENV, "1")
     shared = Transcriber().backend
     assert shared is stt_worker.shared_backend() and isinstance(shared, ProcessBackend)
     assert shared.pid is None  # nothing spawned until the first utterance
-    monkeypatch.setenv(stt_worker.ENV, "0")
-    assert Transcriber().backend is local

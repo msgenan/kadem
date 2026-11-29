@@ -7,7 +7,7 @@ the hallucination filter and prosody stay in the caller's process; only Whisper 
 
 A worker that dies, hangs past `TIMEOUT_S` or fails to load its model is logged with its exit
 code and the request raises `SttWorkerError`; the next utterance starts a fresh worker.
-`KADEM_STT_PROCESS=0` keeps Whisper in the call process as before.
+Off by default: Whisper stays in the call process unless `KADEM_STT_PROCESS=1`.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ class SttWorkerError(RuntimeError):
 
 
 def enabled() -> bool:
-    return os.environ.get(ENV, "1").strip() not in ("0", "false", "no", "off")
+    return os.environ.get(ENV, "0").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _serve(conn: Connection, factory: Factory) -> None:
