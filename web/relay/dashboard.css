@@ -181,7 +181,7 @@ body.drawer-open .drawer { transform: none; }
 .dr-call { display: flex; flex-direction: column; gap: var(--s2); }
 .dr-state { font-size: var(--t-sm); }
 .dr-state small { margin-left: var(--s2); color: var(--muted); font-size: var(--t-xs); }
-.dr-btns { display: flex; gap: var(--s2); }
+.dr-btns { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .btn { font: inherit; font-size: var(--t-sm); font-weight: 500; cursor: pointer; padding: var(--s2) var(--s4); border-radius: var(--r-md); border: var(--rail) solid var(--line-strong); background: var(--surface); color: var(--text); display: inline-flex; gap: var(--s2); align-items: center; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--ink-on-color); }
 .btn.stop { color: var(--danger); border-color: var(--danger); }
