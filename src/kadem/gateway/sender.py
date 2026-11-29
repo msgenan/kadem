@@ -281,7 +281,7 @@ class SenderLeg:
         kind, now = msg.get("type"), rc.epoch_ms()
         if kind == "ack":
             delivered, t_deliver = bool(msg.get("delivered")), int(msg.get("t_deliver_ms", 0))
-            self._meter.acked(int(msg.get("seq", -1)), delivered, t_deliver, now)
+            self._meter.acked(int(msg.get("seq", -1)), delivered, t_deliver, now, self.tier)
             self._settled += 1
         elif kind == "call_accepted" and self.state == "calling":
             self.state, self.tier = "connected", int(msg.get("tier", self.tier))
@@ -589,7 +589,7 @@ class SenderLeg:
         if self._seal is not None:  # the tag counts as payload (contract 3)
             payload = self._seal.seal(self._seq, payload, tier=tier, kind=kind)
         now = rc.epoch_ms()
-        self._meter.sent(self._seq, now, len(payload))
+        self._meter.sent(self._seq, now, len(payload), tier if kind == "audio" else None)
         self._tx_frames += 1
         self._tx_bytes += len(payload)
         self._payload_last = len(payload)
