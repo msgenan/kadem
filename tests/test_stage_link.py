@@ -26,8 +26,8 @@ sl = _load()
 
 def test_default_schedule_is_the_stage_ladder():
     steps = sl.parse_steps(sl.DEFAULT_STEPS)
-    assert [s.link_kbps for s in steps] == [64, 3, 0.6, 3, 64]
-    assert all(s.duration_s == 20 for s in steps)
+    assert [s.link_kbps for s in steps] == [64, 10, 4, 0.6, 4, 64]
+    assert [s.duration_s for s in steps] == [20, 20, 20, 20, 20, 40]
     # every step resets loss and latency so a rehearsal leftover cannot stick (issue #119)
     assert all(s.loss_pct == 0 and s.latency_ms == 20 for s in steps)
     assert all(set(s.body()) == {"link_kbps", "loss_pct", "latency_ms"} for s in steps)

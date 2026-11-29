@@ -78,23 +78,26 @@ Ekranda ölçüm paneli. Telefonlar konuşurken Mac'in 3. penceresinde:
 uv run python scripts/stage_link.py --manual
 ```
 
-Öntanımlı çizelge iki linki (`a-b,b-a`) birlikte sürer: 64 → 3 → 0,6 → 3 → 64 kbps, her adımda kayıp %0 ve gecikme
-20 ms. `--manual` ile her adım Enter'a basılana kadar sürer; konuşmanın akışına göre ilerleyin. `--manual`
-olmadan adım başına 20 sn. Adımları önceden görmek için `--dry-run` (hiçbir şey göndermez). Kendi çizelgeniz için
+Öntanımlı çizelge iki linki (`a-b,b-a`) birlikte sürer: 64 → 10 → 4 → 0,6 → 4 → 64 kbps, her adımda kayıp %0 ve
+gecikme 20 ms. `--manual` ile her adım Enter'a basılana kadar sürer; konuşmanın akışına göre ilerleyin. `--manual`
+olmadan adım başına 20 sn, son 64 kbps adımı 40 sn (kademe 1'e dönüş görünsün diye). Adımları önceden görmek için
+`--dry-run` (hiçbir şey göndermez). Kendi çizelgeniz için
 `--steps saniye:kbps[:kayıp[:gecikme_ms]],...` ya da `--schedule dosya.json`; kayıp ve gecikmeyi her adımda yazın,
 yazılmayan alan relay'de önceki değerinde kalır.
 
 | Adım | Linkler | Beklenen (kuru koşu, iki geçit tek Mac'te, sahte telefonlar) |
 |---|---|---|
 | 1 | 64 kbps | İki yön kademe 1 (Opus), kayıp yok, gecikme ~86 ms |
-| 2 | 3 kbps | Birkaç saniye kayıp ve kuyruk (gecikme 450-560 ms), sonra kademe 2 (Mimi) |
-| 3 | 0,6 kbps | Kademe 3: ses gitmez, her konuşma bir yazı paketi olur, karşı geçit Piper ile okur |
-| 4 | 3 kbps | Sessizlikte yukarı deneme, kabul edilince kademe 2 |
-| 5 | 64 kbps | Kademe 1'e döner, gecikme ~86 ms |
+| 2 | 10 kbps | Kademe 1 kalır, Opus 16'dan 6 kbps'e iner |
+| 3 | 4 kbps | Birkaç saniye kayıp ve kuyruk, sonra kademe 2 (Mimi) |
+| 4 | 0,6 kbps | Kademe 3: ses gitmez, her konuşma bir yazı paketi olur, karşı geçit Piper ile okur |
+| 5 | 4 kbps | Sessizlikte yukarı deneme, kabul edilince kademe 2 |
+| 6 | 64 kbps, 40 sn | Kademe 1'e döner, gecikme ~86 ms; Opus 16 kbps'e genişler |
 
-Kuru koşuda `b-a` yönü tam 1 → 2 → 3 → 2 → 1 merdivenini yaptı. `a-b` yönü 3 kbps'te 1'den doğrudan 3'e indi ve
-64 kbps'e dönünce ~9 sn sonra ancak 2'ye çıkabildi (yukarı çıkış yalnız sessizlikte denenir ve kabul gerektirir,
-sözleşme 8.4). İlk provada iki ayrı makinede yeniden ölçün; yukarı çıkış yavaşsa 5. adımda konuşmaya ara verin.
+Kuru koşuda (main `aeb5522`, adımlar 20 sn) iki yön de 1 → 2 → 3 → 2 → 1 merdivenini yaptı; inişler 1-5 sn, 64 kbps'e
+dönüş 1-6 sn sürdü. `b-a` yönü 4 kbps'e inişte ~12 sn kademe 1'de kaldı (#184 bunu hedefler). Yukarı çıkış yalnız
+sessizlikte denenir ve kabul gerektirir (sözleşme 8.4); son adım bu yüzden 40 sn.
+İlk provada iki ayrı makinede yeniden ölçün; yukarı çıkış yavaşsa 6. adımda konuşmaya ara verin.
 
 Sahne bitince telefonları kapatın; iki geçit de çiftin bittiğini (`pair ... over`) yazar. Linkleri 64 kbps'e geri alın.
 
