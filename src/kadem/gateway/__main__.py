@@ -31,6 +31,7 @@ from kadem.codecs.opus import WIDE_BITRATE
 from kadem.gateway import audiosocket
 from kadem.gateway.app import Gateway, GatewayConfig
 from kadem.gateway.mimi_pool import DEFAULT_STREAMS, MimiPool
+from kadem.gateway.pacing import fine_timer
 from kadem.gateway.pairing import Route
 
 
@@ -101,7 +102,7 @@ def main(argv: list[str] | None = None) -> None:
         cfg.route.extension,
         "on" if cfg.kadem else "off",
     )
-    with contextlib.suppress(KeyboardInterrupt):
+    with fine_timer(), contextlib.suppress(KeyboardInterrupt):
         asyncio.run(gateway.run(warm=not args.no_warm))
 
 

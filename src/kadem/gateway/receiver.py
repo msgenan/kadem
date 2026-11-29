@@ -49,6 +49,7 @@ from kadem.gateway import frames as binframes
 from kadem.gateway.leg import SAMPLE_RATE as PHONE_RATE
 from kadem.gateway.leg import PhoneLeg
 from kadem.gateway.mimi_pool import MimiPool
+from kadem.gateway.pacing import now, sleep_until
 from kadem.gateway.playout import FRAME_S, Frame, Playout, Reorder, comfort_db_from_env
 from kadem.gateway.seal import LegSeal, SealError
 from kadem.gateway.segmenter import EchoGate
@@ -179,16 +180,15 @@ class Receiver:
 
     async def run(self) -> None:
         """Play into the leg every 20 ms until `close`."""
-        loop = asyncio.get_running_loop()
         for _ in range(LEAD_FRAMES):
             await self.tick(self.clock())
-        due = loop.time()
+        due = now()
         while not self._closed:
             await self.tick(self.clock())
             due += FRAME_S
-            if due < loop.time() - 10 * FRAME_S:  # stalled (laptop asleep): restart, no burst
-                due = loop.time()
-            await asyncio.sleep(max(0.0, due - loop.time()))
+            if due < now() - 10 * FRAME_S:  # stalled (laptop asleep): restart, no burst
+                due = now()
+            await sleep_until(due)
 
     async def drain(self) -> None:
         """Wait until every released frame is decoded (tests, and before a clean close)."""
