@@ -488,7 +488,9 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   buffer ordered by `seq` (gaps filled with silence, depth bounded, 20 ms pacing). Tier 3 → Piper reads each
   utterance into the phone leg, paced by its prosody.
 - **Echo gate**: while a gateway plays TTS into a phone leg (and for a short tail after), it does not cut or
-  transcribe utterances from that leg, so the far side's text is not sent back.
+  transcribe utterances from that leg, so the far side's text is not sent back. **Turn-taking** (#201): a tier-3
+  utterance that has not started playing waits while the near phone is inside an utterance (at most 8 s), so the
+  echo gate does not silence the near speaker; TTS that has started is not stopped.
 - **Seal** (G11, #113): with `KADEM_GATEWAY_KEY` (32 bytes as 64 hex characters, never in the repo or a log) set
   on both gateways, every frame payload of a pair is sealed with ChaCha20-Poly1305 by the sending gateway and
   opened by the receiving one (`kadem.gateway.seal`). The pair key is HKDF-SHA256 of the master key with info
