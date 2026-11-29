@@ -110,6 +110,9 @@ def test_comfort_level_from_env() -> None:
     assert comfort_db_from_env({"KADEM_COMFORT_DB": " OFF "}) is None
     with pytest.raises(ValueError, match="KADEM_COMFORT_DB"):
         comfort_db_from_env({"KADEM_COMFORT_DB": "loud"})
+    for bad in ("nan", "inf", "-inf", "6"):
+        with pytest.raises(ValueError, match="KADEM_COMFORT_DB"):
+            comfort_db_from_env({"KADEM_COMFORT_DB": bad})
 
 
 def test_prebuffer_then_steady_frames_in_order() -> None:

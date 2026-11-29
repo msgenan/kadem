@@ -49,9 +49,12 @@ def comfort_db_from_env(env: Mapping[str, str] | None = None) -> float | None:
     if raw == "off":
         return None
     try:
-        return float(raw)
+        db = float(raw)
     except ValueError:
-        raise ValueError(f"{COMFORT_ENV} must be a dBFS number or 'off', not {raw!r}") from None
+        db = float("nan")
+    if not -200.0 <= db <= 0.0:  # also rejects nan and inf, which would play garbage or full scale
+        raise ValueError(f"{COMFORT_ENV} must be a dBFS number up to 0 or 'off', not {raw!r}")
+    return db
 
 
 @dataclass(frozen=True)
