@@ -1,5 +1,7 @@
 # Kadem
 
+![Python 3.12+](docs/assets/badges/python.svg) ![uv](docs/assets/badges/uv.svg) ![FastAPI](docs/assets/badges/fastapi.svg) ![Asterisk AudioSocket](docs/assets/badges/asterisk.svg) ![Opus](docs/assets/badges/opus.svg) ![Mimi](docs/assets/badges/mimi.svg) ![Whisper](docs/assets/badges/whisper.svg) ![Piper](docs/assets/badges/piper.svg) ![pytest](docs/assets/badges/pytest.svg) ![Ruff](docs/assets/badges/ruff.svg) ![pyright](docs/assets/badges/pyright.svg)
+
 Bağlantı daraldığında kopmayan telefon görüşmesi. Kadem iki sıradan telefonun arasındaki dar hatta oturan bir ses
 katmanıdır: hattı sürekli ölçer, görüşmeyi hattın taşıyabileceği boyuta kendiliğinden indirir, hat düzelince geri
 çıkarır. Telefonlara uygulama kurulmaz; kullanıcı yalnız aramayı yapar.
@@ -24,6 +26,8 @@ Kullanım alanları: deprem ve sel sonrası daralan baz istasyonu omurgası, kı
 
 ## Neden üç kademe
 
+![Kademe merdiveni: kademe 1 Opus 16 kbps (taban 6), kademe 2 Mimi 2,2 kbps (taban 1,1), kademe 3 anlam paketi ~0,1-0,15 kbps; altta sahne çizelgesi 64, 10, 4, 0,6, 4, 64 kbps.](docs/assets/tier-ladder.svg)
+
 Her kademe bir öncekinin sığmadığı hatta çalışır ve bir öncekinin taşıdığı bir şeyi bırakır:
 
 - **Kademe 1** telefon kalitesidir; tabanı 6 kbps. Hat bunun altına inince Opus sesi kesik kesik gelir.
@@ -38,13 +42,7 @@ kademe içinde karşılanır (kademe 1'de 16 → 6 kbps, kademe 2'de 16 → 8 co
 
 ## Mimari
 
-```
-telefon A ──(PSTN, G.711)── santral ──SIP── sunucu: Asterisk (AudioSocket) + relay (dar hat simülatörü)
-                                                    │ SSH tünelleri
-             geçit A (Mac)  <── a-b ve b-a, iki ayrı dar hat yönü ──>  geçit B (Windows, GPU)
-             Whisper, Mimi, Opus, Piper                                Whisper, Mimi, Opus, Piper
-telefon B ──(PSTN, G.711)── santral ──SIP── (aynı Asterisk)
-```
+![Kadem mimarisi: iki telefon santral üzerinden sunucudaki Asterisk'e bağlanır; Asterisk her telefon bacağını AudioSocket ile kendi geçidine verir; iki geçit arasındaki dar hat sunucudaki relay'dir, a-b ve b-a iki ayrı yön.](docs/assets/architecture.svg)
 
 - **Santral** iki telefonu dışarı arar ve bacakları sunucudaki Asterisk'e verir; Asterisk sesi AudioSocket ile
   geçitlere aktarır.

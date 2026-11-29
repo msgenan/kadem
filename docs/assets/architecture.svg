@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 572" width="1000" height="572" role="img" aria-labelledby="t d">
+<title id="t">Kadem mimarisi</title>
+<desc id="d">Telefon A ve Telefon B santrale PSTN G.711 ile bağlı. Santral SIP ile ekip sunucusundaki Asterisk'e bağlanır. Asterisk her telefon bacağını AudioSocket ve ssh -R tüneliyle Geçit A'ya (Mac) ve Geçit B'ye (Windows, GPU) verir; A bacağında isteğe bağlı 120 ms ara tampon var. Geçitler arasındaki dar hat sunucudaki relay'dir: a-b ve b-a iki ayrı yön.</desc>
+<defs>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#675c4b"/></marker>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#1d4f91"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="999" height="571" rx="16" fill="#f7f1e3" stroke="rgba(42,36,28,0.26)"/>
+<g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,'Helvetica Neue',Arial,sans-serif">
+<rect x="290" y="150" width="420" height="370" rx="14" fill="rgba(228,217,193,0.45)" stroke="rgba(42,36,28,0.26)" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="306.0" y="172.0" font-size="11" fill="#675c4b" text-anchor="start" font-weight="600" letter-spacing="1.2">EKİP SUNUCUSU</text>
+<rect x="30" y="40" width="180" height="70" rx="10" fill="#fbf8ef" stroke="rgba(42,36,28,0.26)" stroke-width="1.2"/>
+<text x="120.0" y="70.0" font-size="16" fill="#2a241c" text-anchor="middle" font-weight="600">Telefon A</text>
+<text x="120.0" y="92.0" font-size="12.5" fill="#675c4b" text-anchor="middle" font-weight="400">sıradan telefon</text>
+<rect x="410" y="40" width="180" height="70" rx="10" fill="#fbf8ef" stroke="rgba(42,36,28,0.26)" stroke-width="1.2"/>
+<text x="500.0" y="70.0" font-size="16" fill="#2a241c" text-anchor="middle" font-weight="600">Santral (PBX)</text>
+<text x="500.0" y="92.0" font-size="12.5" fill="#675c4b" text-anchor="middle" font-weight="400">hackathon santrali</text>
+<rect x="790" y="40" width="180" height="70" rx="10" fill="#fbf8ef" stroke="rgba(42,36,28,0.26)" stroke-width="1.2"/>
+<text x="880.0" y="70.0" font-size="16" fill="#2a241c" text-anchor="middle" font-weight="600">Telefon B</text>
+<text x="880.0" y="92.0" font-size="12.5" fill="#675c4b" text-anchor="middle" font-weight="400">sıradan telefon</text>
+<path d="M210 75 H410" fill="none" stroke="#675c4b" stroke-width="1.6" marker-start="url(#ag)" marker-end="url(#ag)"/>
+<path d="M590 75 H790" fill="none" stroke="#675c4b" stroke-width="1.6" marker-start="url(#ag)" marker-end="url(#ag)"/>
+<text x="310.0" y="66.0" font-size="12" fill="#675c4b" text-anchor="middle" font-weight="400">PSTN · G.711</text>
+<text x="690.0" y="66.0" font-size="12" fill="#675c4b" text-anchor="middle" font-weight="400">PSTN · G.711</text>
+<path d="M500 110 V190" fill="none" stroke="#675c4b" stroke-width="1.6" marker-start="url(#ag)" marker-end="url(#ag)"/>
+<text x="512.0" y="138.0" font-size="12" fill="#675c4b" text-anchor="start" font-weight="400">SIP · RTP G.711</text>
+<rect x="400" y="190" width="200" height="76" rx="10" fill="#fbf8ef" stroke="rgba(42,36,28,0.26)" stroke-width="1.2"/>
+<text x="500.0" y="222.0" font-size="16" fill="#2a241c" text-anchor="middle" font-weight="600">Asterisk</text>
+<text x="500.0" y="244.0" font-size="12" fill="#675c4b" text-anchor="middle" font-weight="400">AudioSocket · 8 kHz, 20 ms</text>
+<path d="M400 228 H145 V380" fill="none" stroke="#675c4b" stroke-width="1.6" marker-start="url(#ag)" marker-end="url(#ag)"/>
+<path d="M600 228 H855 V380" fill="none" stroke="#675c4b" stroke-width="1.6" marker-start="url(#ag)" marker-end="url(#ag)"/>
+<text x="157.0" y="312.0" font-size="12" fill="#675c4b" text-anchor="start" font-weight="400">AudioSocket</text>
+<text x="157.0" y="328.0" font-size="12" fill="#675c4b" text-anchor="start" font-weight="400">ssh -R tüneli</text>
+<text x="843.0" y="312.0" font-size="12" fill="#675c4b" text-anchor="end" font-weight="400">AudioSocket</text>
+<text x="843.0" y="328.0" font-size="12" fill="#675c4b" text-anchor="end" font-weight="400">ssh -R tüneli</text>
+<rect x="300" y="209" width="90" height="38" rx="8" fill="#fbf8ef" stroke="#675c4b" stroke-width="1.2" stroke-dasharray="3 3"/>
+<text x="345.0" y="225.0" font-size="11.5" fill="#4d4437" text-anchor="middle" font-weight="600">ara tampon</text>
+<text x="345.0" y="240.0" font-size="11" fill="#675c4b" text-anchor="middle" font-weight="400">120 ms</text>
+<rect x="400" y="392" width="200" height="106" rx="10" fill="#dbe5f2" stroke="#1d4f91" stroke-width="1.6"/>
+<text x="500.0" y="422.0" font-size="16" fill="#1d4f91" text-anchor="middle" font-weight="700">relay</text>
+<text x="500.0" y="443.0" font-size="12.5" fill="#4d4437" text-anchor="middle" font-weight="400">dar hat simülatörü</text>
+<text x="500.0" y="462.0" font-size="12" fill="#675c4b" text-anchor="middle" font-weight="400">her yön ayrı:</text>
+<text x="500.0" y="478.0" font-size="12" fill="#675c4b" text-anchor="middle" font-weight="400">bant · gecikme · kayıp</text>
+<rect x="30" y="380" width="230" height="130" rx="10" fill="#fbf8ef" stroke="rgba(42,36,28,0.26)" stroke-width="1.2"/>
+<text x="145.0" y="410.0" font-size="16" fill="#2a241c" text-anchor="middle" font-weight="600">Geçit A</text>
+<text x="145.0" y="431.0" font-size="12.5" fill="#675c4b" text-anchor="middle" font-weight="400">Mac (Apple Silicon)</text>
+<text x="145.0" y="461.0" font-size="12" fill="#4d4437" text-anchor="middle" font-weight="400">Whisper · Mimi · Opus · Piper</text>
+<text x="145.0" y="481.0" font-size="12" fill="#675c4b" text-anchor="middle" font-weight="400">hattı ölçer, kademeyi seçer</text>
+<rect x="740" y="380" width="230" height="130" rx="10" fill="#fbf8ef" stroke="rgba(42,36,28,0.26)" stroke-width="1.2"/>
+<text x="855.0" y="410.0" font-size="16" fill="#2a241c" text-anchor="middle" font-weight="600">Geçit B</text>
+<text x="855.0" y="431.0" font-size="12.5" fill="#675c4b" text-anchor="middle" font-weight="400">Windows, GPU</text>
+<text x="855.0" y="461.0" font-size="12" fill="#4d4437" text-anchor="middle" font-weight="400">Whisper · Mimi · Opus · Piper</text>
+<text x="855.0" y="481.0" font-size="12" fill="#675c4b" text-anchor="middle" font-weight="400">hattı ölçer, kademeyi seçer</text>
+<path d="M260 428 H398" fill="none" stroke="#1d4f91" stroke-width="2.6" marker-end="url(#ab)"/>
+<path d="M602 428 H738" fill="none" stroke="#1d4f91" stroke-width="2.6" marker-end="url(#ab)"/>
+<path d="M398 466 H262" fill="none" stroke="#1d4f91" stroke-width="2.6" marker-end="url(#ab)"/>
+<path d="M738 466 H604" fill="none" stroke="#1d4f91" stroke-width="2.6" marker-end="url(#ab)"/>
+<text x="330.0" y="420.0" font-size="12" fill="#1d4f91" text-anchor="middle" font-weight="600">a-b</text>
+<text x="330.0" y="486.0" font-size="12" fill="#1d4f91" text-anchor="middle" font-weight="600">b-a</text>
+<text x="670.0" y="420.0" font-size="12" fill="#1d4f91" text-anchor="middle" font-weight="600">a-b</text>
+<text x="670.0" y="486.0" font-size="12" fill="#1d4f91" text-anchor="middle" font-weight="600">b-a</text>
+<path d="M40 544 H76" stroke="#1d4f91" stroke-width="2.6"/>
+<text x="84.0" y="548.0" font-size="12" fill="#4d4437" text-anchor="start" font-weight="400">dar hat: iki ayrı yön, her biri kendi kademesinde</text>
+<path d="M420 544 H456" stroke="#675c4b" stroke-width="1.6"/>
+<text x="464.0" y="548.0" font-size="12" fill="#4d4437" text-anchor="start" font-weight="400">telefon bacağı</text>
+<rect x="590" y="535" width="30" height="14" rx="3" fill="none" stroke="#675c4b" stroke-width="1.2" stroke-dasharray="3 3"/>
+<text x="628.0" y="548.0" font-size="12" fill="#4d4437" text-anchor="start" font-weight="400">isteğe bağlı (docs/server.md, bölüm 9)</text>
+</g>
+</svg>
