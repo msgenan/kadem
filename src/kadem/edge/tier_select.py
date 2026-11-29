@@ -32,6 +32,13 @@ the relay's admission (contract 4.2) has the last word on going up.
   relay's queue fast, #170). These steps never reach the relay: the sender applies the new rate
   and calls `rate_applied`, and the measurement starts over then. The gateway narrows at the next
   frame and widens at the next pause between utterances.
+  Tier 1 sends in pauses too (#176), but its silent frames are small (about 3 kbps at either
+  rate), so a link narrower than the floor carries them without a queue and looks good: calm
+  in silence proves nothing about the wide rate (#184, a 4 kbps link widened in a pause and
+  reached tier 2 only at the next utterance, after the narrowing's settle). Tier 1 therefore
+  widens only on a *busy* good measurement (`goodput_kbps` at least `busy_kbps`: the floor
+  carrying speech) and once the calm since the last change has held `wide_busy_ms` of them; a
+  widening is proven only by `wide_busy_ms` of busy good time at the wide rate too.
   A sender that waits for a pause to narrow too (at most `rate_wait_ms`) leaves the selector
   watching only for a sharp drop meanwhile (then tier 2 at once), so frames still sent wide do
   not count against the floor; a pause that never comes lets tier 2 follow after the wait. A
@@ -94,6 +101,10 @@ class SelectConfig:
     widen_carry: float = 0.95  # an unproven widening that the link carries less of has failed
     # Down into tier 2 wide only if the link carried this much more than the wide rate (#174).
     wide_margin: float = 1.15
+    # Tier 1 carrying speech: the floor sends 6.4 kbps in speech, ~2.8 in silence (16 kbps: 3.2).
+    busy_kbps: float = 5.0
+    wide_busy_ms: int = 4000  # busy good time a tier-1 widening needs before it, and to be proven
+    busy_tick_ms: int = 1000  # a gap between decisions longer than this counts as this much
 
 
 def verdict(s: Sample, cfg: SelectConfig) -> Verdict:
@@ -178,6 +189,9 @@ class TierSelector:
         self.wide_hold_ms = self.cfg.wide_hold_ms
         self._widened_ms: int | None = None  # the last widening, until proven
         self._probe_queue = False  # on the floor after a narrowing: the wide queue still drains
+        self._busy_ms = 0  # busy good time in tier 1 since `_busy_calm_ms` (#184)
+        self._busy_calm_ms = now_ms
+        self._decided_ms = now_ms
 
     def has_step(self, tier: int) -> bool:
         """`tier` has a wide step above its floor."""
@@ -208,9 +222,15 @@ class TierSelector:
         v = verdict(s, cfg)
         if v in ("ok", "bad"):
             self._calm_ms = now_ms
+        busy = self._count_busy(s, v, now_ms)
         if v == "good" and self._up_ms is not None and now_ms - self._calm_ms >= cfg.probe_ms:
             self.hold_ms, self._up_ms = cfg.up_hold_ms, None  # the last up-step held
-        if v == "good" and self._widened_ms is not None and now_ms - self._calm_ms >= cfg.probe_ms:
+        if (
+            v == "good"
+            and self._widened_ms is not None
+            and now_ms - self._calm_ms >= cfg.probe_ms
+            and self._busy_enough()
+        ):
             self.wide_hold_ms, self._widened_ms = cfg.wide_hold_ms, None  # the widening held
         if v == "good":
             self._probe_queue = False
@@ -245,9 +265,24 @@ class TierSelector:
             self.hold_ms
         ):
             return self._ask(self.tier - 1, now_ms)
-        if self.has_step(self.tier) and not self.wide and calm_ms >= self.wide_hold_ms:
+        proof = self.tier != 1 or (busy and self._busy_enough())  # tier 1: carrying speech now
+        if self.has_step(self.tier) and not self.wide and calm_ms >= self.wide_hold_ms and proof:
             self._step_rate(True, now_ms)
         return None
+
+    def _count_busy(self, s: Sample, v: Verdict, now_ms: int) -> bool:
+        """This decision is a busy good one in tier 1; add it to the busy time of the calm."""
+        if self._busy_calm_ms != self._calm_ms:  # the calm restarted: so does its busy time
+            self._busy_calm_ms, self._busy_ms = self._calm_ms, 0
+        busy = self.tier == 1 and v == "good" and s.goodput_kbps >= self.cfg.busy_kbps
+        if busy:
+            self._busy_ms += min(now_ms - self._decided_ms, self.cfg.busy_tick_ms)
+        self._decided_ms = now_ms
+        return busy
+
+    def _busy_enough(self) -> bool:
+        """Tier 1's calm has held `wide_busy_ms` of busy good time (other tiers: always)."""
+        return self.tier != 1 or self._busy_ms >= self.cfg.wide_busy_ms
 
     def _sharp(self, s: Sample) -> bool:
         """`sharp`, or in tier 2 a queue under which the link carries less than the floor's share

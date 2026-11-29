@@ -183,8 +183,19 @@ def test_a_queue_building_now_is_bad_before_the_median_moves() -> None:
 # --- selector alone ------------------------------------------------------------------------
 
 BAD = Sample(frames=30, delivered=0, loss=1.0, tail_frames=30, tail_lost=30)
-GOOD = Sample(frames=10, delivered=10, delay_ms=90, trend_ms=0, tail_frames=100)
+GOOD = Sample(frames=10, delivered=10, goodput_kbps=6.4, delay_ms=90, trend_ms=0, tail_frames=100)
 SILENT = Sample()
+
+
+def calm(sel: TierSelector, s: Sample, t0: int, t1: int) -> int | None:
+    """Decide on `s` every 250 ms after `t0` up to `t1`, as the gateway ticks; the last answer.
+
+    Tier 1 counts busy time between decisions (#184), so a widening needs the ticks.
+    """
+    out = None
+    for t in [*range(t0 + 250, t1, 250), t1]:
+        out = sel.decide(s, t)
+    return out
 
 
 def test_down_is_immediate_after_settling_but_up_waits() -> None:
@@ -277,7 +288,7 @@ def test_floor_widens_after_the_hold_and_a_failed_widening_backs_off() -> None:
     sel.accepted(1, CFG.up_hold_ms)
     assert not sel.wide  # up from tier 2: the floor first
     t = CFG.up_hold_ms
-    assert sel.decide(GOOD, t + CFG.wide_hold_ms - 1) is None
+    assert calm(sel, GOOD, t, t + CFG.wide_hold_ms - 1) is None and not sel.wide
     assert sel.decide(GOOD, t + CFG.wide_hold_ms) is None and sel.wide  # widen, no relay message
     t += CFG.wide_hold_ms
     sel.rate_applied(t + 100)
@@ -287,7 +298,7 @@ def test_floor_widens_after_the_hold_and_a_failed_widening_backs_off() -> None:
     assert sel.wide_hold_ms == 4 * CFG.wide_hold_ms
     t2 = t + 100 + CFG.settle_ms
     sel.rate_applied(t2)
-    assert sel.decide(GOOD, t2 + CFG.wide_hold_ms) is None and not sel.wide
+    assert calm(sel, GOOD, t2, t2 + 4 * CFG.wide_hold_ms - 1) is None and not sel.wide
     assert sel.decide(GOOD, t2 + 4 * CFG.wide_hold_ms) is None and sel.wide
 
 
@@ -322,7 +333,7 @@ def test_a_failed_widening_goes_back_to_the_floor_even_on_a_sharp_drop() -> None
     assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide
     t = CFG.settle_ms
     sel.rate_applied(t)
-    assert sel.decide(GOOD, t + CFG.wide_hold_ms) is None and sel.wide  # widen, not proven yet
+    assert calm(sel, GOOD, t, t + CFG.wide_hold_ms) is None and sel.wide  # widen, not proven yet
     t += CFG.wide_hold_ms
     sel.rate_applied(t)
     assert sel.decide(SHARP, t + CFG.settle_ms) is None and not sel.wide  # the floor fit before
@@ -360,7 +371,11 @@ class Call:
         wide: tuple[int, int] | None = None,
         pause_ms: int = 1500,
         wide2: tuple[int, int] | None = None,
+        speech: list[tuple[int, int]] | None = None,
     ) -> None:
+        # Talk spurts (start, end ms): tier 1 sends small frames between them, tier 2 nothing (VAD),
+        # and a widening waits for the next silence instead of every `pause_ms` (#184).
+        self.speech = speech
         self.offset_ms = offset_ms  # relay clock minus edge clock, in every t_deliver_ms
         self.audio = audio or AUDIO
         self.jitter_ms = jitter_ms  # extra 0..jitter_ms on each delivery (not a queue)
@@ -439,7 +454,10 @@ class Call:
                     every, nbytes = self.wide
                 if self.tier == 2 and self.sent_wide and self.wide2 is not None:
                     every, nbytes = self.wide2
-                self._send(nbytes)
+                if not self.speaking:
+                    nbytes = SILENT_BYTES[self.sent_wide] if self.tier == 1 else 0
+                if nbytes:
+                    self._send(nbytes)
                 self.next_audio = self.now + every
             if self.now >= self.next_text:
                 self._send(TEXT_BYTES, text=True)
@@ -463,14 +481,23 @@ class Call:
             return
         want = self.sel.wide
         if want != self.sent_wide:
-            if want and self.now % self.pause_ms:
+            pause = not self.speaking if self.speech is not None else self.now % self.pause_ms == 0
+            if want and not pause:
                 return
             self.sent_wide = want
             (self.rates if self.tier == 1 else self.ks).append((self.now, want))
         self.sel.rate_applied(self.now)
 
+    @property
+    def speaking(self) -> bool:
+        return self.speech is None or any(a <= self.now < b for a, b in self.speech)
+
     def set_kbps(self, kbps: float) -> None:
         self.link.update(self.now, link_kbps=kbps)
+
+
+# Tier 1's frames in silence, at the floor and wide (dry run 04:00, relay payload: ~2.8 / 3.2 kbps).
+SILENT_BYTES = {False: 21, True: 24}
 
 
 def test_narrowing_link_steps_1_2_3_fast_and_without_skipping() -> None:
@@ -704,13 +731,50 @@ def test_a_link_between_the_rates_does_not_oscillate(
     assert sum(1 for _, wide in call.rates if wide) <= 3
 
 
+STAGE_KBPS = (64.0, 10.0, 4.0, 0.6, 4.0, 64.0)  # the stage schedule, 20 s a step (dry run 04:00)
+
+
+def turns(seed: int, mine: int) -> list[tuple[int, int]]:
+    """Two callers taking 4-6.5 s turns 1-3 s apart, as in the dry run; `mine`: this one's."""
+    rng = random.Random(seed)
+    t, i, out = rng.randint(0, 3000), 0, []
+    while t < 130_000:
+        length = rng.randint(4000, 6500)
+        if i % 2 == mine:
+            out.append((t, t + length))
+        t += length + rng.randint(1000, 3000)
+        i += 1
+    return out
+
+
+@pytest.mark.parametrize("mine", [0, 1])
+@pytest.mark.parametrize("seed", range(10))
+def test_the_stage_schedule_reaches_tier2_at_the_first_speech_on_4_kbps(
+    seed: int, mine: int
+) -> None:
+    # #184: after the 10 kbps step the floor widened in a pause on the 4 kbps link (its silent
+    # frames fit without a queue) and reached tier 2 12 s after the step, behind the narrowing's
+    # settle. Silence on the 4 kbps link tells nothing, so the first speech after the step counts.
+    speech = turns(seed, mine)
+    call = Call(wide=WIDE, seed=seed, speech=speech)
+    for i, kbps in enumerate(STAGE_KBPS):
+        call.set_kbps(kbps)
+        call.run((i + 1) * 20_000)
+        if i == 2:  # 0.6 kbps can lose a text frame at its k2 -> k3 step, as on main
+            assert call.lost_text == 0
+    first = next(max(a, 40_000) for a, b in speech if b > 40_000)
+    tier2 = next(t for t, tier in call.changes if tier == 2 and t >= 40_000)
+    assert tier2 - first <= 1500
+    assert not [t for t, wide in call.rates if wide and 40_000 <= t < 60_000]
+
+
 def test_failed_widenings_back_off_x4_and_a_proven_one_resets() -> None:
     sel = TierSelector(1, now_ms=0, wide_step=True)
     assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide
     t = CFG.settle_ms
     sel.rate_applied(t)
     assert sel.wide_hold_ms == CFG.wide_hold_ms  # the call's start at 12 kbps was no widening
-    assert sel.decide(GOOD, t + CFG.wide_hold_ms - 1) is None and not sel.wide
+    assert calm(sel, GOOD, t, t + CFG.wide_hold_ms - 1) is None and not sel.wide
     assert sel.decide(GOOD, t + CFG.wide_hold_ms) is None and sel.wide
     t += CFG.wide_hold_ms
     sel.rate_applied(t)
@@ -718,11 +782,35 @@ def test_failed_widenings_back_off_x4_and_a_proven_one_resets() -> None:
     assert sel.wide_hold_ms == 4 * CFG.wide_hold_ms
     t += CFG.settle_ms
     sel.rate_applied(t)
-    assert sel.decide(GOOD, t + 4 * CFG.wide_hold_ms) is None and sel.wide
+    assert calm(sel, GOOD, t, t + 4 * CFG.wide_hold_ms) is None and sel.wide
     t += 4 * CFG.wide_hold_ms
     sel.rate_applied(t)
-    sel.decide(GOOD, t + CFG.probe_ms)  # this one held
+    calm(sel, GOOD, t, t + CFG.probe_ms)  # this one held
     assert sel.wide_hold_ms == CFG.wide_hold_ms
+
+
+QUIET = dataclasses.replace(GOOD, goodput_kbps=2.8)  # tier 1 in silence: small frames, no queue
+
+
+def test_tier1_widens_and_proves_a_widening_only_while_it_carries_speech() -> None:
+    # #184: a 4 kbps link carries tier 1's silent frames without a queue, so calm in silence
+    # proves nothing about the wide rate.
+    sel = TierSelector(1, now_ms=0, wide_step=True)
+    assert sel.decide(MILD, CFG.settle_ms) is None and not sel.wide
+    t = CFG.settle_ms
+    sel.rate_applied(t)
+    assert calm(sel, QUIET, t, t + 3 * CFG.wide_hold_ms) is None and not sel.wide
+    t += 3 * CFG.wide_hold_ms
+    assert calm(sel, GOOD, t, t + CFG.wide_busy_ms - 250) is None and not sel.wide
+    assert sel.decide(QUIET, t + CFG.wide_busy_ms) is None and not sel.wide  # only while busy now
+    assert sel.decide(GOOD, t + CFG.wide_busy_ms + 250) is None and sel.wide
+    t += CFG.wide_busy_ms + 250
+    sel.rate_applied(t)
+    # Silence under the widening does not prove it either: the next queue counts it as failed.
+    calm(sel, QUIET, t, t + 2 * CFG.probe_ms)
+    t += 2 * CFG.probe_ms
+    assert sel.decide(MILD, t + 250) is None and not sel.wide
+    assert sel.wide_hold_ms == 4 * CFG.wide_hold_ms
 
 
 def test_the_floor_drains_a_narrowing_queue_in_place() -> None:

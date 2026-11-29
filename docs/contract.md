@@ -440,7 +440,10 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   once. While the floor drains the queue a narrowing left (it delivers at least 90 % of what is sent), it does not
   step down. Up from the floor it widens after its own hold (20 s, ×4 after each widening that failed, reset only
   by one that held), and an unproven widening ends as soon as a queue starts under it (the newest deliveries
-  100 ms late), without waiting to settle. A call that climbs back from tier 2 lands on the floor first. Rate
+  100 ms late), without waiting to settle. Silence is no proof (#184): tier 1's silent frames (~3 kbps) cross a
+  link narrower than the floor without a queue, so the floor widens only on a good measurement while it carries
+  speech (goodput ≥ 5 kbps) and once the calm since the last change has held 4 s of such measurements, and a
+  widening counts as held only after 4 s of them at the wide rate too. A call that climbs back from tier 2 lands on the floor first. Rate
   steps send no relay message (the floor is what admission reserved). The sender keeps a floor encoder warm next
   to the wide one in tier 1 (both fed the same audio), so a **narrowing takes effect at the next frame, also
   inside speech**: the far decoder goes on from the floor stream without a seam, and a widening that queues does
