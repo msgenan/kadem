@@ -10,14 +10,18 @@ Two pure stages per inbound leg; times are seconds on one monotonic clock, passe
 - `Playout` holds decoded 8 kHz PCM and gives exactly one 20 ms frame per `pull`. After an
   underrun it waits `prebuffer_s` before playing again, which absorbs arrival jitter; in tier 2,
   gated by the sender's VAD (K3), every talk spurt starts so. An empty queue plays soft comfort
-  noise, so the line does not sound dead. Decoded audio queued past `max_audio_s` is dropped,
+  noise, so the line does not sound dead: white noise through a one-pole low-pass, so its treble
+  falls like a real line's background instead of hissing (#195). `KADEM_COMFORT_DB` sets its level
+  in dBFS (`off` plays digital silence). Decoded audio queued past `max_audio_s` is dropped,
   oldest first, to bound the delay; queued TTS speech is never cut by it (audio that arrives while
   TTS is queued waits behind it), and the whole queue is bounded by `max_s`.
 """
 
 from __future__ import annotations
 
+import os
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -30,9 +34,24 @@ REORDER_FRAMES = 16  # ... or until this many later frames are held
 PREBUFFER_S = 0.06  # after an underrun, audio waits this long before it plays (#144: was 100 ms)
 MAX_AUDIO_S = 0.8  # decoded audio queued beyond this is dropped (over one 320 ms Mimi frame)
 MAX_S = 30.0  # bound for queued TTS speech
-COMFORT_DB = -62.0  # rms of the comfort noise in dBFS; None plays digital silence
+COMFORT_DB = -70.0  # rms of the comfort noise in dBFS; None plays digital silence (#195: was -62)
+COMFORT_POLE = 0.75  # one-pole low-pass on the comfort noise: 2-4 kHz about 9 dB under 0-1 kHz
+COMFORT_ENV = "KADEM_COMFORT_DB"
 
 _BYTES_PER_S = SAMPLE_RATE * 2
+
+
+def comfort_db_from_env(env: Mapping[str, str] | None = None) -> float | None:
+    """Comfort noise level from `KADEM_COMFORT_DB`: dBFS, `off` for silence, unset for default."""
+    raw = (os.environ if env is None else env).get(COMFORT_ENV, "").strip().lower()
+    if not raw:
+        return COMFORT_DB
+    if raw == "off":
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        raise ValueError(f"{COMFORT_ENV} must be a dBFS number or 'off', not {raw!r}") from None
 
 
 @dataclass(frozen=True)
@@ -124,6 +143,7 @@ class Playout:
         self.max_s = max_s
         self._comfort = 0.0 if comfort_db is None else 10 ** (comfort_db / 20) * 32768
         self._rng = np.random.default_rng(seed)
+        self._lp = 0.0  # low-pass state, kept across frames so the noise has no seams
         self._chunks: deque[tuple[bytes, bool]] = deque()  # (pcm, is TTS speech)
         self._head = 0  # bytes of the first chunk already played
         self._bytes = 0
@@ -219,5 +239,13 @@ class Playout:
     def _noise(self, n_bytes: int) -> bytes:
         if self._comfort == 0.0:
             return bytes(n_bytes)
-        noise = self._rng.normal(0.0, self._comfort, n_bytes // 2)
-        return np.clip(np.round(noise), -32768, 32767).astype("<i2").tobytes()
+        a = COMFORT_POLE
+        # y[n] = a*y[n-1] + (1-a)*x[n] has variance (1-a)/(1+a) of x's; scale x so y has `_comfort`
+        white = self._rng.normal(0.0, self._comfort * np.sqrt((1 + a) / (1 - a)), n_bytes // 2)
+        out = np.empty_like(white)
+        y = self._lp
+        for i, x in enumerate(white * (1 - a)):
+            y = a * y + x
+            out[i] = y
+        self._lp = y
+        return np.clip(np.round(out), -32768, 32767).astype("<i2").tobytes()

@@ -47,7 +47,7 @@ from kadem.gateway import frames as binframes
 from kadem.gateway.leg import SAMPLE_RATE as PHONE_RATE
 from kadem.gateway.leg import PhoneLeg
 from kadem.gateway.mimi_pool import MimiPool
-from kadem.gateway.playout import FRAME_S, Frame, Playout, Reorder
+from kadem.gateway.playout import FRAME_S, Frame, Playout, Reorder, comfort_db_from_env
 from kadem.gateway.seal import LegSeal, SealError
 from kadem.gateway.segmenter import EchoGate
 
@@ -86,7 +86,7 @@ class Receiver:
         self.gate = gate
         self.speaker = speaker
         self.mimi = mimi
-        self.playout = playout if playout is not None else Playout()
+        self.playout = playout if playout is not None else Playout(comfort_db=comfort_db_from_env())
         self.reorder = reorder if reorder is not None else Reorder()
         self.clock = clock
         self._opus = OpusDecoder()

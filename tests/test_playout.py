@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from kadem.gateway.leg import FRAME_BYTES
-from kadem.gateway.playout import Frame, Playout, Reorder
+from kadem.gateway.playout import COMFORT_DB, Frame, Playout, Reorder, comfort_db_from_env
 
 
 def audio(seq: int) -> Frame:
@@ -78,13 +78,38 @@ def test_underrun_plays_silence_of_one_frame() -> None:
     assert p.pull(0.0) == (bytes(FRAME_BYTES), False)
 
 
+def _noise(p: Playout, n: int = 250) -> np.ndarray:
+    return np.frombuffer(b"".join(p.pull(0.0)[0] for _ in range(n)), "<i2").astype(float)
+
+
+def _band_db(x: np.ndarray, lo: float, hi: float) -> float:
+    """Power of `x` between `lo` and `hi` Hz (8 kHz rate), in dB relative to full scale."""
+    spec = np.abs(np.fft.rfft(x)) ** 2 / len(x) ** 2 * 2
+    f = np.fft.rfftfreq(len(x), 1 / 8000)
+    return float(10 * np.log10(spec[(f >= lo) & (f < hi)].sum() / 32768**2))
+
+
 def test_comfort_noise_is_soft_but_not_silent() -> None:
-    p = Playout(comfort_db=-62.0, seed=1)
-    frames = b"".join(p.pull(0.0)[0] for _ in range(50))
-    rms_db = 20 * np.log10(
-        np.sqrt(np.mean(np.frombuffer(frames, "<i2").astype(float) ** 2)) / 32768
-    )
-    assert -65 < rms_db < -59
+    x = _noise(Playout(seed=1))  # default COMFORT_DB = -70
+    rms_db = 20 * np.log10(np.sqrt(np.mean(x**2)) / 32768)
+    assert -73 < rms_db < -67
+
+
+def test_comfort_noise_treble_is_cut() -> None:
+    """2-4 kHz carries at least 10 dB less than the old flat -62 dBFS white noise (#195)."""
+    p = Playout(seed=1)
+    old = np.random.default_rng(1).normal(0.0, 10 ** (-62 / 20) * 32768, 250 * FRAME_BYTES // 2)
+    x = _noise(p)
+    assert _band_db(x, 2000, 4000) <= _band_db(old, 2000, 4000) - 10
+    assert _band_db(x, 2000, 4000) <= _band_db(x, 0, 1000) - 6  # slopes down like a real line
+
+
+def test_comfort_level_from_env() -> None:
+    assert comfort_db_from_env({}) == COMFORT_DB == -70.0
+    assert comfort_db_from_env({"KADEM_COMFORT_DB": "-62"}) == -62.0
+    assert comfort_db_from_env({"KADEM_COMFORT_DB": " OFF "}) is None
+    with pytest.raises(ValueError, match="KADEM_COMFORT_DB"):
+        comfort_db_from_env({"KADEM_COMFORT_DB": "loud"})
 
 
 def test_prebuffer_then_steady_frames_in_order() -> None:
