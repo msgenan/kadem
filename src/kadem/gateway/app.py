@@ -90,6 +90,8 @@ async def play_paced(leg: PhoneLeg, pcm: bytes, *, loop_forever: bool = False) -
         for i in range(0, len(pcm), FRAME_BYTES):
             await leg.play(pcm[i : i + FRAME_BYTES])
             due += FRAME_S
+            if due < now() - 10 * FRAME_S:  # stalled: restart, no burst of frames
+                due = now()
             await sleep_until(due)
         if not loop_forever:
             return
