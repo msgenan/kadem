@@ -285,6 +285,20 @@ async def test_echo_gate_keeps_the_far_side_out(relay: MemoryRelay) -> None:
     await r.close()
 
 
+async def test_sender_tells_the_echo_gate_while_its_caller_speaks(relay: MemoryRelay) -> None:
+    gate = EchoGate()  # #201: the receiver holds the far side's TTS while this is set
+    r = await rig(relay, gate=gate, monotonic=lambda: 100.0)
+    await until(lambda: r.leg.state == "connected")
+    assert not gate.near_speaking
+    await say(r.leg, speech(1.0))
+    assert gate.near_speaking
+    await say(r.leg, silence(1.0))
+    assert not gate.near_speaking
+    await say(r.leg, speech(1.0))
+    await r.close()
+    assert not gate.near_speaking  # a hangup does not leave the far side's TTS held
+
+
 async def test_line_noise_at_call_start_is_not_transcribed(relay: MemoryRelay) -> None:
     r = await rig(relay)
     await until(lambda: r.leg.state == "connected")

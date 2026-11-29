@@ -21,7 +21,9 @@ Given `seal_key` (the master key from `KADEM_GATEWAY_KEY`), each payload is open
 plays like a lost one.
 
 While TTS speech is written to the leg, the echo gate (shared with the sending leg of the same
-phone) is told, so the far side's words are not cut and sent back. Logs carry sizes, never text.
+phone) is told, so the far side's words are not cut and sent back. TTS does not start while the
+sending leg says its caller is speaking (`EchoGate.near_speaking`, #201): the gate would mute the
+rest of that sentence. Logs carry sizes, never text.
 """
 
 from __future__ import annotations
@@ -169,7 +171,8 @@ class Receiver:
     async def tick(self, now: float) -> None:
         """One 20 ms step: release frames that waited long enough, write one frame to the leg."""
         self._submit(self.reorder.pop(now))
-        pcm, speech = self.playout.pull(now)
+        hold = self.gate is not None and self.gate.near_speaking  # turn-taking (#201)
+        pcm, speech = self.playout.pull(now, hold_speech=hold)
         if speech and self.gate is not None:
             self.gate.played(now, FRAME_S)
         await self.leg.play(pcm)

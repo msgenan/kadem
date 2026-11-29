@@ -217,12 +217,17 @@ class EchoGate:
 
     Feed `Segmenter.push(pcm, muted=not gate.is_open(now))`.
 
+    Turn-taking (#201): the sending leg sets `near_speaking` while its segmenter is inside an
+    utterance, and the receiving leg does not start the far side's TTS then (`Playout.pull`), so
+    the gate never shuts in the middle of the caller's sentence and cuts it.
+
     Times are seconds on one monotonic clock (the caller's, injected so tests need no sleeping).
     """
 
     def __init__(self, tail_s: float = ECHO_TAIL_S) -> None:
         self.tail_s = tail_s
         self._until = -math.inf  # when queued playback ends
+        self.near_speaking = False  # this leg's caller is inside an utterance
 
     def played(self, now: float, duration_s: float) -> None:
         """`duration_s` of audio was handed to the leg at `now` (queued after any still playing)."""

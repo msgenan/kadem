@@ -114,7 +114,10 @@ yazılmayan alan relay'de önceki değerinde kalır.
 | 6 | 64 kbps, 40 sn | Kademe 1'e döner, gecikme ~86 ms; Opus 16 kbps'e genişler |
 
 **Kademe 3'te konuşma düzeni (4. adım).** Sırayla tek kişi konuşur; kısa cümle; karşıda okunan cümle bitmeden
-konuşmayın (okuma cümle sonundan ~1,5-2 sn sonra başlar, 2-5 sn sürer; #201).
+konuşmayın (okuma cümle sonundan ~1,5-2 sn sonra başlar, 2-5 sn sürer; #201). k3'te ve k3'ten k2'ye dönüşte
+bas-konuş gibi konuşun: cümlenizi söyledikten sonra karşının cevabını duymadan yeni cümleye başlamayın. Karşı taraf
+kendi okumasını duymadığı için yalnız "okuma bitince konuş" yetmez; siz konuşurken karşının okuması bekler ve
+dönüşte k2 sesinin önüne geçer (#201).
 Cümle konuşma bitince yazıya çevrilir ve karşıda okunur (sakin sırada konuşma sonundan karşıda sese ~3,3 sn).
 İki kişi aynı anda konuşursa cümleler birikir ve gecikme ~10 sn'ye çıkar; sahnede bu durum oluşmamalı. Kademe 2'de
 başlayıp 0,6 kbps'e taşan cümle seslendirilmez: 0,6 adımına geçerken yeni cümleye başlamayın.

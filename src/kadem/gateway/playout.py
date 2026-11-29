@@ -14,7 +14,10 @@ Two pure stages per inbound leg; times are seconds on one monotonic clock, passe
   falls like a real line's background instead of hissing (#195). `KADEM_COMFORT_DB` sets its level
   in dBFS (`off` plays digital silence). Decoded audio queued past `max_audio_s` is dropped,
   oldest first, to bound the delay; queued TTS speech is never cut by it (audio that arrives while
-  TTS is queued waits behind it), and the whole queue is bounded by `max_s`.
+  TTS is queued waits behind it), and the whole queue is bounded by `max_s`. Turn-taking (#201):
+  `pull(hold_speech=True)` (the near side is speaking) does not start queued TTS speech; audio
+  before it plays up to its first sample, then comfort noise, until the hold ends or the speech
+  has waited `max_hold_s`. Speech already playing is never paused.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ REORDER_FRAMES = 16  # ... or until this many later frames are held
 PREBUFFER_S = 0.06  # after an underrun, audio waits this long before it plays (#144: was 100 ms)
 MAX_AUDIO_S = 0.8  # decoded audio queued beyond this is dropped (over one 320 ms Mimi frame)
 MAX_S = 30.0  # bound for queued TTS speech
+MAX_HOLD_S = 8.0  # TTS waits at most this long for the near side to stop speaking (#201)
 COMFORT_DB = -70.0  # rms of the comfort noise in dBFS; None plays digital silence (#195: was -62)
 COMFORT_POLE = 0.75  # one-pole low-pass on the comfort noise: 2-4 kHz about 9 dB under 0-1 kHz
 COMFORT_ENV = "KADEM_COMFORT_DB"
@@ -140,10 +144,13 @@ class Playout:
         max_s: float = MAX_S,
         comfort_db: float | None = COMFORT_DB,
         seed: int | None = None,
+        max_hold_s: float = MAX_HOLD_S,
     ) -> None:
         self.prebuffer_s = prebuffer_s
         self.max_audio_s = max_audio_s
         self.max_s = max_s
+        self.max_hold_s = max_hold_s
+        self._held_since: float | None = None  # when TTS speech at the head started waiting
         self._comfort = 0.0 if comfort_db is None else 10 ** (comfort_db / 20) * 32768
         self._rng = np.random.default_rng(seed)
         self._lp = 0.0  # low-pass state, kept across frames so the noise has no seams
@@ -183,15 +190,25 @@ class Playout:
             self._take(excess)
             self.dropped_bytes += excess
 
-    def pull(self, now: float) -> tuple[bytes, bool]:
-        """The next 20 ms frame (always `FRAME_BYTES`) and whether any of it is TTS speech."""
+    def pull(self, now: float, *, hold_speech: bool = False) -> tuple[bytes, bool]:
+        """The next 20 ms frame (always `FRAME_BYTES`) and whether any of it is TTS speech.
+
+        `hold_speech`: the near side is speaking, so TTS speech that has not started yet waits.
+        """
+        hold = self._hold(now, hold_speech)
+        if hold and self._speech_next():
+            return self._noise(FRAME_BYTES), False
         if not self._playing:
             if self._bytes and self._since is not None and now - self._since >= self.prebuffer_s:
                 self._playing = True
             else:
                 return self._noise(FRAME_BYTES), False
-        pcm, speech = self._take(FRAME_BYTES)
-        if len(pcm) < FRAME_BYTES:  # ran dry: pad, stop and prebuffer again
+        pcm, speech = self._take(FRAME_BYTES, before_speech=hold)
+        if speech:
+            self._held_since = None
+        if len(pcm) < FRAME_BYTES and hold and self._speech_next():  # audio up to held speech
+            pcm += self._noise(FRAME_BYTES - len(pcm))
+        elif len(pcm) < FRAME_BYTES:  # ran dry: pad, stop and prebuffer again
             self._playing = False
             self._since = None
             self.underruns += 1
@@ -203,12 +220,29 @@ class Playout:
         self._head = self._bytes = self._audio_bytes = 0
         self._playing = False
         self._since = None
+        self._held_since = None
 
-    def _take(self, n: int) -> tuple[bytes, bool]:
+    def _speech_next(self) -> bool:
+        """The next byte to play is the first byte of a TTS speech chunk."""
+        return bool(self._chunks) and self._chunks[0][1] and self._head == 0
+
+    def _hold(self, now: float, want: bool) -> bool:
+        """Whether TTS speech that has not started may wait now (at most `max_hold_s`)."""
+        if not want:
+            self._held_since = None
+            return False
+        if self._held_since is None and self._speech_next():
+            self._held_since = now
+        return self._held_since is None or now - self._held_since < self.max_hold_s
+
+    def _take(self, n: int, *, before_speech: bool = False) -> tuple[bytes, bool]:
+        """Up to `n` bytes; with `before_speech`, stop before a TTS chunk that has not started."""
         out = bytearray()
         speech = False
         while len(out) < n and self._chunks:
             chunk, is_speech = self._chunks[0]
+            if before_speech and is_speech and self._head == 0:
+                break
             part = chunk[self._head : self._head + n - len(out)]
             out += part
             speech = speech or is_speech
