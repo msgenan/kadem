@@ -231,9 +231,8 @@ async def _session(
     finally:
         for task in (fill, pipe, play):
             task.cancel()
-        for task in (fill, pipe, play):
-            with contextlib.suppress(asyncio.CancelledError, ConnectionError):
-                await task
+        # already-logged or cancelled; any error must not skip closing the sockets below
+        await asyncio.gather(fill, pipe, play, return_exceptions=True)
         await asyncio.gather(_close(gw_writer), _close(pbx_writer))
         s = buf.stats
         log.info(

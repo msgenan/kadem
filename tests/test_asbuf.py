@@ -6,6 +6,8 @@ import statistics
 import uuid
 from collections.abc import AsyncIterator
 
+import pytest
+
 from kadem.gateway import asbuf
 from kadem.gateway.asbuf import JitterBuffer
 from kadem.gateway.audiosocket import (
@@ -247,3 +249,32 @@ async def test_gateway_port_not_listening_closes_pbx_at_once() -> None:
 async def messages(reader: asyncio.StreamReader) -> AsyncIterator[Message]:
     while (msg := await read_message(reader)) is not None:
         yield msg
+
+
+async def test_unexpected_error_still_closes_both_sides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bug inside the slot loop must not leave the call's sockets open."""
+    gateway_eof = asyncio.Event()
+
+    async def idle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(audio(0))
+        await writer.drain()
+        while await reader.read(65536):
+            pass
+        gateway_eof.set()
+        writer.close()
+
+    def broken(self: JitterBuffer) -> tuple[list[bytes], bool]:
+        raise ValueError("bug")
+
+    monkeypatch.setattr(JitterBuffer, "take", broken)
+    gateway = await asyncio.start_server(idle, "127.0.0.1", 0)
+    proxy = await asbuf.serve(0, port_of(gateway), delay_s=0.02)
+    reader, writer = await asyncio.open_connection("127.0.0.1", port_of(proxy))
+    writer.write(encode(KIND_UUID, CALL.bytes))
+    await writer.drain()
+    async with asyncio.timeout(2):
+        assert await reader.read() == b""  # PBX side closed
+        await gateway_eof.wait()  # gateway side closed
+    writer.close()
+    proxy.close()
+    gateway.close()
