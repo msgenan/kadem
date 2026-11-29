@@ -188,7 +188,7 @@ def render_markdown(
         "|" + "---|" * len(head),
     ]
     for r in rows:
-        tier = "kaynak" if r.tier == 0 else str(r.tier)
+        tier = {0: "kaynak", 4: "2 (16)"}.get(r.tier, str(r.tier))
         cells = [tier, r.name, _num(r.bytes_10s), _num(r.kbps, 2), _pct(r.wer)]
         if wire:
             cells[3:3] = [_num(r.wire_bytes_10s) if r.wire_bytes_10s else "-"]
@@ -215,6 +215,14 @@ def render_markdown(
             f"- Kademe 2 (Mimi): 10 saniyede {_num(t2.bytes_10s)} bayt "
             f"(Opus'tan {_num(t1.bytes_10s / t2.bytes_10s, 1)} kat az), WER {_pct(t2.wer)} "
             f"(kaynağa göre {added(t2)} puan).",
+        ]
+        if 4 in by_tier:  # tier 2 at 16 codebooks, the gateway's wide step (#174)
+            t2w = by_tier[4]
+            lines.append(
+                f"- Kademe 2 geniş (Mimi 16): 10 saniyede {_num(t2w.bytes_10s)} bayt, "
+                f"WER {_pct(t2w.wer)} (kaynağa göre {added(t2w)} puan)."
+            )
+        lines += [
             f"- Kademe 3 (anlam paketi): 10 saniyede {_num(t3.bytes_10s)} bayt "
             f"(Opus'tan {_num(t1.bytes_10s / t3.bytes_10s)} kat az), metin WER {_pct(t3.wer)} "
             f"({'telefon sesinden' if telephone else 'temiz sesten'} yazılan metin, "
