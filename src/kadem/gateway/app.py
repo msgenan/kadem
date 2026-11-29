@@ -106,7 +106,7 @@ class GatewayConfig:
     audio_port: int = field(default_factory=audiosocket.audio_port)
     mimi_streams: int = 2  # one encoder + one decoder: one call at a time in tier 2
     opus_wide_kbps: float = 16.0  # wide tier-1 rate (8.4, #170); 6 keeps it off
-    mimi_wide_k: int = 8  # tier 2's wide codebook count (8.4, #174); 8 (default) keeps it off
+    mimi_wide_k: int = 16  # tier 2's wide codebook count (8.4, #174, #187); 8 keeps it off
 
 
 @dataclass

@@ -6,9 +6,9 @@ default to the gateway names, so `--name a --peer-to b` dials extension `b` at g
 serves extension `b`. The relay comes from `KADEM_RELAY_URL`, the AudioSocket port from
 `KADEM_GATEWAY_AUDIO_PORT` (default 9092; a second gateway on the same machine uses 9093).
 Tier 1's wide Opus rate (contract 8.4) comes from `--opus-wide-kbps` or `KADEM_OPUS_WIDE_KBPS`
-(default 16; 12 for a comparison; 6 turns it off and tier 1 stays at its 6 kbps floor). Tier 2
-sends 8 Mimi codebooks by default; `--mimi-wide-k 16` (or `KADEM_MIMI_WIDE_K=16`) turns on its wide
-step: 16 while the link carries them, 8 otherwise (contract 8.4, #174).
+(default 16; 12 for a comparison; 6 turns it off and tier 1 stays at its 6 kbps floor). Tier 2's
+wide step is on by default (`--mimi-wide-k` or `KADEM_MIMI_WIDE_K`, default 16): 16 Mimi codebooks
+while the link carries them, 8 otherwise; 8 turns it off (contract 8.4, #174, #187).
 
 Try it without a PBX (two terminals per gateway, one for the fake phone):
   uv run python -m kadem.relay
@@ -61,8 +61,8 @@ def parse_config(argv: list[str] | None = None) -> tuple[GatewayConfig, argparse
     parser.add_argument(
         "--mimi-wide-k",
         type=int,
-        default=int(os.environ.get("KADEM_MIMI_WIDE_K") or NUM_CODEBOOKS),
-        help="tier 2's wide codebook count, 8-16 (default: KADEM_MIMI_WIDE_K or 8: off; 16: on)",
+        default=int(os.environ.get("KADEM_MIMI_WIDE_K") or WIDE_CODEBOOKS),
+        help="tier 2's wide codebook count, 8-16 (default: KADEM_MIMI_WIDE_K or 16: on; 8: off)",
     )
     args = parser.parse_args(argv)
     if not NUM_CODEBOOKS <= args.mimi_wide_k <= WIDE_CODEBOOKS:

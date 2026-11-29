@@ -450,11 +450,11 @@ leg. Two gateways (A and B) form a pair; the relay between them is the narrow li
   not fill the relay's queue while it waits for a pause (owner decision A, #170). A **widening** still takes
   effect only between two utterances (VAD silence; tier 1 keeps sending there, #176). The measurement starts over when the new rate starts. Kadem
   off stays at the floor with one encoder. The gateway's `tx` metrics (4.5) add `opus_kbps` (the current tier-1 rate, `null` outside tier 1).
-- **Tier-2 codebooks** (#174, owner decision; default 8, 16 optional): by default the sending gateway sends tier
-  2 at 8 Mimi codebooks (1.1 kbps) only, and tier selection is as without this step. `--mimi-wide-k 16` or
-  `KADEM_MIMI_WIDE_K=16` turns the step on: with Kadem on, tier 2 then goes at 16 Mimi codebooks (2.2 kbps; 2.6
-  sealed) while the link carries them and at the 8-codebook floor (1.1 kbps) otherwise; messages and fields are
-  the same either way. With the step on, the following holds. The gateway's Mimi models compute 16
+- **Tier-2 codebooks** (#174, #187, owner decision 29 Nov; default 16, 8 optional): by default the step is on:
+  with Kadem on, the sending gateway sends tier 2 at 16 Mimi codebooks (2.2 kbps; 2.6 sealed) while the link
+  carries them and at the 8-codebook floor (1.1 kbps) otherwise. `--mimi-wide-k 8` or `KADEM_MIMI_WIDE_K=8`
+  turns it off: tier 2 then goes at 8 codebooks only, and tier selection is as without this step; messages and
+  fields are the same either way. With the step on, the following holds. The gateway's Mimi models compute 16
   codebooks; the first 8 of them are the 8-codebook codes, so a step is only how many go in a payload: a
   **narrowing takes effect at the next payload, also inside speech**, and a widening at the next pause between
   utterances. The ladder in tier 2 is the tier-1 one (8.4 above): a bad measurement at 16 narrows to 8, only
