@@ -16,6 +16,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import NamedTuple
 
 from kadem.gateway.leg import FRAME_BYTES, FRAME_MS, SAMPLE_RATE, split_frames
+from kadem.gateway.pacing import now, sleep_until
 
 log = logging.getLogger(__name__)
 
@@ -165,8 +166,7 @@ class AudioSocketLeg:
             await self._close(send_hangup=False)
 
     async def _write_loop(self) -> None:
-        loop = asyncio.get_running_loop()
-        due = loop.time()
+        due = now()
         try:
             while not self._closed:
                 frame = bytes(self._outbox[:FRAME_BYTES]).ljust(FRAME_BYTES, b"\0")
@@ -175,10 +175,10 @@ class AudioSocketLeg:
                 await self._writer.drain()
                 self.frames_out += 1
                 due += FRAME_S
-                if (behind := loop.time() - due) > 10 * FRAME_S:  # stalled: restart, no burst
+                if (behind := now() - due) > 10 * FRAME_S:  # stalled: restart, no burst
                     self.frames_skipped += int(behind / FRAME_S)
-                    due = loop.time()
-                await asyncio.sleep(max(0.0, due - loop.time()))
+                    due = now()
+                await sleep_until(due)
         except ConnectionError as exc:
             log.warning("leg %s: write failed: %s", self._leg_id, exc)
             await self._close(send_hangup=False)

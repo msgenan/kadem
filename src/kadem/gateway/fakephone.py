@@ -25,6 +25,7 @@ from kadem.gateway.audiosocket import (
     read_message,
 )
 from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
+from kadem.gateway.pacing import now, sleep_until
 
 
 def read_wav_8k(path: Path) -> bytes:
@@ -42,9 +43,8 @@ def write_wav_8k(path: Path, pcm: bytes) -> None:
 
 
 async def _pace(due: float) -> float:
-    loop = asyncio.get_running_loop()
     due += FRAME_S
-    await asyncio.sleep(max(0.0, due - loop.time()))
+    await sleep_until(due)
     return due
 
 
@@ -63,7 +63,7 @@ class FakePhone:
         return self._leg_id
 
     async def frames(self) -> AsyncIterator[bytes]:
-        due = asyncio.get_running_loop().time()
+        due = now()
         for i in range(0, len(self._pcm), FRAME_BYTES):
             if self.hung_up:
                 return
@@ -108,7 +108,7 @@ async def dial_audiosocket(
     try:
         writer.write(encode(KIND_UUID, (call_uuid or uuid.uuid4()).bytes))
         speech = pcm + bytes(round(tail_s * SAMPLE_RATE) * 2)
-        due = asyncio.get_running_loop().time()
+        due = now()
         for i in range(0, len(speech), FRAME_BYTES):
             if rx.done():
                 break

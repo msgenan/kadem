@@ -44,6 +44,7 @@ from kadem.gateway import audiosocket
 from kadem.gateway import frames as binframes
 from kadem.gateway.leg import FRAME_BYTES, FRAME_MS, PhoneLeg
 from kadem.gateway.mimi_pool import MimiPool
+from kadem.gateway.pacing import now, sleep_until
 from kadem.gateway.pairing import (
     Action,
     Answer,
@@ -84,13 +85,14 @@ def tone(on_s: float, off_s: float, hz: float = TONE_HZ, dbfs: float = TONE_DBFS
 async def play_paced(leg: PhoneLeg, pcm: bytes, *, loop_forever: bool = False) -> None:
     """Write `pcm` to the leg one 20 ms frame every 20 ms, so little is queued in it when the
     caller should hear something else (the leg's own buffer cannot be cleared)."""
-    loop = asyncio.get_running_loop()
-    due = loop.time()
+    due = now()
     while True:
         for i in range(0, len(pcm), FRAME_BYTES):
             await leg.play(pcm[i : i + FRAME_BYTES])
             due += FRAME_S
-            await asyncio.sleep(max(0.0, due - loop.time()))
+            if due < now() - 10 * FRAME_S:  # stalled: restart, no burst of frames
+                due = now()
+            await sleep_until(due)
         if not loop_forever:
             return
 

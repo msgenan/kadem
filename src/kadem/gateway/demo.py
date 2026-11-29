@@ -56,6 +56,7 @@ from fastapi.responses import JSONResponse, Response
 
 from kadem.edge import relay_client as rc
 from kadem.gateway import logsafe
+from kadem.gateway.pacing import fine_timer
 
 log = logging.getLogger("kadem.gateway.demo")
 
@@ -798,7 +799,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wait", type=float, default=READY_TIMEOUT_S, help="prepare: seconds")
     args = parser.parse_args(argv)
     commands = {"serve": serve, "status": show_status, "prepare": prepare, "stop": stop}
-    return commands[args.command](args)
+    with fine_timer():  # the fake phones pace 20 ms frames too
+        return commands[args.command](args)
 
 
 if __name__ == "__main__":
