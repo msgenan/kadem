@@ -17,7 +17,7 @@ numarasıyla anılır.
 | Sunucu | — | relay servisi (`docs/server.md` 2) ve Asterisk (`docs/gateway.md` 1) | — |
 | Mac (geçit A) | 1 | relay + AudioSocket tüneli (`docs/gateway.md` 3, macOS komutu) | — |
 | Mac | 2 | `uv run python -m kadem.gateway --name a --peer-to b` | `http://127.0.0.1:8800/dashboard` (ölçüm paneli) |
-| Mac | 3 | Sahne 1: `uv run python scripts/stage_link.py --manual` | `http://127.0.0.1:8800` (relay denetimi) |
+| Mac | 3 | Sahne 1: `uv run python scripts/stage_link.py --steps ...` (tam komut Sahne 1'de) | `http://127.0.0.1:8800` (relay denetimi) |
 | Windows (geçit B) | 1 | relay + AudioSocket tüneli (`docs/gateway.md` 3, Windows komutu) | — |
 | Windows | 2 | `uv run python -m kadem.gateway --name b --peer-to a` | `http://127.0.0.1:8800/dashboard` |
 | Windows | 3 | Sahne 2: `uv run python -m kadem.loadgen --to gw-b --link a-b --kadem on` | — |
@@ -70,18 +70,37 @@ Henüz `main`'de olmayan ve sahneyi etkileyen işler:
    `<dahili-a>`'yı arar. Sıra ters de olabilir (sözleşme 8.3). Günlükte iki tarafta `dialling ...` ve
    `playing ...` satırları çiftin kurulduğunu gösterir; iki yön kademe 1'de başlar.
 
+### Sahne sırası (son plan, 29 Kas)
+
+1. **Kıyas: Kadem'siz arama** (aşağıda). Aynı santral ve telefonlar, Kadem yok: salon normal telefon sesini (G.711
+   tavanı) duyar. Bu arama relay'in dar hattından geçmez; "aynı hatta Kadem'siz görüşme sığmaz" sayısı Sahne 2'nin
+   tablosundan gelir.
+2. **Sahne 1: Kadem'li 1 → 2 → 3 → 2 → 1.** Aynı iki telefon, hat daralır, görüşme kopmaz.
+3. Sahne 2 ve Sahne 3 ondan sonra, eskisi gibi.
+
+Sahnede kademe 2 16 Mimi codebook'la koşar (sahip kararı): iki geçit de `KADEM_MIMI_WIDE_K=16` ile açılır
+(ya da `--mimi-wide-k 16`).
+
+### Kıyas: Kadem'siz doğrudan arama (#173)
+
+Sunucuda `root` olarak `/etc/kadem/call.sh direct` (ya da demo kontrolünden `POST /api/demo/call?mode=direct`):
+santral iki telefonu arar ve iki G.711 bacağını doğrudan köprüler; geçit, relay ve Kadem yoktur. Akış, kurulum ve
+durdurma `docs/gateway.md` 7, "Kıyas araması". Telefonlar kısa konuşur, salon normal telefon sesini duyar; sonra
+telefonlar kapatılır ve Sahne 1 aynı iki telefonla `call.sh pair` üzerinden Kadem'li başlar.
+
 ### Sahne 1: iki yönlü görüşme, hat daralıyor, kopmuyor
 
-Ekranda ölçüm paneli. Telefonlar konuşurken Mac'in 3. penceresinde:
+Ekranda ölçüm paneli. Telefonlar konuşurken Mac'in 3. penceresinde sahne çizelgesi (k3 penceresi 40 sn):
 
 ```sh
-uv run python scripts/stage_link.py --manual
+uv run python scripts/stage_link.py --steps 20:64:0:20,20:10:0:20,20:4:0:20,40:0.6:0:20,20:4:0:20,40:64:0:20
 ```
 
-Öntanımlı çizelge iki linki (`a-b,b-a`) birlikte sürer: 64 → 10 → 4 → 0,6 → 4 → 64 kbps, her adımda kayıp %0 ve
-gecikme 20 ms. `--manual` ile her adım Enter'a basılana kadar sürer; konuşmanın akışına göre ilerleyin. `--manual`
-olmadan adım başına 20 sn, son 64 kbps adımı 40 sn (kademe 1'e dönüş görünsün diye). Adımları önceden görmek için
-`--dry-run` (hiçbir şey göndermez). Kendi çizelgeniz için
+Çizelge iki linki (`a-b,b-a`) birlikte sürer: 64 → 10 → 4 → 0,6 → 4 → 64 kbps, her adımda kayıp %0 ve gecikme
+20 ms. Adımlar 20 sn; yalnız 0,6 kbps adımı (kademe 3) 40 sn ve son 64 kbps adımı 40 sn (kademe 1'e dönüş görünsün
+diye). Öntanımlı çizelge (argümansız) aynı sırayı 0,6 adımı 20 sn ile koşar; sahnede yukarıdaki tam komut
+kullanılır. Bir adımı erken bitirmek için Enter; `--manual` ile her adım Enter'a basılana kadar sürer. Adımları
+önceden görmek için aynı komuta `--dry-run` ekleyin (hiçbir şey göndermez). Kendi çizelgeniz için
 `--steps saniye:kbps[:kayıp[:gecikme_ms]],...` ya da `--schedule dosya.json`; kayıp ve gecikmeyi her adımda yazın,
 yazılmayan alan relay'de önceki değerinde kalır.
 
@@ -89,10 +108,19 @@ yazılmayan alan relay'de önceki değerinde kalır.
 |---|---|---|
 | 1 | 64 kbps | İki yön kademe 1 (Opus), kayıp yok, gecikme ~86 ms |
 | 2 | 10 kbps | Kademe 1 kalır, Opus 16'dan 6 kbps'e iner |
-| 3 | 4 kbps | Birkaç saniye kayıp ve kuyruk, sonra kademe 2 (Mimi) |
-| 4 | 0,6 kbps | Kademe 3: ses gitmez, her konuşma bir yazı paketi olur, karşı geçit Piper ile okur |
+| 3 | 4 kbps | Birkaç saniye kayıp ve kuyruk, sonra kademe 2 (Mimi, 16 codebook) |
+| 4 | 0,6 kbps, 40 sn | Kademe 3: ses gitmez, her konuşma bir yazı paketi olur, karşı geçit Piper ile okur |
 | 5 | 4 kbps | Sessizlikte yukarı deneme, kabul edilince kademe 2 |
 | 6 | 64 kbps, 40 sn | Kademe 1'e döner, gecikme ~86 ms; Opus 16 kbps'e genişler |
+
+**Kademe 3'te konuşma düzeni (4. adım).** Sırayla tek kişi konuşur; kısa cümle; cümleler arasında 3-4 sn bekleyin.
+Cümle konuşma bitince yazıya çevrilir ve karşıda okunur (sakin sırada konuşma sonundan karşıda sese ~3,3 sn).
+İki kişi aynı anda konuşursa cümleler birikir ve gecikme ~10 sn'ye çıkar; sahnede bu durum oluşmamalı. Kademe 2'de
+başlayıp 0,6 kbps'e taşan cümle seslendirilmez: 0,6 adımına geçerken yeni cümleye başlamayın.
+
+**Operatör notu.** 3. adımda (4 kbps, iniş) iki geçidin günlüğünde de `<çağrı>: tier 2 at 16 codebooks` satırı
+görünmeli (`a-b` Mac'te, `b-a` Windows'ta). Görünmüyorsa o geçit 8 codebook'ta kalmıştır: `KADEM_MIMI_WIDE_K=16`
+ayarlı değil ya da geçit eski sürümde (dd86437 ya da sonrası gerekir).
 
 Kuru koşuda (main `aeb5522`, adımlar 20 sn) iki yön de 1 → 2 → 3 → 2 → 1 merdivenini yaptı; inişler 1-5 sn, 64 kbps'e
 dönüş 1-6 sn sürdü. `b-a` yönü 4 kbps'e inişte ~12 sn kademe 1'de kaldı (#184 bunu hedefler). Yukarı çıkış yalnız
