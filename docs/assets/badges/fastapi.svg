@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="105" height="20" role="img" aria-label="sunucu: FastAPI">
+<title>sunucu: FastAPI</title>
+<clipPath id="r"><rect width="105" height="20" rx="3"/></clipPath>
+<g clip-path="url(#r)"><rect width="51" height="20" fill="#2a241c"/><rect x="51" width="54" height="20" fill="#675c4b"/></g>
+<g fill="#fbf8ef" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" text-rendering="geometricPrecision">
+<text x="25.5" y="14" text-anchor="middle" textLength="39.4" lengthAdjust="spacingAndGlyphs">sunucu</text>
+<text x="78.0" y="14" text-anchor="middle" textLength="41.6" lengthAdjust="spacingAndGlyphs">FastAPI</text>
+</g>
+</svg>
