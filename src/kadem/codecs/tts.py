@@ -1,7 +1,9 @@
 # pyright: reportMissingImports=false
 """Listener-side speech for tier 3: Piper Turkish reads the utterance text aloud.
 
-The caller's prosody sets Piper's `length_scale` per run of words (`prosody.tts_segments`).
+The whole utterance is one Piper call at the caller's pace (`prosody.base_length_scale`) with
+`noise_w` 0.6: splitting it into runs of words per stress made audible seams, and the default
+phoneme-width noise made the dfki voice wobble (#171, option D of the blind test).
 Output is PCM s16le, mono, 24 kHz like every other audio in Kadem (contract section 2).
 Piper is imported lazily; the voice comes from the Hugging Face cache (`scripts/fetch_models.py`).
 """
@@ -16,12 +18,13 @@ import numpy as np
 
 from kadem.codecs.anlam import Prosody
 from kadem.codecs.audio import SAMPLE_RATE, resample, to_int16, trim_silence
-from kadem.codecs.prosody import tts_segments
+from kadem.codecs.prosody import base_length_scale, words_of
 
 PIPER_REPO = "rhasspy/piper-voices"
 DEFAULT_VOICE = "tr_TR-dfki-medium"
 EDGE_PAD_S = 0.03  # silence kept at each edge of a run of words
 RUN_GAP_S = 0.06  # pause between runs (Piper adds 0.2-0.3 s of its own at every call)
+NOISE_W = 0.6  # phoneme-width noise; Piper's default 0.8 sounded unsteady (#171)
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +87,7 @@ class Speaker:
         """Float audio at 24 kHz."""
         from piper import SynthesisConfig
 
-        config = SynthesisConfig(length_scale=length_scale)
+        config = SynthesisConfig(length_scale=length_scale, noise_w_scale=NOISE_W)
         chunks = [c.audio_float_array for c in self.voice.synthesize(text, syn_config=config)]
         if not chunks:
             return np.zeros(0, dtype=np.float32)
@@ -92,9 +95,19 @@ class Speaker:
         return resample(audio, int(self.voice.config.sample_rate), SAMPLE_RATE)
 
     def speak(self, text: str, prosody: Prosody | None = None) -> bytes:
-        """The utterance as PCM s16le at 24 kHz, paced and stressed like the caller spoke."""
-        runs = [self.synthesize(seg, scale) for seg, scale in tts_segments(text, prosody)]
-        return to_int16(join_runs(runs)).tobytes()
+        """The utterance as PCM s16le at 24 kHz, in one Piper call at the caller's pace."""
+        plan = speech_plan(text, prosody)
+        if plan is None:
+            return b""
+        return to_int16(self.synthesize(*plan)).tobytes()
+
+
+def speech_plan(text: str, prosody: Prosody | None) -> tuple[str, float] | None:
+    """The one Piper call for an utterance: its words and `length_scale`, or None if empty."""
+    words = words_of(text)
+    if not words:
+        return None
+    return " ".join(words), round(base_length_scale(prosody), 3)
 
 
 def join_runs(runs: list[np.ndarray], sr: int = SAMPLE_RATE) -> np.ndarray:

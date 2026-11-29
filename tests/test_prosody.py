@@ -228,3 +228,19 @@ def test_analyze_long_text_still_encodes() -> None:
     assert len(p.emphasis) == 255
     fields = anlam.decode(anlam.encode(anlam.AnlamFields(prosody=p, text=text)))
     assert fields.prosody == p
+
+
+def test_speech_plan_is_one_call_at_the_callers_pace() -> None:
+    from kadem.codecs.tts import speech_plan
+
+    # Stressed words no longer split the call (#171): one run at the base pace.
+    p = Prosody(rate=44, pitch=30, energy=150, emphasis=(False, False, True, True, False))
+    assert speech_plan("bina çöktü üç kişi içeride", p) == ("bina çöktü üç kişi içeride", 1.25)
+    assert speech_plan("iki kelime", None) == ("iki kelime", 1.0)
+    assert speech_plan("  ", None) is None
+
+
+def test_piper_reads_with_lower_phoneme_width_noise() -> None:
+    from kadem.codecs.tts import NOISE_W
+
+    assert NOISE_W == 0.6
