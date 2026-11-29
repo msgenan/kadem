@@ -1,0 +1,381 @@
+/* Harman "Saha formu + sismograf": A'nın kremi, 112 kırmızısı, Plex gövde ve mono alanları; C'den serif başlık ve sismograf izi. */
+@font-face { font-family: "Kadem Saha Head"; src: url("fonts/KademSahaHead-Regular.woff2") format("woff2"); font-weight: 400; font-display: block; }
+@font-face { font-family: "Kadem Saha Body"; src: url("fonts/KademSahaBody-Regular.woff2") format("woff2"); font-weight: 400; font-display: block; }
+@font-face { font-family: "Kadem Saha Body"; src: url("fonts/KademSahaBody-Bold.woff2") format("woff2"); font-weight: 700; font-display: block; }
+@font-face { font-family: "Kadem Saha Mono"; src: url("fonts/KademSahaMono-Regular.woff2") format("woff2"); font-weight: 400; font-display: block; }
+@font-face { font-family: "Kadem Saha Mono"; src: url("fonts/KademSahaMono-Bold.woff2") format("woff2"); font-weight: 700; font-display: block; }
+@font-face { font-family: "Kadem Sismo Head"; src: url("fonts/KademSismoHead-Regular.woff2") format("woff2"); font-weight: 400; font-display: block; }
+
+:root {
+  --paper: #efebe1; --ink: #151515; --ink-2: #57544b; --rule: #c9c3b3; --dim: #d9d3c4;
+  --pen: #c8261c; --pen-wash: #f3d6cf; --marker: #f0c2b8;
+  --grid-line: transparent; --margin-line: transparent;
+  --f-head: "Kadem Sismo Head", Georgia, serif;
+  --f-figure: "Kadem Saha Head", "Arial Narrow", sans-serif;
+  --f-body: "Kadem Saha Body", "Arial Narrow", sans-serif;
+  --f-mono: "Kadem Saha Mono", ui-monospace, monospace;
+  --margin-x: 0px; --pad-l: 120px; --pad-r: 120px; --pad-t: 96px; --pad-b: 96px;
+}
+.folio { left: auto; right: 120px; width: auto; bottom: 40px; font: 400 24px/1 var(--f-mono); color: var(--ink-2); }
+.folio small { display: none; }
+.slide.bare .folio { display: none; }
+
+/* form header, shared */
+.form-head { display: flex; justify-content: space-between; font: 400 26px/1 var(--f-mono); letter-spacing: .04em;
+  border-bottom: 3px solid var(--ink); padding-bottom: 18px; margin-bottom: 48px; }
+.form-head b { color: var(--pen); font-weight: 700; }
+
+/* serif headlines */
+.h-display { font: 400 150px/1 var(--f-head); letter-spacing: -.02em; max-width: 1500px; text-wrap: balance; }
+.h-title { font: 400 88px/1.04 var(--f-head); letter-spacing: -.015em; max-width: 1400px; text-wrap: balance; }
+.h-title .pen, .h-display .pen { color: var(--pen); }
+.h-lead { font: 400 40px/1.35 var(--f-body); color: var(--ink-2); max-width: 1500px; margin-top: 40px; }
+.ph { font: 400 26px/1.3 var(--f-mono); color: var(--ink-2); letter-spacing: .04em; }
+
+/* seismograph trace: ink while shaking, pen once calm; tier ticks on the calm part */
+.trace { display: block; width: 1680px; height: 120px; overflow: visible; }
+.trace path { fill: none; stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
+.trace .calm { stroke: var(--pen); stroke-width: 4; }
+.trace .tick { stroke: var(--ink-2); stroke-width: 2; }
+.trace text { font: 400 22px var(--f-mono); fill: var(--ink-2); letter-spacing: .04em; }
+.cover-foot { position: absolute; left: var(--pad-l); right: var(--pad-r); bottom: 96px; display: flex; justify-content: space-between; align-items: end;
+  border-top: 2px solid var(--ink); padding-top: 22px; font: 400 26px/1.3 var(--f-mono); letter-spacing: .04em; }
+
+/* Sahne 2 rows (from A) */
+.rows { margin-top: 22px; }
+.div-trace { margin-top: 22px; height: 56px; }
+.frow { display: grid; grid-template-columns: 330px 1fr 300px; align-items: center; gap: 40px; padding: 16px 0; border-bottom: 2px solid var(--ink); }
+.frow:first-child { border-top: 2px solid var(--ink); }
+.flabel { font: 700 26px/1.25 var(--f-mono); letter-spacing: .05em; }
+.flabel small { display: block; font-weight: 400; color: var(--ink-2); font-size: 22px; letter-spacing: .02em; margin-top: 6px; }
+.dots { display: grid; grid-template-columns: repeat(20, 30px); gap: 9px; }
+.dots i { width: 30px; height: 30px; border: 2.5px solid var(--ink); display: block; }
+.dots i.on { background: var(--ink); }
+.frow.hi .dots i { border-color: var(--pen); }
+.frow.hi .dots i.on { background: var(--pen); }
+.fnum { font: 400 132px/.9 var(--f-figure); text-align: right; white-space: nowrap; }
+.fnum small { font-size: 64px; color: var(--ink-2); }
+.frow.hi .fnum { color: var(--pen); }
+.fields { display: grid; grid-template-columns: 1fr 1fr; margin-top: 26px; }
+.field { border-left: 2px solid var(--ink); padding: 4px 0 4px 28px; }
+.field .k { font: 400 24px/1.2 var(--f-mono); color: var(--ink-2); letter-spacing: .04em; }
+.field .v { font: 400 58px/1.1 var(--f-figure); margin-top: 8px; }
+.src { left: var(--pad-l); bottom: 40px; font: 400 22px/1.3 var(--f-mono); }
+
+/* Sahne 2 revizyonu (sahip: siyah ayırıcılar azalsın): gruplama zemin tonu ve boşlukla */
+:root { --tone: #e6e1d3; }
+.rows { margin-top: 26px; display: flex; flex-direction: column; gap: 14px; }
+.frow, .frow:first-child { border: none; background: var(--tone); padding: 20px 36px; }
+.fields { margin-top: 34px; gap: 14px; }
+.field { border-left: none; background: transparent; padding: 0 36px; }
+
+/* Nerelerde kullanılır: altı alan, çizgisiz, zemin tonuyla gruplu */
+.u-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 64px; }
+.u-cell { background: var(--tone); padding: 34px 36px 38px; min-height: 230px; }
+.u-k { font: 700 26px/1.25 var(--f-mono); letter-spacing: .05em; display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; }
+.u-k span[data-raw] { color: var(--ink-2); font-weight: 400; }
+.u-v { font: 400 40px/1.25 var(--f-body); margin-top: 22px; }
+.u-cell.hi .u-k span[data-raw] { color: var(--pen); }
+.u-tag { margin-left: auto; font: 700 20px/1 var(--f-mono); color: var(--paper); background: var(--pen); padding: 6px 10px; letter-spacing: .06em; }
+
+/* ============ Geçit destesi (28 Kas akşam): harman yönü korunur, yalnız yeni düzenler eklenir ============ */
+
+/* gece kümesi: kapak ve kapanış (G1/G6 gece sokağı) */
+.slide.night { --paper: #12110e; --ink: #efebe1; --ink-2: #aaa496; --rule: #3a372f; --dim: #4b483e; --pen: #e2412e;
+  --pen-wash: #3b1a14; --marker: #5a2219; --tone: #1f1d19; --grid-line: transparent; --margin-line: transparent; }
+body.is-night { background: #12110e; }
+.slide.night .form-head { border-bottom-color: var(--ink); }
+
+/* tam taşan görsel: içerik üstte */
+.bg { position: absolute; inset: 0; overflow: hidden; z-index: 0; }
+.bg img.cover { width: 100%; height: 100%; object-fit: cover; }
+:where(.slide > :not(.bg, .notes)) { position: relative; z-index: 1; }
+.cover-col { max-width: 1040px; }
+.cover-col .h-display { font-size: 132px; }
+.cover-col .h-lead { max-width: 900px; }
+
+/* ölçü etiketi, şerit ve değer (slayt 9) ve açıklama satırı */
+.mlabel { font: 700 26px/1.25 var(--f-mono); letter-spacing: .05em; }
+.mlabel small { display: block; font-weight: 400; color: var(--ink-2); font-size: 22px; letter-spacing: .02em; margin-top: 6px; }
+.mtrack { height: 34px; display: flex; align-items: center; }
+.mfill { height: 100%; background: var(--ink); min-width: 4px; }
+.mval { font: 400 76px/.95 var(--f-figure); text-align: right; white-space: nowrap; }
+.mval small { font-size: 34px; color: var(--ink-2); }
+.mval.alt { color: var(--ink-2); font-size: 60px; }
+.note-line { margin-top: 34px; font: 400 30px/1.35 var(--f-body); color: var(--ink-2); max-width: 1500px; }
+.note-line b { color: var(--ink); font-weight: 700; }
+
+/* üçlü bilgi satırı (slayt 3, 10, yedek 3) */
+.trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 46px; }
+.trio .u-cell { min-height: 0; padding: 30px 36px 34px; }
+
+/* akış satırı (slayt 5) */
+.flow { margin-top: 34px; font: 400 26px/1.4 var(--f-mono); color: var(--ink-2); letter-spacing: .03em; width: 980px; }
+
+/* sığan arama (slayt 7) */
+.fcols { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 24px; margin-top: 30px; }
+.fcol .n { font: 400 150px/.9 var(--f-figure); white-space: nowrap; }
+.fcol .l { font: 400 24px/1.3 var(--f-mono); color: var(--ink-2); letter-spacing: .04em; margin-top: 14px; }
+
+/* yedek bölüm ayıracı */
+.yedek-mark { font: 700 26px/1 var(--f-mono); letter-spacing: .06em; color: var(--paper); background: var(--ink); padding: 8px 12px; }
+.h-title.sm { font-size: 76px; max-width: 760px; }
+
+/* düzeltme turu 1: kapak/kapanış metni sol karanlık sütunda, görsel tam taşar */
+.bg.shade::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(18,17,14,.92) 0 30%, rgba(18,17,14,0) 52%); }
+.cover-col { max-width: 700px; }
+.cover-col .form-head { margin-bottom: 64px; }
+.cover-col .h-display { font-size: 108px; line-height: 1.02; }
+.cover-col .h-lead { font-size: 34px; max-width: 640px; }
+.slide.night .cover-foot { right: auto; width: 700px; flex-direction: column; align-items: flex-start; gap: 10px; }
+/* sıkılaştırma */
+.mval { font-size: 66px; }
+.mval.alt { font-size: 54px; }
+.flow { width: 1680px; font-size: 24px; }
+.src { max-width: 1480px; }
+
+/* ============ Cila turu (29 Kas, #19): 3-13 kapak/slayt 2 etki düzeyine ============ */
+
+/* slayt 3: sayfayı baştan sona kesen geçit hattı, altta slayt 2'nin şehri */
+.bg.skyline { top: auto; height: 195px; }
+.bg.skyline img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bg.skyline::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, var(--paper) 0, rgba(239,235,225,0) 55%); }
+.span-chain { position: absolute; left: 0; top: 410px; width: 1920px; height: 300px; overflow: visible; }
+.span-chain .wire { stroke: var(--ink); stroke-width: 10; fill: none; }
+.span-chain .thin { stroke: var(--pen); stroke-width: 3; fill: none; stroke-dasharray: 2 11; stroke-linecap: round; }
+.span-chain .brace { stroke: var(--pen); stroke-width: 3; fill: none; }
+.span-chain .gate { fill: var(--pen); stroke: none; }
+.span-chain .node { fill: var(--ink); stroke: none; }
+.span-chain .phone { fill: var(--paper); stroke: var(--ink); stroke-width: 5; }
+.span-chain .phone-dot { stroke: var(--ink); stroke-width: 4; stroke-linecap: round; fill: none; }
+.span-chain text { font: 700 26px var(--f-mono); fill: var(--ink); letter-spacing: .05em; }
+.span-chain text.on-k { fill: var(--paper); font-size: 34px; }
+.span-chain text.pen { fill: var(--pen); }
+.span-chain text.sub { font: 400 22px var(--f-mono); fill: var(--ink-2); letter-spacing: .03em; }
+.trio.flat { position: absolute; left: var(--pad-l); right: var(--pad-r); top: 730px; margin: 0; gap: 60px; }
+.trio.flat .u-cell { background: none; padding: 0; min-height: 0; }
+.trio.flat .u-k { font-size: 22px; color: var(--ink-2); }
+.trio.flat .u-cell.hi .u-k { color: var(--pen); }
+.trio.flat .u-v { font-size: 34px; margin-top: 10px; }
+
+/* slayt 4: tek şerit, kalınlığı ölçülen kbps ile orantılı (kadem.js çizer) */
+.ribbon { position: absolute; left: 0; top: 470px; width: 1920px; height: 400px; overflow: visible; }
+.ribbon .r-ink { fill: var(--ink); }
+.ribbon .r-pen { fill: var(--pen); }
+.rib-band, .rib-seg { position: absolute; }
+.rl { font: 700 24px/1.25 var(--f-mono); letter-spacing: .05em; }
+.rl small { display: block; font-weight: 400; color: var(--ink-2); font-size: 20px; letter-spacing: .02em; margin-top: 4px; }
+.rv { font: 400 92px/.9 var(--f-figure); white-space: nowrap; }
+.rv small { font-size: 32px; color: var(--ink-2); }
+.rib-band { left: var(--pad-l); top: 540px; color: var(--paper); }
+.rib-band .rl small { color: var(--rule); }
+.rib-band .rv { font-size: 170px; margin-top: 14px; }
+.rib-band .rv small { color: var(--rule); font-size: 46px; }
+.rib-seg .rl { position: absolute; left: 0; bottom: 52px; white-space: nowrap; }
+.rib-seg .rv { position: absolute; left: 0; top: 46px; }
+.rib-seg { top: 670px; }
+.rib-seg.s1 { left: 670px; } .rib-seg.s2 { left: 1090px; } .rib-seg.s3 { left: 1430px; }
+.rib-seg.hi .rl { color: var(--pen); }
+.rib-seg.hi .rv { color: var(--pen); font-size: 140px; top: 40px; }
+.slide .note-line.low { position: absolute; left: var(--pad-l); top: 900px; margin: 0; }
+
+/* ortak: iki satırlık uzun başlık */
+.h-title.t2 { font-size: 80px; max-width: 1680px; }
+
+/* slayt 5: dalga harfe çözülüyor (G5), sağda paket; cümle büyük serif */
+.wave5 { position: absolute; left: 0; top: 360px; width: 1100px; height: 572px; mix-blend-mode: darken;
+  -webkit-mask-image: linear-gradient(90deg, #000 62%, transparent 98%), linear-gradient(180deg, transparent, #000 16%, #000 84%, transparent);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+.wave5 img { width: 100%; height: 100%; display: block; }
+.pk { position: absolute; left: 1060px; top: 420px; width: 740px; display: flex; flex-direction: column; gap: 30px; }
+.pk-row .k { font: 700 22px/1.2 var(--f-mono); letter-spacing: .06em; color: var(--ink-2); }
+.pk-row .v { font: 400 30px/1.3 var(--f-body); margin-top: 8px; }
+.pk-row.hi .k { color: var(--pen); }
+.pk-row.hi .v { color: var(--ink-2); }
+.pk-row .quote { display: block; font: 400 62px/1.08 var(--f-head); color: var(--ink); margin-top: 18px; letter-spacing: -.01em; }
+.pk-row .quote .em { color: var(--pen); }
+.flow.low { position: absolute; left: var(--pad-l); top: 950px; margin: 0; width: 1680px; font-size: 24px; }
+
+/* slayt 6: kademe merdiveni; çizgi kopmadan iner, kalınlık kbps ile orantılı */
+.ribbon.stair { top: 440px; }
+.stair-n { position: absolute; inset: 0; pointer-events: none; }
+.stair-n .chip { position: absolute; width: 200px; text-align: center; font: 400 150px/1 var(--f-figure); color: var(--ink); }
+.stair-n .chip.hi { color: var(--pen); }
+.stair-n .chip:nth-child(1) { left: 50px; top: 400px; }
+.stair-n .chip:nth-child(2) { left: 434px; top: 540px; }
+.stair-n .chip:nth-child(3) { left: 818px; top: 680px; }
+.stair-n .chip:nth-child(4) { left: 1202px; top: 540px; }
+.stair-n .chip:nth-child(5) { left: 1600px; top: 400px; }
+.slide .note-line.low { z-index: 2; }
+
+/* slayt 7: solda bugünkü kodekler ve kademe 1-2, sağda dev ~290 ve her biri bir arama olan noktalar */
+.fit-l { position: absolute; left: var(--pad-l); top: 420px; width: 780px; display: flex; flex-direction: column; gap: 44px; }
+.fg > .k { font: 700 24px/1.2 var(--f-mono); letter-spacing: .06em; color: var(--ink-2); }
+.fg.hi > .k { color: var(--pen); }
+.fg .fcols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 14px; }
+.fg .fcol .n { font: 400 130px/.9 var(--f-figure); }
+.fg .fcol .l { font: 400 22px/1.3 var(--f-mono); color: var(--ink-2); letter-spacing: .04em; margin-top: 10px; }
+.fit-hero { position: absolute; left: 980px; top: 380px; width: 820px; }
+.fit-hero .n { font: 400 300px/.86 var(--f-figure); color: var(--pen); white-space: nowrap; }
+.fit-hero .tilde { font-size: 150px; color: var(--ink-2); vertical-align: .55em; margin-right: 8px; }
+.fit-hero .l { font: 700 24px/1.2 var(--f-mono); color: var(--pen); letter-spacing: .06em; margin-top: 14px; }
+.calls { display: grid; grid-template-columns: repeat(29, 18px); gap: 7px; margin-top: 34px; }
+.calls i { display: block; width: 18px; height: 18px; background: var(--pen); }
+
+/* slayt 8: alanı bayt ile orantılı kareler, ortak taban çizgisi; hat üstü kesik çizgili kare */
+.sqs { position: absolute; inset: 0; pointer-events: none; }
+.sqc { position: absolute; bottom: 220px; display: flex; flex-direction: column; align-items: flex-start; }
+.sqc.c0 { left: var(--pad-l); } .sqc.c1 { left: 720px; } .sqc.c2 { left: 1100px; } .sqc.c3 { left: 1440px; }
+.sq.fill { background: var(--ink); display: block; }
+.sqc.hi .sq.fill { background: var(--pen); }
+.sqw { position: relative; }
+.sqw .sq.line { position: absolute; left: 0; bottom: 0; border: 3px dashed var(--ink-2); box-sizing: border-box; }
+.sqc .sl { font: 700 24px/1.25 var(--f-mono); letter-spacing: .05em; }
+.sqc .sl small { display: block; font-weight: 400; color: var(--ink-2); font-size: 20px; margin-top: 4px; letter-spacing: .02em; }
+.sqc .sv { font: 400 104px/.95 var(--f-figure); margin: 10px 0 34px; white-space: nowrap; }
+.sqc.hi .sl, .sqc.hi .sv { color: var(--pen); }
+.sqc.hi .sv { font-size: 130px; }
+.sqc.c0 .sq.fill { position: relative; padding: 34px 40px; color: var(--paper); }
+.sqc.c0 .sq.fill .sl small { color: var(--rule); }
+.sqc.c0 .sq.fill .sv { font-size: 118px; margin: 18px 0 0; }
+.sqc.c0 .sq.fill .sk { position: absolute; left: 40px; bottom: 30px; font: 400 22px/1 var(--f-mono); color: var(--rule); letter-spacing: .06em; }
+.sqc .hu { position: absolute; top: calc(100% + 18px); left: 0; font: 400 50px/1 var(--f-figure); color: var(--ink-2); white-space: nowrap; }
+.sqc .hu small { display: block; font: 400 20px/1 var(--f-mono); letter-spacing: .06em; margin-bottom: 8px; }
+.slide[data-title="Sahne 3: bayt"] .note-line.low { top: 968px; }
+
+/* slayt 9: eşitlik büyük, kademe 1-2 küçük */
+.eq { position: absolute; left: var(--pad-l); right: var(--pad-r); top: 420px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 40px; }
+.eq-n { font: 400 250px/.86 var(--f-figure); margin-top: 18px; white-space: nowrap; }
+.eq-side.hi .mlabel, .eq-side.hi .eq-n { color: var(--pen); }
+.eq-op { font: 400 200px/1 var(--f-head); color: var(--ink-2); padding: 0 20px 10px; }
+.eq-side.hi { justify-self: end; text-align: right; }
+.eq-rest { position: absolute; left: var(--pad-l); right: var(--pad-r); top: 780px; display: grid; grid-template-columns: 1fr 1fr; gap: 80px; }
+.er { display: grid; grid-template-columns: 220px 1fr 220px; align-items: center; gap: 24px; }
+.er .mtrack { height: 12px; }
+.er .mfill { background: var(--ink-2); }
+.er .mval { font-size: 64px; color: var(--ink-2); }
+.slide[data-title="Sahne 3: kelime hatası"] .note-line.low { top: 920px; }
+
+/* slayt 10: şebeke zinciri, bölgeler zemin tonunda */
+.span-chain.net { top: 400px; }
+.span-chain .zone { fill: var(--tone); }
+.slide[data-title="Gerçek şebekede"] .trio.flat { top: 740px; }
+
+/* slayt 11: afet büyük kırmızı karo, diğerleri büyük numaralı */
+.u-grid.big { grid-template-columns: 1.25fr 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 14px 50px; margin-top: 56px; height: 560px; }
+.u-grid.big .u-cell { background: none; padding: 0; min-height: 0; }
+.u-grid.big .u-cell.hi { grid-row: span 2; background: var(--pen); color: var(--paper); padding: 44px 48px; }
+.u-grid.big .u-k span[data-raw] { display: block; width: 100%; font: 400 80px/1 var(--f-figure); color: var(--ink-2); margin-bottom: 10px; }
+.u-grid.big .u-cell.hi .u-k span[data-raw] { color: var(--paper); font-size: 150px; }
+.u-grid.big .u-cell.hi .u-tag { background: var(--paper); color: var(--pen); margin-left: 0; }
+.u-grid.big .u-cell.hi .u-v { font: 400 58px/1.12 var(--f-head); margin-top: 34px; }
+.u-grid.big .u-v { font-size: 34px; margin-top: 12px; }
+
+/* slayt 12: iki yarı, solda koyu "bugün çalışan", sağda kâğıt "gerçek şebekede gereken" */
+.split-dark { position: absolute; left: 0; top: 0; width: 960px; bottom: 0; background: #151515; z-index: 0; }
+.slide[data-title="Bugün ve sonra"] .form-head { border-bottom-color: transparent; }
+.slide[data-title="Bugün ve sonra"] .form-head > span:first-child { color: #efebe1; }
+.halves { position: absolute; left: 0; right: 0; top: 200px; bottom: 0; display: grid; grid-template-columns: 960px 960px; }
+.half { padding: 0 110px 0 120px; }
+.half.r { padding: 0 120px 0 100px; }
+.half.l { --ink: #efebe1; --ink-2: #aaa496; color: var(--ink); }
+.half .h-title { font-size: 96px; }
+.half .col { margin-top: 60px; }
+.half .col > .k { font: 700 24px/1.2 var(--f-mono); letter-spacing: .06em; margin-bottom: 26px; }
+.half.l .col > .k { color: var(--pen-l, #e2412e); }
+.half.r .col > .k { color: var(--ink-2); }
+.halves .list { gap: 24px; }
+.halves .list > * { font-size: 34px; line-height: 1.3; padding-left: 38px; }
+.half.l .list > *::before { background: #e2412e; }
+.half.r .list > *::before { background: var(--ink-2); }
+
+/* slayt 13: kapanış adı daha büyük */
+.slide.closing .cover-col .h-display { font-size: 220px; line-height: .95; }
+.slide.closing .cover-col .h-lead { font-size: 40px; }
+
+/* yedekler: görsel zemin ve büyük rakam */
+.h-lead.side { max-width: 700px; font-size: 34px; }
+.big-arrow { margin-top: 40px; font: 400 230px/.9 var(--f-figure); white-space: nowrap; }
+.big-arrow .ar { font: 400 120px/1 var(--f-mono); color: var(--ink-2); margin: 0 50px; vertical-align: .35em; }
+.big-arrow .pen { color: var(--pen); }
+
+/* düzeltme turu (5-17) */
+.wave5 { top: 400px; height: 452px; }
+.wave5 img { filter: saturate(.4); }
+.sqc { bottom: 250px; }
+.eq-rest { gap: 150px; }
+.er { grid-template-columns: 200px 1fr 200px; }
+.u-grid.big { grid-template-columns: 640px 1fr; grid-template-rows: repeat(5, 1fr); gap: 0 70px; height: 580px; margin-top: 50px; }
+.u-grid.big .u-cell.hi { grid-row: 1 / span 5; }
+.u-grid.big .u-cell:not(.hi) { position: relative; padding-left: 120px; align-self: center; }
+.u-grid.big .u-cell:not(.hi) .u-k span[data-raw] { position: absolute; left: 0; top: -2px; width: auto; font-size: 66px; }
+.u-grid.big .u-cell:not(.hi) .u-k { font-size: 22px; color: var(--ink-2); }
+.u-grid.big .u-cell:not(.hi) .u-v { font-size: 34px; margin-top: 6px; }
+.half { box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; padding-top: 40px; }
+.half .h-title { font-size: 88px; }
+.bg.wave-low { top: 380px; }
+.bg.wave-low img.cover { object-position: 50% 62%; filter: saturate(.4); }
+.bg.wave-low::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, var(--paper) 0, rgba(239,235,225,0) 32%); }
+.wave5 { -webkit-mask-image: linear-gradient(90deg, #000 80%, transparent 100%), linear-gradient(180deg, transparent, #000 16%, #000 84%, transparent); }
+.wave5 img, .bg.wave-low img.cover { filter: saturate(.75); }
+.bg.wave-low { top: 450px; }
+
+.half.r .col > .k { color: var(--pen); }
+.half.r .list > *::before { background: var(--pen); }
+.half.l .h-title { padding-top: 52px; }
+
+/* #19 yeni akış (29 Kas): koşullu satır, kodek kartları, demo zinciri, KVKK, dört alan, yedek tablo */
+.kosullu { outline: 3px dashed var(--pen); outline-offset: 6px; }
+.kosullu::after { content: " KOŞULLU " attr(data-if-note); font: 700 18px/1 var(--f-mono); letter-spacing: .06em; color: var(--paper); background: var(--pen); padding: 4px 8px; margin-left: 10px; vertical-align: middle; white-space: nowrap; }
+.rib-seg .rx { position: absolute; left: 0; top: 150px; white-space: nowrap; font: 400 20px/1.2 var(--f-mono); color: var(--ink-2); letter-spacing: .02em; }
+
+.codecs { position: absolute; left: var(--pad-l); right: var(--pad-r); top: 400px; display: grid; grid-template-columns: 1fr 1fr; gap: 60px; }
+.codec { background: var(--tone); padding: 40px 48px 44px; }
+.codec .ck { font: 700 22px/1.2 var(--f-mono); letter-spacing: .06em; color: var(--ink-2); display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.codec .ck .u-tag { margin-left: 0; }
+.codec .cn { font: 400 120px/1 var(--f-head); margin-top: 18px; letter-spacing: -.01em; }
+.codec .cv { font: 400 32px/1.3 var(--f-body); margin-top: 18px; color: var(--ink-2); }
+.codec .cr { font: 400 26px/1.3 var(--f-mono); margin-top: 26px; }
+.codec.hi .ck, .codec.hi .cn { color: var(--pen); }
+.slide[data-title="Opus ve Mimi"] .note-line.low { top: 950px; }
+
+.span-chain .node.alt { fill: var(--paper); stroke: var(--ink); stroke-width: 5; }
+
+.pk.kv { left: var(--pad-l); width: 1240px; top: 420px; gap: 40px; }
+.pk.kv .pk-row .v { font-size: 40px; }
+.pk.kv .pk-row.hi .v { color: var(--ink); }
+.slide[data-title^="Yedek"] .pk.kv { top: 400px; gap: 30px; }
+.slide[data-title^="Yedek"] .pk.kv .pk-row .v { font-size: 34px; }
+.lock { position: absolute; right: calc(var(--pad-r) + 40px); top: 430px; width: 240px; height: 300px; overflow: visible; }
+.lock path, .lock rect { fill: none; stroke: var(--ink); stroke-width: 10; stroke-linecap: round; }
+
+.u-grid.big.four { grid-template-rows: repeat(3, 1fr); }
+.u-grid.big.four .u-cell.hi { grid-row: 1 / span 3; }
+
+.tbl { position: absolute; left: var(--pad-l); top: 420px; display: grid; grid-template-columns: 360px 360px 360px; row-gap: 28px; align-items: end; }
+.tbl .th { font: 700 22px/1.2 var(--f-mono); letter-spacing: .06em; color: var(--ink-2); }
+.tbl .tk { font: 700 24px/1.25 var(--f-mono); letter-spacing: .05em; }
+.tbl .tk small { display: block; font-weight: 400; color: var(--ink-2); font-size: 20px; margin-top: 4px; }
+.tbl .tv { font: 400 92px/.9 var(--f-figure); }
+.tbl .hi { color: var(--pen); }
+.slide .note-line.low.l2 { top: 966px; }
+.rib-seg .rx.kosullu::after { position: absolute; left: 0; top: 38px; margin: 0; }
+.codec .ck { min-height: 32px; }
+.codec .cr.c2 { margin-top: 8px; display: inline-block; }
+.slide[data-title="Neyi gösterdik"] .form-head { border-bottom-color: transparent; }
+.slide[data-title="Neyi gösterdik"] .form-head > span:first-child { color: #efebe1; }
+.slide[data-title="Neyi gösterdik"] .half.l .h-title { padding-top: 0; margin-top: -40px; }
+/* Sahne 1 çizelgesi: iki satır, altı adım, hücreler arasında ok */
+.s1-steps { position: absolute; left: var(--pad-l); right: var(--pad-r); top: 868px; display: grid; grid-template-columns: 190px repeat(6, 1fr); row-gap: 6px; align-items: baseline; z-index: 2; }
+.s1-steps .sl { font: 700 20px/1.2 var(--f-mono); letter-spacing: .06em; color: var(--ink-2); }
+.s1-steps .sc { position: relative; font: 400 40px/1.1 var(--f-figure); padding-left: 44px; white-space: nowrap; }
+.s1-steps .sc small { font-size: 26px; color: var(--ink-2); }
+.s1-steps .sc.hi { color: var(--pen); }
+.s1-steps .sc:not(.sl + .sc)::before { content: "→"; position: absolute; left: 0; color: var(--ink-2); font-size: 30px; }
+.slide[data-title="Sahne 1"] .note-line.low.l2 { top: 984px; line-height: 1.2; }
+.slide[data-title="Sahne 1"] .note-line.low.l2 small { font-size: 22px; color: var(--ink-2); }
+
+/* #17 kelime hatası slaytı: üç çubuk */
+.eq-rest.three { grid-template-columns: 1fr 1fr 1fr; gap: 56px; }
+.eq-rest.three .er { grid-template-columns: 190px 1fr 170px; gap: 16px; }
+.eq-rest.three .er .mval { font-size: 56px; }

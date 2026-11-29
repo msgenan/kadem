@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kadem</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="deck.css">
+<link rel="stylesheet" href="motion.css">
+<link rel="stylesheet" href="deck.local.css">
+</head>
+<body>
+<!-- Akış: akış taslağı (repo dışı) (sahip onayı 29 Kas). Ana bölüm 16 slayt, 570 sn.
+     Kısaltma sırası (süre sınırı gelirse, notlarda da yazılı):
+       1) 4 Opus ve Mimi atlanır, 3'te tek cümle "Opus bir ses kodeki, Claude değil" (-25 sn)
+       2) 9 Sahne 2 canlı yük üretici yerine yalnız sayaç (-20 sn)
+       3) 12 Gerçek şebekede atlanır, 7'de tek cümle MEC/IMS (-35 sn)
+     Koşullu satırlar [data-if]: values.js DECK_FLAGS (seal = #142, mimi16 = #174). -->
+<main class="deck" data-texture="grain">
+
+  <!-- 1 Kapak -->
+  <section class="slide night bare" data-title="Kapak" data-export="image" data-duration="15" data-transition="fade">
+    <div class="bg shade"><img class="cover" src="media/g1-a.jpg" alt="" data-motion="still-drift" data-zoom="1.02 1.12" data-from="70% 55%" data-to="74% 60%" data-dur="16"></div>
+    <div class="cover-col">
+      <div class="form-head" data-motion="fade"><span><b>KADEM</b> / GEÇİT ÇİFTİ</span></div>
+      <h1 class="h-display" data-motion="line-rise" data-delay=".15">Bağlantı daraldığında <span class="pen">arama kopmasın</span></h1>
+      <p class="h-lead" data-motion="rise" data-delay=".9">Kadem, iki sıradan telefon arasındaki dar hatta aramayı taşıyan geçit çifti.</p>
+    </div>
+    <div class="cover-foot" data-motion="fade" data-delay="1.2"><span>MUHAMMED SABİT GENAN / SALİH ADIGÜZEL</span><span>IZUVERSE HACKATHON / <span data-raw>29 KASIM 2026</span></span></div>
+    <aside class="notes">Biz Kadem'iz. Afette telefon hattı daralıyor ve arama kopuyor. <b>Kadem aramayı kapatmıyor, küçültüyor</b>; telefona da uygulamaya da dokunmadan.</aside>
+  </section>
+
+  <!-- 2 Sorun -->
+  <section class="slide" data-title="Sorun" data-duration="30">
+    <div class="bg"><img class="cover" src="media/g2-a.jpg" alt=""></div>
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / SORUN</span><span>AFET SONRASI ŞEBEKE</span></div>
+    <h2 class="h-title sm" data-motion="line-rise">Afette baz istasyonu ayakta kalsa da <span class="pen">arkasındaki hat daralıyor</span></h2>
+    <p class="h-lead" data-step="1" style="max-width:700px;font-size:36px">Sıradan arama bu hatta sığmıyor: kuruluyor ama ses gitmiyor, ya da kopuyor.</p>
+    <aside class="notes">Deprem sonrası baz istasyonu çoğu zaman ayakta; ama onu merkeze bağlayan hat daralıyor, yerine uydu geliyor. Herkes aynı anda arıyor. <b>Arama kuruluyor ama ses gitmiyor.</b></aside>
+  </section>
+
+
+  <!-- 3 Üç kademe -->
+  <section class="slide" data-title="Üç kademe" data-export="image" data-duration="40">
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / KADEMELER</span><span>KBPS, ÖLÇÜLEN</span></div>
+    <h2 class="h-title" data-motion="line-rise">Kadem aramayı kapatmıyor, <span class="pen">küçültüyor</span></h2>
+    <svg class="ribbon" viewBox="0 0 1920 400" data-export="svg" data-motion="ink-wipe" data-keep-color data-dur="2.2" data-delay=".5" aria-hidden="true"
+      data-ribbon="kbps.g711 kbps.t1 kbps.t2 kbps.t3" data-cuts="0 640 1060 1400 1920"><path class="r-ink"/><path class="r-pen"/></svg>
+    <div class="rib-band" data-motion="fade" data-delay="1.1"><p class="rl">BUGÜN<small data-raw>telefon sesi, G.711</small></p><p class="rv"><span data-num="kbps.g711"></span><small> kbps</small></p></div>
+    <div class="rib-seg s1" data-motion="rise" data-delay="1.5"><p class="rl" data-raw>KADEME 1<small>ses, Opus</small></p><p class="rv"><span data-num="kbps.t1"></span><small> kbps</small></p><p class="rx">hat izin verdikçe <span data-num="kbps.t1.genis"></span> kbps</p></div>
+    <div class="rib-seg s2" data-motion="rise" data-delay="1.8"><p class="rl" data-raw>KADEME 2<small>ses, Mimi</small></p><p class="rv"><span data-num="kbps.t2"></span><small> kbps</small></p><p class="rx" data-if="mimi16" data-if-note="#174">hat izin verdikçe <span data-num="mimi.katman"></span> katman</p></div>
+    <div class="rib-seg s3 hi" data-motion="rise" data-delay="2.1"><p class="rl" data-raw>KADEME 3<small>anlam: yazı ve tonlama</small></p><p class="rv"><span data-num="kbps.t3"></span><small> kbps</small></p></div>
+    <p class="note-line low" data-step="1">Geçit hattı sürekli ölçer: <b>hat daralınca kademe iner, açılınca geri çıkar.</b> İnsan karışmaz.</p>
+    <p class="src" data-raw>#17, gerçek sesler, telefon bandı (8 kHz, G.711). Kademe 1 taban hızında, kademe 2 8 katmanda.</p>
+    <aside class="notes">Bugünkü telefon sesi <span data-num="kbps.g711"></span> kilobit. Kadem'in ilk kademesi Opus: taban altı kilobit, hat izin verdikçe on altı. İkincisi yapay zekâ kodeki Mimi, bir kilobit. Üçüncüsünde ses hiç gitmiyor, <b>yalnız anlam gidiyor: saniyede yüz bit.</b> Geçit hattı ölçüp kendisi iniyor ve geri çıkıyor. [KISALTMA 1: 4. slayt atlanırsa burada ekle: "Opus bir ses kodeki, Claude Opus değil."]</aside>
+  </section>
+
+  <!-- 4 Opus ve Mimi -->
+  <section class="slide" data-title="Opus ve Mimi" data-duration="25">
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / KODEKLER</span><span>SESİ SIKIŞTIRAN İKİ YOL</span></div>
+    <h2 class="h-title t2" data-motion="line-rise">Opus bir ses kodeki, Mimi yapay zekâ kodeki: <span class="pen">ikisi de konuşmayı sıkıştırır</span></h2>
+    <div class="codecs" data-motion="stagger" data-gap=".25" data-delay=".7">
+      <div class="codec">
+        <p class="ck" data-raw>KADEME 1 / SES KODEKİ<span class="u-tag">CLAUDE OPUS DEĞİL</span></p>
+        <p class="cn">Opus</p>
+        <p class="cv">Açık ve standart ses kodeki (IETF); internet aramalarında yaygın. Sesin dalga biçimini sıkıştırır.</p>
+        <p class="cr"><span data-num="kbps.t1"></span> kbps taban, hat izin verdikçe <span data-num="kbps.t1.genis"></span> kbps</p>
+      </div>
+      <div class="codec hi">
+        <p class="ck" data-raw>KADEME 2 / YAPAY ZEKÂ KODEKİ</p>
+        <p class="cn">Mimi</p>
+        <p class="cv">Kyutai’nin açık sinir ağı kodeki. Sesi küçük kodlara çevirir, karşı geçit sesi bu kodlardan yeniden üretir.</p>
+        <p class="cr"><span data-num="kbps.t2"></span> kbps</p><p class="cr c2" data-if="mimi16" data-if-note="#174">hat izin verdikçe <span data-num="mimi.katman"></span> katman</p>
+      </div>
+    </div>
+    <p class="note-line low" data-step="1">Daha az bayt, daha çok bozulma: <b>bu yüzden en alt kademede ses değil, anlam gidiyor.</b></p>
+    <aside class="notes">Bir not: <b>Opus burada bir ses kodeki, Claude Opus değil.</b> İnternet aramalarında kullanılan açık bir standart. Mimi ise bir yapay zekâ kodeki: sesi küçük kodlara çeviriyor, karşı taraf sesi bu kodlardan yeniden üretiyor. Daha az bayt, ama daha çok bozulma. [KISALTMA 1: süre kısaysa bu slayt atlanır, -25 sn.]</aside>
+  </section>
+
+  <!-- 5 Uygulamasız -->
+  <section class="slide" data-title="Geçit çifti" data-duration="30">
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / NEREDE DURUYOR</span><span>UYGULAMASIZ</span></div>
+    <h2 class="h-title" data-motion="line-rise">Telefona dokunmadan: <span class="pen">uygulama yok, yeni telefon yok</span></h2>
+    <div class="bg skyline"><img src="media/g3-skyline.jpg" alt=""></div>
+    <svg class="span-chain" viewBox="0 0 1920 300" data-export="svg" data-motion="draw" data-dur="1.6" data-delay=".5" aria-label="Telefon A, santral, geçit A, dar hat, geçit B, santral, telefon B">
+      <path class="brace" d="M500,64 L500,40 L1420,40 L1420,64"/>
+      <text class="pen" x="960" y="22" text-anchor="middle">KADEM GEÇİT ÇİFTİ</text>
+      <path class="wire" d="M0,160 L500,160 M1420,160 L1920,160"/>
+      <path class="thin" d="M780,160 L1140,160"/>
+      <rect class="phone" x="133" y="128" width="38" height="64" rx="7"/><path class="phone-dot" d="M146,182 L158,182"/>
+      <rect class="node" x="388" y="140" width="40" height="40"/>
+      <rect class="node" x="1492" y="140" width="40" height="40"/>
+      <rect class="phone" x="1749" y="128" width="38" height="64" rx="7"/><path class="phone-dot" d="M1762,182 L1774,182"/>
+      <rect class="gate" x="500" y="85" width="280" height="150"/><text class="on-k" x="640" y="169" text-anchor="middle">GEÇİT A</text>
+      <rect class="gate" x="1140" y="85" width="280" height="150"/><text class="on-k" x="1280" y="169" text-anchor="middle">GEÇİT B</text>
+      <text x="152" y="108" text-anchor="middle">TELEFON A</text>
+      <text x="408" y="120" text-anchor="middle">SANTRAL</text>
+      <text x="1512" y="120" text-anchor="middle">SANTRAL</text>
+      <text x="1768" y="108" text-anchor="middle">TELEFON B</text>
+      <text class="pen" x="960" y="138" text-anchor="middle">DAR HAT</text>
+      <text class="sub" x="960" y="198" text-anchor="middle">afette daralan</text>
+      <text class="sub" x="152" y="226" text-anchor="middle">sıradan telefon</text>
+      <text class="sub" x="640" y="272" text-anchor="middle">ölçer, kademe seçer</text>
+      <text class="sub" x="1280" y="272" text-anchor="middle">çözer, seslendirir</text>
+      <text class="sub" x="1768" y="226" text-anchor="middle">sıradan telefon</text>
+    </svg>
+    <div class="trio flat" data-step="1" data-motion="stagger" data-gap=".1">
+      <div class="u-cell"><p class="u-k">SIRADAN ARAMA</p><p class="u-v">Telefon her zamanki gibi arar, hiçbir şey kurulmaz</p></div>
+      <div class="u-cell"><p class="u-k">İKİ GEÇİT</p><p class="u-v">Dar hattın iki ucunda birer geçit</p></div>
+      <div class="u-cell hi"><p class="u-k">HER YÖN AYRI</p><p class="u-v">Her yön kendi hattını ölçer, kendi kademesini seçer</p></div>
+    </div>
+    <aside class="notes">Kadem telefonda değil. <b>Dar hattın iki ucunda birer geçit</b> duruyor. A tarafı ölçer ve kademe seçer, B tarafı çözer ve yeniden seslendirir. Telefonlar sıradan; uygulama yok, yeni telefon yok.</aside>
+  </section>
+
+  <!-- 6 Anlam paketi -->
+  <section class="slide" data-title="Anlam paketi" data-export="image" data-duration="30">
+    <div class="wave5" data-motion="fade" data-dur="1.4" data-delay=".3"><img src="media/g5-wave.jpg" alt=""></div>
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / <span data-raw>KADEME 3</span></span><span>ANLAM PAKETİ</span></div>
+    <h2 class="h-title t2" data-motion="line-rise"><span data-raw>Kademe 3</span>’te ses yerine <span class="pen">anlam</span> gidiyor, karşı geçit yeniden seslendiriyor</h2>
+    <div class="pk" data-motion="stagger" data-gap=".18" data-delay="1">
+      <div class="pk-row"><p class="k">BAŞLIK</p><p class="v">Sürüm ve hangi bölümlerin geldiği</p></div>
+      <div class="pk-row"><p class="k">TONLAMA</p><p class="v">Konuşma hızı sese uygulanır; perde, enerji ve vurgu pakette taşınır ama karşıdaki sesi değiştirmez</p></div>
+      <div class="pk-row hi"><p class="k">YAZI</p><p class="v">Türkçe sözlükle sıkıştırılmış metin: <span class="quote">“Annem iyi, <span class="em">yarın sabah</span> yola çıkıyoruz.”</span></p></div>
+    </div>
+    <p class="flow low" data-step="1">GEÇİT A yazıya çevirir (Whisper) &rarr; PAKET &rarr; DAR HAT &rarr; GEÇİT B aynı hızla seslendirir (Piper)</p>
+    <p class="src">Örnek cümle yalnız gösterim. Sırayla konuşma gibi çalışır: paket cümle bitince gider.</p>
+    <aside class="notes">En alt kademede ses yerine konuşmanın anlamını gönderiyoruz: yazı, ve nasıl söylendiği, yani hız, perde, vurgu. <b>Karşı geçit cümleyi aynı hızla yeniden seslendiriyor;</b> perde, enerji ve vurgu pakette taşınıyor ama karşıdaki sesi değiştirmiyor. Dürüst olayım: bu kademe sırayla konuşma gibi çalışıyor, cümle bitince gidiyor.</aside>
+  </section>
+
+
+  <!-- 7 Demo mimarisi -->
+  <section class="slide" data-title="Demo mimarisi" data-duration="40">
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / DEMODA</span><span>GERÇEK SANTRAL, BİR SUNUCU, İKİ GEÇİT</span></div>
+    <h2 class="h-title" data-motion="line-rise">Demoda aynı zincir: <span class="pen">gerçek santral, bir sunucu, iki geçit</span></h2>
+    <svg class="span-chain demo" viewBox="0 0 1920 300" data-export="svg" data-motion="draw" data-dur="1.8" data-delay=".5" aria-label="Telefon A, santral, Asterisk, geçit A, röle, geçit B, Asterisk, santral, telefon B">
+      <path class="brace" d="M470,64 L470,40 L1450,40 L1450,64"/>
+      <text class="pen" x="960" y="22" text-anchor="middle">KADEM</text>
+      <path class="wire" d="M0,160 L470,160 M1450,160 L1920,160"/>
+      <path class="thin" d="M770,160 L1150,160"/>
+      <rect class="phone" x="71" y="128" width="38" height="64" rx="7"/><path class="phone-dot" d="M84,182 L96,182"/>
+      <rect class="node" x="180" y="140" width="40" height="40"/>
+      <rect class="node alt" x="350" y="140" width="40" height="40"/>
+      <rect class="node alt" x="1530" y="140" width="40" height="40"/>
+      <rect class="node" x="1700" y="140" width="40" height="40"/>
+      <rect class="phone" x="1811" y="128" width="38" height="64" rx="7"/><path class="phone-dot" d="M1824,182 L1836,182"/>
+      <rect class="gate" x="470" y="85" width="300" height="150"/><text class="on-k" x="620" y="169" text-anchor="middle">GEÇİT A</text>
+      <rect class="gate" x="1150" y="85" width="300" height="150"/><text class="on-k" x="1300" y="169" text-anchor="middle">GEÇİT B</text>
+      <text x="90" y="108" text-anchor="middle">TELEFON A</text>
+      <text x="200" y="226" text-anchor="middle">SANTRAL</text>
+      <text x="370" y="226" text-anchor="middle">ASTERISK</text>
+      <text x="1550" y="226" text-anchor="middle">ASTERISK</text>
+      <text x="1720" y="226" text-anchor="middle">SANTRAL</text>
+      <text x="1830" y="108" text-anchor="middle">TELEFON B</text>
+      <text class="pen" x="960" y="138" text-anchor="middle">RÖLE / DAR HAT</text>
+      <text class="sub" x="960" y="198" text-anchor="middle">sunucuda, daraltılabilir</text>
+      <text class="sub" x="370" y="256" text-anchor="middle">sunucu</text>
+      <text class="sub" x="1550" y="256" text-anchor="middle">sunucu</text>
+      <text class="sub" x="620" y="272" text-anchor="middle">Mac</text>
+      <text class="sub" x="1300" y="272" text-anchor="middle">GPU’lu dizüstü</text>
+    </svg>
+    <div class="trio flat" data-step="1" data-motion="stagger" data-gap=".1">
+      <div class="u-cell"><p class="u-k">SİSTEM ARAR</p><p class="u-v">Santral iki telefonu dışarıdan arar</p></div>
+      <div class="u-cell"><p class="u-k">SUNUCU</p><p class="u-v">Asterisk telefon bacağını, röle dar hattı taşır</p></div>
+      <div class="u-cell hi"><p class="u-k">İKİ GEÇİT</p><p class="u-v">Her yön ayrı ölçülür; modeller dizüstülerde</p></div>
+    </div>
+    <aside class="notes">Demoda zincir gerçek: <b>santral ikimizi de dışarıdan arıyor</b>, telefon bacağı sunucudaki Asterisk'te. Dar hattı sunucudaki röle taklit ediyor ve onu canlı daraltabiliyoruz. Geçit A benim Mac'im, geçit B Salih'in GPU'lu dizüstüsü; iki yön ayrı ayrı ölçülüyor. [KISALTMA 3: 12. slayt atlanırsa burada ekle: "Gerçek şebekede bu geçitler baz istasyonunda ve ses çekirdeğinde durur."]</aside>
+  </section>
+
+  <!-- 8 Sahne 1 -->
+  <section class="slide" data-title="Sahne 1" data-export="image" data-duration="75" data-transition="iris">
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / <span data-raw>SAHNE 1</span> / CANLI</span><span>İKİ TELEFON, SANTRAL ÜZERİNDEN</span></div>
+    <h2 class="h-title" data-motion="line-rise">İki telefon konuşurken hat daralıyor, arama <span class="pen">kopmadan kademe iniyor</span></h2>
+    <svg class="ribbon stair" viewBox="0 0 1920 400" data-motion="ink-wipe" data-keep-color data-dur="2.6" data-delay=".6" aria-hidden="true"
+      data-ribbon="kbps.t1 kbps.t2 kbps.t3 kbps.t2 kbps.t1" data-of="kbps.g711" data-cuts="0 384 768 1152 1536 1920" data-levels="120 260 400 260 120" data-t="150" data-paint="r-ink r-ink r-pen r-ink r-ink"></svg>
+    <div class="stair-n" data-raw data-motion="stagger" data-gap=".22" data-delay="1">
+      <span class="chip">1</span><span class="chip">2</span><span class="chip hi">3</span><span class="chip">2</span><span class="chip">1</span>
+    </div>
+    <div class="s1-steps" data-step="1"><p class="sl">HAT, KBPS</p><p class="sc"><span data-num="s1.hat.1"></span></p><p class="sc"><span data-num="s1.hat.2"></span></p><p class="sc"><span data-num="s1.hat.3"></span></p><p class="sc"><span data-num="s1.hat.4"></span></p><p class="sc"><span data-num="s1.hat.5"></span></p><p class="sc"><span data-num="s1.hat.6"></span></p><p class="sl">KADEME</p><p class="sc"><span data-num="s1.kad.1"></span> <small>(<span data-num="kbps.t1.genis"></span>)</small></p><p class="sc"><span data-num="s1.kad.2"></span> <small>(<span data-num="kbps.t1.taban"></span>)</small></p><p class="sc"><span data-num="s1.kad.3"></span></p><p class="sc hi"><span data-num="s1.kad.4"></span></p><p class="sc"><span data-num="s1.kad.5"></span></p><p class="sc"><span data-num="s1.kad.6"></span></p></div>
+    <p class="note-line low l2" data-step="2" data-raw>Provada gerçek telefonlarla: <b>kopma yok; Kadem'in eklediği gecikme tek yön ~<span data-num="tur.ek.ms"></span> ms</b> (Asterisk'ten Asterisk'e).<br><small>Bunun röle içi payı <span data-num="tur.k1ms"></span> ms.</small></p>
+    <aside class="notes">Şimdi canlı. İki sıradan telefon santral üzerinden konuşuyor. Hattı ben daraltıyorum. <b>Arama kopmuyor; kademe bir, iki, üç iniyor, hat açılınca geri çıkıyor.</b> Paneli izleyin: yön başına bant, kademe, kbps, paket boyutu, gecikme, kayıp. Çizelge: hat 64, 10, 4, 0,6, 4, 64 kilobit; kademe bir on altıyla başlar, altıya iner, sonra iki, üç, iki, bir. Provada da aynısı: kopma yok. Kadem'in eklediği gecikme tek yönde yaklaşık <span data-num="tur.ek.ms"></span> milisaniye, santralden santrale; bunun röle içi payı <span data-num="tur.k1ms"></span> milisaniye. (Soru gelirse: ters yön, B'den A'ya, 455-535 milisaniye ölçüldü.)</aside>
+  </section>
+
+  <!-- 9 Sahne 2 -->
+  <section class="slide" data-title="Sahne 2" data-export="image" data-duration="55">
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / <span data-raw>SAHNE 2</span> / CANLI</span><span><span data-num="fit.hat"></span> KBPS HAT, YÜK ÜRETİCİ</span></div>
+    <h2 class="h-title t2" data-motion="line-rise">Aynı <span data-num="fit.hat"></span> kbps hatta sıradan kodekle bir avuç arama, <span class="pen">Kadem’le yüzlercesi</span> sığıyor</h2>
+    <div class="fit-l">
+      <div class="fg" data-step="1"><p class="k">BUGÜNKÜ KODEKLER</p>
+        <div class="fcols">
+          <div class="fcol"><p class="n" data-num="fit.g711"></p><p class="l" data-raw>G.711</p></div>
+          <div class="fcol"><p class="n" data-num="fit.amr"></p><p class="l">AMR</p></div>
+          <div class="fcol"><p class="n" data-num="fit.g729"></p><p class="l" data-raw>G.729</p></div>
+        </div></div>
+      <div class="fg hi" data-step="2"><p class="k">KADEM</p>
+        <div class="fcols">
+          <div class="fcol"><p class="n" data-num="fit.t1"></p><p class="l" data-raw>KADEME 1</p></div>
+          <div class="fcol"><p class="n" data-num="fit.t2"></p><p class="l" data-raw>KADEME 2</p></div>
+        </div></div>
+    </div>
+    <div class="fit-hero" data-step="2">
+      <p class="n"><span class="tilde">~</span><span data-num="fit.t3" data-motion="count-up" data-delay=".4" data-dur="2.2"></span></p>
+      <p class="l" data-raw>KADEME 3, TAHMİN</p>
+      <div class="calls" data-calls="fit.t3" data-motion="stagger" data-child="fade" data-gap=".007" data-delay=".4"></div>
+    </div>
+    <p class="src" data-raw>Röle hesabı (sözleşme 4.4), yalnız yük: kabul hattın %90’ı, kademe 1 için 6 kbps; kademe 3 tahmin, 0,11 kbps.</p>
+    <aside class="notes">Aynı dar hatta kaç görüşme sığar? Bugünkü telefon sesi G.711 ile <b>hiç</b>. AMR ile <span data-num="fit.amr"></span>. Kadem'in birinci kademesiyle <span data-num="fit.t1"></span>, ikincisiyle <span data-num="fit.t2"></span>, <b>üçüncüsüyle yaklaşık <span data-num="fit.t3"></span></b>. Yük üretici hattı dolduruyor, panelde canlı görüyorsunuz. [KISALTMA 2: süre kısaysa yük üretici açılmaz, yalnız sayaç, -20 sn.]</aside>
+  </section>
+
+  <!-- 10 Sahne 3: bayt -->
+  <section class="slide" data-title="Sahne 3: bayt" data-export="image" data-duration="45">
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / <span data-raw>SAHNE 3</span> / ÖLÇÜM</span><span>BAYT / <span data-raw>10</span> SN</span></div>
+    <h2 class="h-title" data-motion="line-rise">Aynı <span data-raw>10</span> saniyelik telefon konuşması <span data-num="bayt.kaynak"></span> bayttan <span class="pen"><span data-num="bayt.t3"></span> bayta</span> iniyor</h2>
+    <div class="sqs" data-sq-of="bayt.kaynak" data-sq-full="420">
+      <div class="sqc c0" data-step="1">
+        <div class="sq fill" data-sq="bayt.kaynak" data-motion="focus"><p class="sl">TELEFON SESİ<small data-raw>G.711</small></p><p class="sv" data-num="bayt.kaynak"></p><p class="sk">YÜK</p></div>
+      </div>
+      <div class="sqc c1" data-step="1">
+        <p class="sl" data-raw>KADEME 1<small>Opus, taban</small></p><p class="sv" data-num="bayt.t1"></p>
+        <div class="sqw"><div class="sq fill" data-sq="bayt.t1" data-motion="grow" data-axis="y"></div></div>
+      </div>
+      <div class="sqc c2" data-step="1">
+        <p class="sl" data-raw>KADEME 2<small>Mimi, 8 kat</small></p><p class="sv" data-num="bayt.t2"></p>
+        <div class="sqw"><div class="sq fill" data-sq="bayt.t2" data-motion="grow" data-axis="y"></div></div>
+      </div>
+      <div class="sqc c3 hi" data-step="1">
+        <p class="sl" data-raw>KADEME 3<small>anlam</small></p><p class="sv"><span data-num="bayt.t3" data-motion="pen-mark" data-delay="1"></span></p>
+        <div class="sqw"><div class="sq fill" data-sq="bayt.t3"></div></div>
+      </div>
+    </div>
+    <p class="src">Alan bayt ile orantılı. #17, gerçek sesler, telefon bandı: <span data-num="eval.ses"></span> ses, <span data-num="eval.cumle"></span> cümle; yalnız yük, başlıklar hariç.</p>
+    <aside class="notes">Aynı on saniyelik konuşma. Telefon sesi <span data-num="bayt.kaynak"></span> bayt. Opus <span data-num="bayt.t1"></span>, Mimi <span data-num="bayt.t2"></span>, <b>anlam paketi <span data-num="bayt.t3"></span> bayt.</b> Karelerin alanı bayt ile orantılı.</aside>
+  </section>
+
+  <!-- 11 Sahne 3: WER -->
+  <section class="slide" data-title="Sahne 3: kelime hatası" data-duration="45">
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / <span data-raw>SAHNE 3</span> / ÖLÇÜM</span><span>KELİME HATA ORANI</span></div>
+    <h2 class="h-title" data-motion="line-rise">Anlam kaybolmuyor: <span data-raw>kademe 3</span>’ün kelime hatası <span class="pen">telefon sesiyle aynı</span></h2>
+    <div class="eq" data-motion="stagger" data-gap=".3" data-delay=".6">
+      <div class="eq-side"><p class="mlabel">TELEFON SESİ<small data-raw>G.711, Whisper</small></p><p class="eq-n" data-num="wer.kaynak"></p></div>
+      <p class="eq-op">=</p>
+      <div class="eq-side hi"><p class="mlabel" data-raw>KADEME 3<small>anlam</small></p><p class="eq-n" data-num="wer.t3"></p></div>
+    </div>
+    <div class="eq-rest three" data-motion="stagger" data-gap=".14" data-delay="1.6">
+      <div class="er"><p class="mlabel" data-raw>KADEME 1<small>Opus 6 kbps</small></p><div class="mtrack"><div class="mfill" data-bar="wer.t1" data-of="wer.t2"></div></div><p class="mval" data-num="wer.t1"></p></div>
+      <div class="er"><p class="mlabel" data-raw>KADEME 2<small>Mimi 16 kat</small></p><div class="mtrack"><div class="mfill" data-bar="wer.t2.16" data-of="wer.t2"></div></div><p class="mval" data-num="wer.t2.16"></p></div>
+      <div class="er"><p class="mlabel" data-raw>KADEME 2<small>Mimi 8 kat</small></p><div class="mtrack"><div class="mfill" data-bar="wer.t2" data-of="wer.t2"></div></div><p class="mval" data-num="wer.t2"></p></div>
+    </div>
+    <p class="note-line low" data-step="1">Mimi 8 katmanda telefon sesinde zorlanıyor; <b>bu yüzden en alt kademe ses değil, anlam.</b></p>
+    <p class="src" data-raw>Düşük daha iyi. #17, gerçek sesler, telefon bandı: <span data-num="eval.ses"></span> ses, <span data-num="eval.cumle"></span> cümle, Whisper. Kademe 1 Opus 16 kbps ölçülmedi.</p>
+    <aside class="notes">Kelime hatası. Telefon sesini Whisper <span data-num="wer.kaynak"></span> hatayla yazıya çeviriyor. <b>Anlam paketi de aynı</b>, çünkü hata yalnız yazıya çevirmeden geliyor. Kademe bir, Opus altı kilobitte, <span data-num="wer.t1"></span>. Mimi on altı katmanda Opus ile aynı, <span data-num="wer.t2.16"></span>; sekiz katmanda zorlanıyor, <span data-num="wer.t2"></span>. O yüzden en alt kademe ses değil, anlam. Gerçek seslerle, iki kişi, yirmi üç cümle.</aside>
+  </section>
+
+  <!-- 12 Üretimde -->
+  <section class="slide" data-title="Gerçek şebekede" data-duration="35" data-transition="iris">
+    <div class="bg skyline"><img src="media/g3-skyline.jpg" alt=""></div>
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / GERÇEK ŞEBEKEDE</span><span>ÜRETİM HİKÂYESİ</span></div>
+    <h2 class="h-title" data-motion="line-rise">Şebekede geçit baz istasyonunda ve <span class="pen">ses çekirdeğinde</span> durur</h2>
+    <svg class="span-chain net" viewBox="0 0 1920 300" data-export="svg" data-motion="draw" data-dur="1.6" data-delay=".5" aria-label="Telefon, baz istasyonu ve yakın geçit, omurga, ses çekirdeği ve uzak geçit, telefon">
+      <rect class="zone" x="260" y="30" width="560" height="250"/>
+      <rect class="zone" x="1100" y="30" width="560" height="250"/>
+      <path class="wire" d="M0,160 L520,160 M1400,160 L1920,160"/>
+      <path class="thin" d="M800,160 L1120,160"/>
+      <rect class="phone" x="133" y="128" width="38" height="64" rx="7"/><path class="phone-dot" d="M146,182 L158,182"/>
+      <rect class="phone" x="1749" y="128" width="38" height="64" rx="7"/><path class="phone-dot" d="M1762,182 L1774,182"/>
+      <rect class="gate" x="520" y="95" width="280" height="130"/><text class="on-k" x="660" y="171" text-anchor="middle">YAKIN GEÇİT</text>
+      <rect class="gate" x="1120" y="95" width="280" height="130"/><text class="on-k" x="1260" y="171" text-anchor="middle">UZAK GEÇİT</text>
+      <text x="288" y="74">BAZ İSTASYONU</text>
+      <text x="1632" y="74" text-anchor="end">SES ÇEKİRDEĞİ</text>
+      <text x="152" y="108" text-anchor="middle">TELEFON</text>
+      <text x="1768" y="108" text-anchor="middle">TELEFON</text>
+      <text class="pen" x="960" y="120" text-anchor="middle">OMURGA / UYDU</text>
+      <text class="sub" x="960" y="204" text-anchor="middle">dar hat</text>
+      <text class="sub" x="288" y="262">kenar sunucusu (MEC)</text>
+      <text class="sub" x="1632" y="262" text-anchor="end">IMS ses katmanı</text>
+    </svg>
+    <div class="trio flat" data-step="1" data-motion="stagger" data-gap=".1">
+      <div class="u-cell"><p class="u-k">ÇAĞRI İŞÇİLERİ</p><p class="u-v">Modeller paylaşılan GPU sunucularında</p></div>
+      <div class="u-cell hi"><p class="u-k">TEK BAŞLIK</p><p class="u-v">Çok aramanın kareleri tek başlıkta toplanır</p></div>
+      <div class="u-cell"><p class="u-k">TELEFON DEĞİŞMEZ</p><p class="u-v">Şebeke sesi zaten orada dönüştürüyor</p></div>
+    </div>
+    <aside class="notes">Bugün demoda geçitler dizüstülerde. Gerçek şebekede <b>yakın geçit baz istasyonunun kenar sunucusunda, uzak geçit operatörün ses çekirdeğinde</b> durur; şebeke zaten orada ses dönüştürüyor. Modeller paylaşılan GPU sunucularında, çok aramanın kareleri tek başlıkta. [KISALTMA 3: süre kısaysa bu slayt atlanır, 7. slaytta tek cümle, -35 sn.]</aside>
+  </section>
+
+
+  <!-- 13 Kullanım alanları -->
+  <section class="slide" data-title="Nerelerde kullanılır" data-duration="30">
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / KULLANIM ALANLARI</span><span>HAT DARALAN HER YER</span></div>
+    <h2 class="h-title" data-motion="line-rise">Deprem ilk örnek; Kadem hattın daraldığı <span class="pen">her yerde</span> işe yarar</h2>
+    <div class="u-grid big four" data-motion="stagger" data-gap=".1" data-delay=".5">
+      <div class="u-cell hi"><p class="u-k"><span data-raw>01</span> AFET VE ACİL DURUM<span class="u-tag">İLK ÖRNEK</span></p><p class="u-v">Deprem ve sel sonrası mahalle, arama kurtarma ekipleri</p></div><div class="u-cell"><p class="u-k"><span data-raw>02</span> KIRSAL VE ZAYIF KAPSAMA</p><p class="u-v">Köy, maden, tünel, bodrum</p></div><div class="u-cell"><p class="u-k"><span data-raw>03</span> UYDU BAĞLANTISI</p><p class="u-v">Deniz, dağ, uzak şantiye: her bayt pahalı</p></div><div class="u-cell"><p class="u-k"><span data-raw>04</span> KALABALIK ALANLAR</p><p class="u-v">Stadyum, konser, miting</p></div>
+    </div>
+    <aside class="notes">Deprem bizim ilk örneğimiz ama geçit aramanın kendisine ait. <b>Bağlantının dar ya da pahalı olduğu her yer</b> aynı sorunu yaşıyor: kırsal ve zayıf kapsama, uydu bağlantısı, kalabalık alanlar.</aside>
+  </section>
+
+  <!-- 14 KVKK -->
+  <section class="slide" data-title="KVKK" data-duration="25" data-transition="iris">
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / KVKK</span><span>VERİ</span></div>
+    <h2 class="h-title t2" data-motion="line-rise">Konuşmayı saklamıyoruz, normal görüşmede veri <span class="pen">yurt dışına çıkmaz</span></h2>
+    <div class="pk kv" data-motion="stagger" data-gap=".2" data-delay=".8">
+      <div class="pk-row"><p class="k">SAKLAMA YOK</p><p class="v">Ses ve yazı kaydedilmez; kayıtlarda konuşmanın içeriği yok.</p></div>
+      <div class="pk-row"><p class="k">YURT İÇİNDE</p><p class="v">Modeller geçitlerde çalışır; normal görüşmede veri yurt dışına çıkmaz.</p></div>
+      <div class="pk-row hi" data-if="seal" data-if-note="#142"><p class="k">ŞİFRELİ HAT</p><p class="v" data-raw>Dar hatta her kare şifreli ve mühürlü (ChaCha20-Poly1305).</p></div>
+    </div>
+    <svg class="lock" viewBox="0 0 240 300" data-motion="draw" data-dur="1.2" data-delay=".6" aria-hidden="true">
+      <path d="M60,130 L60,85 A60,60 0 0 1 180,85 L180,130"/>
+      <rect x="20" y="130" width="200" height="150" rx="10"/>
+      <path d="M120,190 L120,230"/>
+    </svg>
+    <aside class="notes">Konuşmayı saklamıyoruz: <b>ses de yazı da kaydedilmiyor</b>, kayıtlarda içerik yok. Modeller geçitlerde çalışıyor; normal görüşmede veri yurt dışına çıkmıyor. (Şifreleme satırı yalnız #142 birleşirse.)</aside>
+  </section>
+
+  <!-- 15 Neyi gösterdik -->
+  <section class="slide" data-title="Neyi gösterdik" data-export="image" data-duration="35">
+    <div class="split-dark" aria-hidden="true"></div>
+    <div class="form-head" data-motion="fade"><span><b>KADEM</b> / DÜRÜST NOT</span><span>BUGÜN VE SONRA</span></div>
+    <div class="halves">
+      <div class="half l">
+        <h2 class="h-title" data-motion="line-rise">Neyi gösterdik,</h2>
+        <div class="col" data-step="1"><p class="k">BUGÜN ÇALIŞIYOR</p>
+          <div class="list"><p>Gerçek santral üzerinden iki sıradan telefon</p><p>Canlı kademe inişi ve geri çıkışı, arama kopmadan</p><p>Ölçülen bayt ve kelime hatası</p></div></div>
+      </div>
+      <div class="half r">
+        <h2 class="h-title" data-motion="line-rise" data-delay=".35"><span class="pen">neyi göstermedik</span></h2>
+        <div class="col" data-step="2"><p class="k">HENÜZ YOK</p>
+          <div class="list"><p>Dar hat bir simülatör (röle), gerçek omurga değil</p><p>Baz istasyonu ve IMS entegrasyonu yok</p><p>Kelime hatası iki sesle, 23 cümleyle ölçüldü</p><p>Modeller dizüstülerde, kenar sunucusunda değil</p></div></div>
+      </div>
+    </div>
+    <aside class="notes">Gösterdiğimiz: <b>santral gerçek, telefonlar gerçek, kademe inişi canlı</b>; baytı ve kelime hatasını ölçtük. Göstermediğimiz: dar hat bir simülatör, baz istasyonu ve IMS entegrasyonu yok, kelime hatası yalnız iki sesle ve yirmi üç cümleyle ölçüldü, modeller dizüstülerde.</aside>
+  </section>
+
+  <!-- 16 Kapanış -->
+  <section class="slide night bare closing" data-title="Kapanış" data-export="image" data-duration="15">
+    <div class="bg shade"><img class="cover" src="media/g6-a.jpg" alt="" data-motion="still-drift" data-zoom="1.02 1.1" data-from="70% 50%" data-to="72% 46%" data-dur="16"></div>
+    <div class="cover-col">
+      <div class="form-head" data-motion="fade"><span><b>KADEM</b> / GEÇİT ÇİFTİ</span></div>
+      <h1 class="h-display" data-motion="blur-in">Kadem</h1>
+      <p class="h-lead" data-motion="rise" data-delay=".6">Hat daralınca arama küçülür, <span class="pen" style="color:var(--pen)">kopmaz.</span></p>
+    </div>
+    <div class="cover-foot" data-motion="fade" data-delay="1"><span>MUHAMMED SABİT GENAN / SALİH ADIGÜZEL</span><span>TEŞEKKÜRLER</span></div>
+    <aside class="notes">Kadem: <b>hat daralınca arama küçülür, kopmaz.</b> Teşekkürler; sorularınızı alalım.</aside>
+  </section>
+
+</main>
+<script src="values.js"></script>
+<script src="data.js"></script>
+<script src="charts.js"></script>
+<script src="kadem.js"></script>
+<script src="motion.js"></script>
+<script src="deck.js"></script>
+</body>
+</html>

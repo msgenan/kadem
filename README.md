@@ -130,6 +130,13 @@ duruyor: [docs/demo.md](docs/demo.md), "Yedek uygulama demosu".
 
 KVKK, baz istasyonu entegrasyonu, gecikme ve sınırlar: [docs/qa.md](docs/qa.md).
 
+## Sunum
+
+IZUVERSE sunumu (16 slayt), tarayıcıda canlı deste:
+[docs/presentation/index.html](docs/presentation/index.html) (dosyayı yerelde açın; ok tuşlarıyla ilerler, `K`
+konuşmacı görünümü, `?static` tüm slaytlar). Font ve görsel kaynakları:
+[docs/presentation/THIRD_PARTY.md](docs/presentation/THIRD_PARTY.md).
+
 ## Geliştirme
 
 `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest`; CI aynısını koşar.
