@@ -206,9 +206,13 @@ stdlib; sunucudaki temel kurulum (`~/kadem/.venv`) yeter, model gerekmez. Portla
 Açma (sunucuda, sahip ya da lider; önce 6. bölümle `asbuf`'u içeren `main` gönderilmiş olmalı). Arama yokken yapın:
 
 ```sh
+cat ~/kadem/REVISION                       # asbuf'u içeren main commit'i olmalı
 systemd-run --unit kadem-asbuf-a -p Restart=always --working-directory=/root/kadem \
   /root/kadem/.venv/bin/python -m kadem.gateway.asbuf --listen 9094 --upstream 9092
+systemctl is-active kadem-asbuf-a          # active
 ss -ltn | grep 9094                        # yalnız 127.0.0.1:9094
+cp /etc/asterisk/extensions.conf /root/extensions.conf.pre-asbuf   # geri alma için yedek
+grep -c '127.0.0.1:9092)' /etc/asterisk/extensions.conf            # 1 olmalı; değilse durun
 sed -i 's/127.0.0.1:9092)/127.0.0.1:9094)/' /etc/asterisk/extensions.conf
 asterisk -rx "dialplan reload"
 asterisk -rx "dialplan show kadem-out-a" | grep AudioSocket   # 127.0.0.1:9094 görünmeli
@@ -218,7 +222,8 @@ journalctl -u kadem-asbuf-a -f             # arama başına "call N: up" ve "cal
 B için aynısı `kadem-asbuf-b`, `--listen 9095 --upstream 9093` ve `9093)` -> `9095)` ile (`kadem-out-b`).
 
 - Kapanış satırındaki `underruns` sessizlikle doldurulan adım, `trimmed` atılan kare sayısıdır; ikisi de 0'a yakın
-  olmalı. `underruns` sürekli artıyorsa yol 120 ms'den çok titriyordur: `--delay-ms 160` ile yeniden başlatın.
+  olmalı. `underruns` sürekli artıyorsa yol 120 ms'den çok titriyordur: `systemctl stop kadem-asbuf-a`, sonra
+  `systemd-run` satırını `--delay-ms 160` ekleyerek yeniden koşturun (`systemctl restart` eski argümanlarla başlatır).
 - Geçit tüneli kapalıyken Asterisk bağlanırsa ara tampon bağlantıyı hemen kapatır, arama tamponsuz hâliyle aynı
   biçimde düşer.
 - 6. bölümle yeni `main` gönderildikten sonra koşan süreç eski kodla kalır: `systemctl restart kadem-asbuf-a`.
@@ -230,7 +235,11 @@ sed -i 's/127.0.0.1:9094)/127.0.0.1:9092)/' /etc/asterisk/extensions.conf
 asterisk -rx "dialplan reload"
 asterisk -rx "dialplan show kadem-out-a" | grep AudioSocket   # yine 127.0.0.1:9092
 systemctl stop kadem-asbuf-a
+systemctl reset-failed kadem-asbuf-a 2>/dev/null   # birim çökmüşse adını serbest bırakır
 ```
+
+`sed` beklenmedik bir satırı değiştirdiyse yedekten dönün: `cp /root/extensions.conf.pre-asbuf
+/etc/asterisk/extensions.conf && asterisk -rx "dialplan reload"`.
 
 `/etc/kadem/render.sh` yeniden koşturulursa `extensions.conf` yine 9092/9093 ile yazılır, yani tampon devreden çıkar
 (süreç boşta kalır, zararsızdır; `systemctl stop` ile kapatın).
