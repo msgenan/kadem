@@ -9,6 +9,9 @@ works), or defaults to 64 -> 10 -> 4 -> 0.6 -> 4 -> 64 kbps, 20 s each but
 40 s for the last 64 kbps step. The relay address comes from
 `KADEM_RELAY_URL` (a `ws://` URL is turned into `http://`) unless `--relay` is given.
 
+A failing PUT is tried 3 times; a link that still fails gets a warning on stderr and keeps its
+previous value, and the schedule goes on. Steps keep their length however long the PUTs take.
+
 A field a step leaves out keeps its previous value on the relay (a 5 % loss from a rehearsal would
 stay on the next 64 kbps step). The default schedule therefore sets every step to 0 % loss and a
 20 ms latency (the stage value, #144, and the relay's default since #155); write both in your own
@@ -50,7 +53,11 @@ DEFAULT_STEPS = ",".join(
         (40, "64"),
     )
 )
-HTTP_TIMEOUT_S = 5.0
+HTTP_TIMEOUT_S = 2.0
+# A PUT that fails (tunnel hiccup in rehearsal 2) is tried again; a link that still fails is
+# skipped with a warning and the schedule goes on, so one bad PUT never freezes the scene.
+PUT_ATTEMPTS = 3
+PUT_RETRY_WAIT_S = 0.3
 
 
 @dataclass(frozen=True)
@@ -170,8 +177,30 @@ def apply_step(
     links: Iterable[str],
     step: Step,
     put: Callable[[str, str, dict[str, Any]], dict[str, Any]] = put_link,
+    *,
+    attempts: int = PUT_ATTEMPTS,
+    retry_wait_s: float = PUT_RETRY_WAIT_S,
+    where: str = "",
 ) -> dict[str, dict[str, Any]]:
-    return {name: put(base, name, step.body()) for name in links}
+    """PUT the step on every link, `attempts` tries each; a link that keeps failing is warned
+    about on stderr and left out of the result, and the other links are still set."""
+    out: dict[str, dict[str, Any]] = {}
+    for name in links:
+        for attempt in range(1, attempts + 1):
+            try:
+                out[name] = put(base, name, step.body())
+                break
+            except (OSError, ValueError) as e:  # URLError, timeout, reset, bad JSON reply
+                if attempt == attempts:
+                    print(
+                        f"    WARNING:{where} {name} not set to {json.dumps(step.body())} after"
+                        f" {attempts} tries ({e}); it keeps its previous value",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                else:
+                    time.sleep(retry_wait_s)
+    return out
 
 
 def describe(index: int, total: int, start_s: float, step: Step, links: Iterable[str]) -> str:
@@ -221,19 +250,24 @@ def run(
 ) -> None:
     plan = timeline(steps)
     pressed = None if dry_run else _enter_listener()
+    # Each step ends `duration_s` after it began, retries included, so slow PUTs never shift
+    # the rest of the timeline; after an early Enter the next step begins at that moment.
+    step_start = time.monotonic()
     for i, (start, step) in enumerate(plan, 1):
         print(describe(i, len(plan), start, step, links), flush=True)
         if dry_run:
             for name in links:
                 print(f"    PUT {base}/api/links/{name} {json.dumps(step.body())}")
             continue
-        for name, cfg in apply_step(base, links, step).items():
+        for name, cfg in apply_step(base, links, step, where=f" step {i}/{len(plan)}").items():
             print(f"    {name}: {json.dumps(cfg)}", flush=True)
         if i == len(plan) or pressed is None:
             continue
         if manual:
             print("    Enter: next step", flush=True)
-        wait_step(pressed, step.duration_s, manual)
+        deadline = step_start + step.duration_s
+        wait_step(pressed, max(0.0, deadline - time.monotonic()), manual)
+        step_start = min(deadline, time.monotonic())
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -172,3 +172,103 @@ def test_wait_step_enter_skips_and_closed_stdin_falls_back_to_duration():
     sl.wait_step(keys, 0.2, manual=True)  # stdin closed: waits the step duration, never forever
     assert 0.15 < time.monotonic() - start < 1.0
     assert keys.get_nowait() is False  # the closed mark stays for the next step
+
+
+def test_apply_step_retries_a_failing_put_then_succeeds():
+    tries: list[str] = []
+
+    def put(base: str, name: str, body: dict[str, Any]) -> dict[str, Any]:
+        tries.append(name)
+        if len(tries) < 3:
+            raise OSError("tunnel hiccup")
+        return body
+
+    result = sl.apply_step("http://x", ["a-b"], sl.Step(20, 10), put, retry_wait_s=0)
+    assert tries == ["a-b"] * 3
+    assert result == {"a-b": {"link_kbps": 10}}
+
+
+def test_apply_step_warns_and_still_sets_the_other_links(capsys: pytest.CaptureFixture[str]):
+    tries: list[str] = []
+
+    def put(base: str, name: str, body: dict[str, Any]) -> dict[str, Any]:
+        tries.append(name)
+        if name == "a-b":
+            raise OSError("connection reset")
+        return body
+
+    result = sl.apply_step("http://x", ["a-b", "b-a"], sl.Step(20, 10), put, retry_wait_s=0)
+    assert tries == ["a-b", "a-b", "a-b", "b-a"]
+    assert result == {"b-a": {"link_kbps": 10}}
+    err = capsys.readouterr().err
+    assert "WARNING: a-b" in err and "3 tries" in err and "connection reset" in err
+
+
+@pytest.fixture
+def flaky_relay() -> Iterator[tuple[str, list[tuple[str, dict[str, Any]]]]]:
+    """Like `fake_relay`, but every PUT on `b-a` gets a 500."""
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_PUT(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append((self.path, body))
+            if self.path.endswith("/b-a"):
+                self.send_error(500)
+                return
+            out = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", calls
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_run_goes_on_when_a_link_keeps_failing(
+    flaky_relay: tuple[str, list[tuple[str, dict[str, Any]]]],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import queue
+
+    monkeypatch.setattr(sl, "_enter_listener", lambda: queue.Queue())
+    base, calls = flaky_relay
+    sl.run(sl.parse_steps("0:64,0:10,0:64"), ["a-b", "b-a"], base)
+    a_b = [body["link_kbps"] for path, body in calls if path.endswith("/a-b")]
+    b_a = [body["link_kbps"] for path, body in calls if path.endswith("/b-a")]
+    assert a_b == [64, 10, 64]  # the schedule never stopped
+    assert b_a == [64] * 3 + [10] * 3 + [64] * 3  # 3 tries per step
+    out = capsys.readouterr()
+    assert "[3/3]" in out.out
+    assert out.err.count("WARNING: step 2/3 b-a") == 1
+    assert out.err.count(" b-a not set") == 3
+
+
+def test_run_keeps_the_timeline_when_puts_are_slow(monkeypatch: pytest.MonkeyPatch):
+    import time
+
+    def slow_apply(*args: Any, **kwargs: Any) -> dict[str, dict[str, Any]]:
+        time.sleep(0.25)
+        return {}
+
+    import queue
+
+    monkeypatch.setattr(sl, "apply_step", slow_apply)
+    monkeypatch.setattr(sl, "_enter_listener", lambda: queue.Queue())
+    start = time.monotonic()
+    sl.run(sl.parse_steps("0.5:64,0.5:10,0:64"), ["a-b"], "http://x")
+    # Two 0.5 s steps end at 1.0 s; the last PUT adds 0.25 s. Waiting the full duration after
+    # each slow PUT (the old behaviour) would take 1.75 s.
+    assert 1.15 < time.monotonic() - start < 1.55
