@@ -104,6 +104,10 @@ class SelectConfig:
     # Tier 1 carrying speech: the floor sends 6.4 kbps in speech, ~2.8 in silence (16 kbps: 3.2).
     busy_kbps: float = 5.0
     wide_busy_ms: int = 4000  # busy good time a tier-1 widening needs before it, and to be proven
+    # Tier 2 at 16 codebooks narrows only on a queue longer than this over the sample's lowest
+    # delay: 200 ms of delivery jitter plus a wide frame's own time on a 4 kbps link stays under it
+    # (#187: the b-a leg narrowed 12 s and 1.5 s after widening on a 5 kbps link).
+    k2_queue_ms: float = 450.0
     busy_tick_ms: int = 1000  # a gap between decisions longer than this counts as this much
 
 
@@ -250,6 +254,8 @@ class TierSelector:
             draining = False
         if v == "bad" and draining:
             v = "ok"
+        if v == "bad" and self.tier == 2 and self.wide and not self._k2_queued(s):
+            v = "ok"  # jitter on a link that carries 16 codebooks, not a queue (#187)
         # A widening still on probation fails as soon as a queue starts building under it, without
         # waiting to settle: the floor it came from fit, and the wide queue grows fast (#170).
         if self.wide and self._widened_ms is not None and self._widening_failed(s):
@@ -288,7 +294,7 @@ class TierSelector:
         """`sharp`, or in tier 2 a queue under which the link carries less than the floor's share
         of the wide rate (tier 2's few frames give `carry` too late, #174). The rate is
         `link_kbps` once frames queue: right after a drop `rate_kbps` still mixes in deliveries
-        spaced by the send rate from before it."""
+        spaced by the send rate from before it, and in silence `rate_kbps` tells nothing."""
         if sharp(s, self.cfg):
             return True
         need = self.mimi_wide_kbps if self.tier == 2 else None
@@ -298,7 +304,11 @@ class TierSelector:
         # the queue (a 105-byte frame takes a second at 0.8 kbps).
         if s.held_kbps is not None and s.held_kbps < self.cfg.floor_share * need:
             return True
-        rate = s.link_kbps if s.link_kbps is not None else s.rate_kbps
+        # Only deliveries that queued behind each other tell the link's rate: in tier 2 the newest
+        # ones can span the end of a talk spurt (nothing is sent in silence) with a small text
+        # frame after it, which sets `low_ms` and makes `rate_kbps` the silence's, not the
+        # link's (#187: a 4 kbps link at 16 codebooks went to tier 3 as an utterance ended).
+        rate = s.link_kbps
         if rate is None or s.recent_ms is None:
             return False
         queued = s.recent_ms - (s.low_ms or 0.0) >= self.cfg.sharp_ms
@@ -313,6 +323,8 @@ class TierSelector:
         deliveries: under the wide rate the widening has failed, before the delay pattern says so.
         """
         need = self.mimi_wide_kbps if self.tier == 2 else None
+        if need is not None and not self._k2_queued(s):
+            return False  # delivery jitter fakes both `link_kbps` and the delay pattern (#187)
         if need is not None and s.link_kbps is not None and s.link_kbps < need:
             return True
         if not _widening_queued(s, self.cfg, (s.low_ms or 0.0) if need is not None else 0.0):
@@ -320,6 +332,24 @@ class TierSelector:
         if need is None or s.rate_kbps is None:
             return True
         return s.rate_kbps < self.cfg.widen_carry * need
+
+    def _k2_queued(self, s: Sample) -> bool:
+        """Tier 2: a queue that a link narrower than the wide step builds, not delivery jitter.
+
+        Jitter of 100-200 ms (a gateway's uplink) spaces deliveries like a queue and lifts the
+        newest ones over the median, so neither `link_kbps` nor the rise of `verdict` tells a queue
+        from it (#183, #187). A real one keeps growing past the jitter: the newest deliveries wait
+        `k2_queue_ms` over the sample's lowest, the median waits `delay_bad_ms`, acks are held
+        back under the wide rate, or the tail loses frames.
+        """
+        cfg, need = self.cfg, self.mimi_wide_kbps
+        if s.tail_lost >= cfg.tail_lost_bad:
+            return True
+        if need is not None and s.held_kbps is not None and s.held_kbps < need:
+            return True
+        if s.delay_ms is not None and s.delay_ms >= cfg.delay_bad_ms:
+            return True
+        return s.recent_ms is not None and s.recent_ms - (s.low_ms or 0.0) >= cfg.k2_queue_ms
 
     def _step_rate(self, wide: bool, now_ms: int) -> None:
         """Move within the tier (no relay message); bookkept like a granted tier change."""
