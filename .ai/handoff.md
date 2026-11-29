@@ -33,7 +33,9 @@ Sunucu zayıf (4 eski vCPU, 3,8 GB, GPU yok): modeller dizüstülerde. Üretim h
 ## Sırlar ve kişisel veri
 - Mac: `/Users/msgenan/projects/kadem/.env` (git dışı): sunucu, Claude, SMS, santral, `PBX_EXT_A/B` + şifreleri.
 - Sunucu: `/etc/kadem/kadem.env` (root, 600): dahili şifreleri + `KADEM_PHONE_A/B` (numaraları sahip yazar;
-  hackathon sonunda silinir). Hiçbir değer repoya, issue'ya, mesaja, log'a girmez.
+  hackathon sonunda silinir). Hackathon sonunda ayrıca silinecek: sunucu `/tmp/kadem190`
+  (#190 sayaç betikleri, ses yok); `kadem-asbuf-a` servisi + dialplan geri alma (`docs/server.md` 9);
+  worktree `kadem-wt-17b` (ses kayıtları, sahip kararıyla). Hiçbir değer repoya, issue'ya, mesaja, log'a girmez.
 - Santral paneli ortak: yalnız 201/202 bizim; şifreyle girişi sahip yapar.
 
 ## Durum (29 Kas 05:20)
