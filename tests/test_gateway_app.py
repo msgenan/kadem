@@ -499,3 +499,28 @@ async def test_a_failing_spawned_task_is_logged(caplog: pytest.LogCaptureFixture
             await task
         await asyncio.sleep(0)  # done callbacks run on the next loop step
     assert "gw-b: boom failed" in caplog.text and not gw._tasks
+
+
+async def test_a_phone_answering_a_waiting_call_leaves_no_ringback_unawaited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #189 end to end: A dials before B's phone is up, so B's phone answers the waiting pair in
+    # `phone_up` and the ringback is stopped in the same step it was spawned.
+    rings: list[Any] = []
+    play_paced = gateway_app.play_paced
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        rings.append(coro := play_paced(*args, **kwargs))
+        return coro
+
+    monkeypatch.setattr(gateway_app, "play_paced", recording)
+    async with rig() as r:
+        phone_a, phone_b = Phone("leg-a-42"), Phone("leg-b-07")
+        r.call(r.a, phone_a)
+        await until(lambda: r.b.pairing.pairs)
+        r.call(r.b, phone_b)
+        await until(lambda: len(r.relay.calls) == 2 and r.a.inbound and r.b.inbound)
+        await asyncio.sleep(0)
+        assert rings and all(inspect.getcoroutinestate(c) != inspect.CORO_CREATED for c in rings)
+        await phone_a.hangup()
+        await until(lambda: phone_b.hung_up.is_set(), timeout=3)
