@@ -83,14 +83,15 @@ kopmadı, relay'de düşen kare 0 (ilk turda 7 510 karenin 0'ı). Kaynak: `.ai/p
 | 3 Anlam paketi | 138 | 0,11 | %8,5 |
 
 **Gerçek seslerle tablo (yer tutucu).** İnsan kayıtlarıyla, kademe 2 için 8 ve 16 codebook ayrı satır:
-#17 (`uv run python -m kadem.eval --telephone`). Sayılar gelince buraya yazılır.
+#17 (`uv run python -m kadem.eval --telephone`), ağızdan kulağa gecikme #190. "YER TUTUCU" yazan hücreler
+henüz ölçülmedi; sahnede söylenmez, sayılar gelince buraya yazılır.
 
 | Kademe | Bayt / 10 sn | WER | Ne anlaşıldı | Konuşma sonundan karşıda (sn) |
 |---|---|---|---|---|
-| 1 Opus 16 / 6 kbps | ... | ... | ... | ses akışı |
-| 2 Mimi 8 codebook | ... | ... | ... | ses akışı |
-| 2 Mimi 16 codebook | ... | ... | ... | ses akışı |
-| 3 Anlam paketi | ... | ... | ... | 3,34 (medyan, sırayla konuşma, tek makine; #130 Ölçüm 2) |
+| 1 Opus 16 / 6 kbps | YER TUTUCU (#17) | YER TUTUCU (#17) | YER TUTUCU (#17) | ses akışı; ağızdan kulağa YER TUTUCU (#190) |
+| 2 Mimi 8 codebook | YER TUTUCU (#17) | YER TUTUCU (#17) | YER TUTUCU (#17) | ses akışı; ağızdan kulağa YER TUTUCU (#190) |
+| 2 Mimi 16 codebook | YER TUTUCU (#17) | YER TUTUCU (#17) | YER TUTUCU (#17) | ses akışı; ağızdan kulağa YER TUTUCU (#190) |
+| 3 Anlam paketi | YER TUTUCU (#17) | YER TUTUCU (#17) | YER TUTUCU (#17) | 3,34 (medyan, sırayla konuşma, tek makine; #130 Ölçüm 2) |
 
 ## Çalıştırma
 

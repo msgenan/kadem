@@ -48,12 +48,12 @@ sahnede normal telefon sesini gösterir; dar hattan geçmez.
 **Ses ne kadar anlaşılır?**
 Sentetik sesle (2 Piper sesi x 20 cümle, telefon bandı) kelime hata oranı: kaynak G.711 %8,5, kademe 1 Opus 6 kbps
 %14,6, kademe 2 Mimi 8 codebook %22,8, kademe 3 %8,5 (`docs/demo.md` Sahne 3, #102). Bu sayılar sentetik sestir ve
-öyle söylenir; gerçek seslerle tablo #17'de üretiliyor. Kademe 2 daha az nettir ama aynı kişinin sesidir; sahnede
+öyle söylenir; gerçek seslerle tablo #17'de üretiliyor (README'de YER TUTUCU). Kademe 2 daha az nettir ama aynı kişinin sesidir; sahnede
 16 codebook kullanılır.
 
 **Gecikme ne kadar?**
 Kademe 1: Kadem'in kendi payı (VAD, kodek, relay, alıcı) ölçüm düzeneğinde 284 ms (#154); ağızdan kulağa toplam #190
-ile ölçülüyor, henüz sayı yok. Kademe 3: konuşma bitiminden karşıda sese medyan 3,34 sn, sırayla konuşurken
+ile ölçülüyor: YER TUTUCU, henüz sayı yok, sahnede söylenmez. Kademe 3: konuşma bitiminden karşıda sese medyan 3,34 sn, sırayla konuşurken
 (#130 Ölçüm 2, üç koşuda 3,2-3,4 sn; iki geçit tek makinede); bunun ~2,1 sn'si Whisper. İki kişi aynı anda
 konuşursa cümleler birikir: aynı düzenekte medyan 10,4 sn, ama iki Whisper aynı GPU'yu paylaşıyordu ve ölçüm
 şüpheli işaretli (#130). Bu yüzden kademe 3'te sırayla konuşulur; iki makineli sayı provada doğrulanır.
