@@ -23,7 +23,11 @@ Two pure stages per inbound leg; times are seconds on one monotonic clock, passe
   The whole queue is bounded by `max_s`. Turn-taking (#201): `pull(hold_speech=True)` (the near
   side is speaking) does not start queued TTS speech; audio before it plays up to its first sample,
   then comfort noise, until the hold ends or the speech has waited `max_hold_s`. Speech already
-  playing is never paused.
+  playing is never paused. Tier 1 (`add(steady=True)`): Opus flows through pauses, so a queue left
+  deep (after a burst, or the 0.32 s Mimi frames of a step back to tier 1) would stay deep to the
+  end of the call; quiet frames after the first `QUIET_KEEP` of a pause are skipped while the
+  queue holds `target_s` (the arriving frame included), so it settles there: one 60 ms Opus frame
+  plus a jitter cushion of about `prebuffer_s`.
 """
 
 from __future__ import annotations
@@ -40,7 +44,9 @@ from kadem.gateway.leg import FRAME_BYTES, FRAME_MS, SAMPLE_RATE
 FRAME_S = FRAME_MS / 1000
 REORDER_S = 0.04  # a missing seq is waited for this long, then counted lost (#144: was 80 ms)
 REORDER_FRAMES = 16  # ... or until this many later frames are held
-PREBUFFER_S = 0.06  # after an underrun, audio waits this long before it plays (#144: was 100 ms)
+PREBUFFER_S = 0.14  # after an underrun, audio waits this long before it plays (Mac Wi-Fi
+# to the server delays ~4 % of frames 40-120 ms, p99 ~110 ms; #144 had 60 ms)
+TARGET_S = 0.2  # tier 1's queue is drained in pauses down to this, arriving frame included
 MAX_AUDIO_S = 0.8  # decoded audio queued beyond this is dropped (over one 320 ms Mimi frame)
 MAX_S = 30.0  # bound for queued TTS speech
 MAX_HOLD_S = 8.0  # TTS waits at most this long for the near side to stop speaking (#201)
@@ -156,12 +162,14 @@ class Playout:
         max_hold_s: float = MAX_HOLD_S,
         quiet_db: float = QUIET_DB,
         max_backlog_s: float = MAX_BACKLOG_S,
+        target_s: float = TARGET_S,
     ) -> None:
         self.prebuffer_s = prebuffer_s
         self.max_audio_s = max_audio_s
         self.max_s = max_s
         self.max_hold_s = max_hold_s
         self.max_backlog_s = max_backlog_s
+        self.target_s = target_s
         self._quiet = 10 ** (quiet_db / 20) * 32768
         self._quiet_run = 0  # quiet frames in a row at the end of the queued audio
         self._held_since: float | None = None  # when TTS speech at the head started waiting
@@ -187,11 +195,14 @@ class Playout:
     def playing(self) -> bool:
         return self._playing
 
-    def add(self, pcm: bytes, now: float, *, speech: bool = False) -> None:
-        """Queue 8 kHz s16le PCM; `speech` marks TTS so the echo gate can follow it."""
+    def add(self, pcm: bytes, now: float, *, speech: bool = False, steady: bool = False) -> None:
+        """Queue 8 kHz s16le PCM; `speech` marks TTS so the echo gate can follow it.
+
+        `steady`: tier 1 audio, which flows through pauses; its queue drains to `target_s` in them.
+        """
         pcm = pcm[: len(pcm) - len(pcm) % 2]
         if not speech:
-            pcm = self._skip_quiet(pcm)
+            pcm = self._skip_quiet(pcm, steady=steady)
         if not pcm:
             return
         if self._bytes == 0 and not self._playing:
@@ -278,16 +289,22 @@ class Playout:
         self._backlog = min(self._backlog, self._audio_bytes)  # shrinks as the queue drains
         return bytes(out), speech
 
-    def _skip_quiet(self, pcm: bytes) -> bytes:
-        """`pcm` without the quiet frames that a backlog lets go (#206)."""
+    def _skip_quiet(self, pcm: bytes, *, steady: bool = False) -> bytes:
+        """`pcm` without the quiet frames that a backlog (#206) or a deep tier 1 queue lets go."""
         out = bytearray()
+        target = round(self.target_s * SAMPLE_RATE) * 2
+        no_tts = self._bytes == self._audio_bytes  # with TTS queued, only the backlog drains
         for i in range(0, len(pcm), FRAME_BYTES):
             frame = pcm[i : i + FRAME_BYTES]
             level = np.sqrt(np.mean(np.frombuffer(frame, "<i2").astype(np.float64) ** 2))
             self._quiet_run = self._quiet_run + 1 if level < self._quiet else 0
-            if self._quiet_run > QUIET_KEEP and self._backlog >= len(frame):
+            if self._quiet_run <= QUIET_KEEP:
+                out += frame
+            elif self._backlog >= len(frame):
                 self._backlog -= len(frame)
                 self.skipped_bytes += len(frame)
+            elif steady and no_tts and self._audio_bytes + len(out) >= target:
+                self.skipped_bytes += len(frame)  # the queue keeps `target_s` without it
             else:
                 out += frame
         return bytes(out)

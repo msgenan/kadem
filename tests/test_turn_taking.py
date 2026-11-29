@@ -16,7 +16,7 @@ from kadem.codecs.anlam import AnlamFields, Prosody
 from kadem.edge import relay_client as rc
 from kadem.gateway.fakephone import FakePhone
 from kadem.gateway.leg import FRAME_BYTES, SAMPLE_RATE
-from kadem.gateway.playout import Playout
+from kadem.gateway.playout import PREBUFFER_S, Playout
 from kadem.gateway.receiver import Receiver
 from kadem.gateway.segmenter import EchoGate, Segmenter, Utterance
 
@@ -95,5 +95,5 @@ async def test_far_tts_waits_for_the_callers_sentence_and_it_goes_whole() -> Non
 async def test_far_tts_plays_at_once_when_the_caller_is_silent() -> None:
     out = await call(sentence_s=0.0, tts_s=3.0, tts_at=0.6, total_s=5.0)
     assert out["cut"] == []
-    assert out["tts_start"] == pytest.approx(0.6 + 0.08, abs=0.05)  # prebuffer only
+    assert out["tts_start"] == pytest.approx(0.6 + PREBUFFER_S + 0.02, abs=0.05)  # prebuffer only
     assert out["tts_played_s"] == pytest.approx(3.0, abs=0.05)
