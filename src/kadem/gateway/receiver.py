@@ -284,7 +284,7 @@ class Receiver:
             pcm = fade_in(pcm, round(FADE_S * SAMPLE_RATE))
         self.concealed_s += len(gap) / 2 / SAMPLE_RATE
         out = to_int16(self._down.process(gap + pcm)).tobytes()
-        self.playout.add(out, self.clock())
+        self.playout.add(out, self.clock(), steady=frame.tier == 1)
 
     async def _decoder(self) -> Any:
         """This leg's Mimi decoder, made on first need; None when no model can be had."""

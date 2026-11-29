@@ -344,3 +344,72 @@ def test_default_prebuffer_absorbs_tier1_jitter_below_60ms() -> None:
     played = [f for f in out if f != bytes(FRAME_BYTES)]
     assert b"".join(played) == b"".join(pcm)  # every frame, in order
     assert p.underruns == 1  # only the end of the spurt
+
+
+# --- Tier 1 queue target (k1 jitter, 29 Nov) --------------------------------------------------
+
+
+def _tier1_line(p: Playout, seconds: float, frame: Callable[[int], bytes]) -> list[bytes]:
+    """Tier 1 on a steady link: a 60 ms Opus frame (`frame(i)`) every 60 ms, one pull per 20 ms."""
+    out = []
+    for tick in range(round(seconds / 0.02)):
+        if tick % 3 == 0:
+            p.add(frame(tick // 3), tick * 0.02, steady=True)
+        out.append(p.pull(tick * 0.02)[0])
+    return out
+
+
+def test_tier1_queue_left_deep_drains_to_the_target_in_pauses() -> None:
+    # The queue a step back to tier 1 leaves (0.76 s, #209's dry runs) stayed to the end of the
+    # call: tier 1 sends through pauses, so it never runs dry. Speech 1 s / quiet 1 s after it.
+    p = Playout(comfort_db=None)
+    p.add(tone(0.6, 3000), 0.0)  # + the frames that arrive in the prebuffer: ~0.76 s queued
+    speech = tone(0.06, 2000)
+    out = _tier1_line(p, 12.0, lambda i: speech if i % 34 < 17 else tone(0.06, 1))
+    assert p.queued_s <= p.target_s + 0.06 + 1e-9  # down from 0.76 s: ~0.56 s less delay
+    assert p.dropped_bytes == 0
+    heard = sum(f == tone(0.02, 2000) for f in out) + p.queued_s / 0.02
+    assert heard >= 0.06 / 0.02 * sum(i % 34 < 17 for i in range(200)) - 1  # no speech skipped
+    assert p.underruns == 0
+
+
+def test_tier1_queue_is_kept_while_speech_goes_on() -> None:
+    p = Playout(comfort_db=None)
+    p.add(tone(0.76, 3000), 0.0)
+    _tier1_line(p, 6.0, lambda i: tone(0.06, 2000))  # no pause: nothing may be skipped
+    assert p.skipped_bytes == 0
+    assert p.queued_s >= 0.7
+
+
+def test_tier2_audio_is_not_drained_to_the_target() -> None:
+    # Not `steady`: tier 2's VAD-gated 0.32 s frames keep #206's rule (only a backlog drains).
+    p = Playout(prebuffer_s=0.0, comfort_db=None)
+    p.add(tone(0.76, 3000), 0.0)
+    run_line(p, 300, lambda t: tone(0.32, 1), every=16)
+    assert p.skipped_bytes == 0
+
+
+def test_default_prebuffer_absorbs_wifi_jitter_up_to_110ms() -> None:
+    """60 ms Opus frames, one in five 110 ms late (the Mac's Wi-Fi to the server, p99 ~110 ms).
+
+    The old 60 ms prebuffer runs dry on each late frame; the default 140 ms does not.
+    """
+
+    def gaps(p: Playout) -> int:
+        n = 60
+        pcm = [tone(0.06, value=i + 1) for i in range(n)]
+        arrivals, last = [], 0.0  # TCP: a late frame holds the ones behind it
+        for i in range(n):
+            last = max(last, i * 0.06 + (0.11 if i % 5 == 2 else 0.0))
+            arrivals.append((last, i))
+        t, k = 0.0, 0
+        while t < n * 0.06 + 0.4:
+            while k < n and arrivals[k][0] <= t + 1e-9:
+                p.add(pcm[arrivals[k][1]], arrivals[k][0], steady=True)
+                k += 1
+            p.pull(t)
+            t = round(t + 0.02, 6)
+        return p.underruns - 1  # the end of the stream is one
+
+    assert gaps(Playout(comfort_db=None)) == 0
+    assert gaps(Playout(prebuffer_s=0.06, comfort_db=None)) > 0
