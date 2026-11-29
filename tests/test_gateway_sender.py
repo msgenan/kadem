@@ -1008,7 +1008,8 @@ async def test_tier1_starts_wide_and_narrows_at_once_inside_speech(relay: Memory
 
 
 async def test_a_widening_waits_for_a_pause(relay: MemoryRelay) -> None:
-    cfg = dataclasses.replace(QUICK, wide_hold_ms=300)
+    # Busy: speech pushed faster than the phone fills a 2 s window only partly (#184).
+    cfg = dataclasses.replace(QUICK, wide_hold_ms=300, busy_kbps=1.0, wide_busy_ms=0)
     r = await rig(relay, opus_wide_bps=WIDE_BITRATE, select=cfg)
     await until(lambda: r.leg.state == "connected")
     relay.drop = True
@@ -1032,7 +1033,8 @@ async def test_a_widening_waits_for_a_pause(relay: MemoryRelay) -> None:
 
 
 async def test_up_from_tier2_lands_on_the_floor_then_widens(relay: MemoryRelay) -> None:
-    cfg = SelectConfig(settle_ms=0, min_frames=3, tail_lost_bad=3, up_hold_ms=300, wide_hold_ms=300)
+    cfg = SelectConfig(settle_ms=0, min_frames=3, tail_lost_bad=3, up_hold_ms=300, wide_hold_ms=300,
+                       busy_kbps=1.0, wide_busy_ms=0)  # fmt: skip
     r = await rig(relay, opus_wide_bps=WIDE_BITRATE, select=cfg)
     await until(lambda: r.leg.state == "connected")
     relay.drop = True
@@ -1043,7 +1045,10 @@ async def test_up_from_tier2_lands_on_the_floor_then_widens(relay: MemoryRelay) 
     relay.drop = False
     await until(lambda: r.leg.tier == 1)
     assert opus_rate(r.leg) == BITRATE  # back at the floor, as admission reserved
-    await until(lambda: opus_rate(r.leg) == WIDE_BITRATE)  # silent and good: widen after the hold
+    await asyncio.sleep(1.0)  # silent: no proof that the link carries the wide rate (#184)
+    assert opus_rate(r.leg) == BITRATE and not r.leg._selector.wide  # pyright: ignore[reportPrivateUsage]
+    await say(r.leg, speech(0.6), silence(1.0))  # the floor carries speech: widen at the pause
+    await until(lambda: opus_rate(r.leg) == WIDE_BITRATE)
     assert [c["tier"] for c in relay.of_type("tier_change")][:2] == [2, 1]
     await r.close()
 
