@@ -5,6 +5,7 @@ Each recording is VAD-trimmed and sent through every tier the way the edge sends
 - kaynak: uncompressed PCM s16le 24 kHz, Whisper on the clean signal (the baseline);
 - tier 1: Opus 6 kbps contract frames, decoded, then Whisper;
 - tier 2: Mimi 8 codebooks contract frames, decoded, then Whisper;
+- tier 2 wide (row key 4): the same with 16 codebooks, the gateway's wide tier-2 step (#174);
 - tier 3: one utterance AnlamPacket built from the clean transcript (as the phone does), decoded,
   and its text compared with the reference. The once-per-call intro packet is not counted.
 
@@ -51,13 +52,16 @@ TIER_NAMES = {
     1: "Opus 6 kbps",
     2: "Mimi 8 codebook",
     3: "Anlam paketi (yalnız metin + alanlar)",
+    4: "Mimi 16 codebook",
 }
 PHONE_TIER_NAMES = {
     0: "Telefon sesi (G.711, 8 kHz)",
     1: "Opus 6 kbps (telefon sesinden)",
     2: "Mimi 8 codebook (telefon sesinden)",
     3: "Anlam paketi (telefon sesinden yazılan metin)",
+    4: "Mimi 16 codebook (telefon sesinden)",
 }
+WIDE_TIER, WIDE_CODEBOOKS = 4, 16  # row key of tier 2 at 16 codebooks (#174)
 WIRE_CALL_ID = "gw-a-1"  # a typical gateway call id; its length is part of every message
 WIRE_T_MS = 1_764_331_200_000  # a 13-digit epoch ms, the width every real t_send_ms has
 
@@ -157,7 +161,8 @@ class Tiers:
         from kadem.codecs.stt import default_backend
 
         self.whisper = default_backend()
-        self.mimi_enc = load_mimi()
+        # The encoder computes 16 codes per frame; a payload keeps the first 8 or all 16 (#174).
+        self.mimi_enc = load_mimi(num_codebooks=WIDE_CODEBOOKS)
         self.mimi_dec = load_mimi()
 
     def hear(self, audio: np.ndarray, sr: int | None = None) -> tuple[str, list[Any]]:
@@ -176,13 +181,13 @@ class Tiers:
         dec = OpusDecoder()
         return b"".join(dec.decode_frame(f) for f in frames), frames
 
-    def mimi(self, pcm: bytes) -> tuple[bytes, list[bytes]]:
+    def mimi(self, pcm: bytes, codebooks: int = 8) -> tuple[bytes, list[bytes]]:
         from kadem.codecs.neural import PAYLOAD_BYTES_PCM, MimiDecoder, MimiEncoder
 
         for model in (self.mimi_enc, self.mimi_dec):
             model.reset_streaming()  # each clip is its own call
         padded = pcm + bytes((-len(pcm)) % PAYLOAD_BYTES_PCM)
-        frames = MimiEncoder(model=self.mimi_enc).encode_frames(padded)
+        frames = MimiEncoder(model=self.mimi_enc, codebooks=codebooks).encode_frames(padded)
         dec = MimiDecoder(model=self.mimi_dec)
         return b"".join(dec.decode_frame(f) for f in frames), frames
 
@@ -196,7 +201,8 @@ def measure(
     from kadem.edge.meaning import caller_location, utterance_fields
 
     tiers = Tiers()
-    clips: dict[int, list[Clip]] = {t: [] for t in TIER_NAMES}
+    # Table order: source, tier 1, tier 2 at 8 then 16 codebooks, tier 3.
+    clips: dict[int, list[Clip]] = {t: [] for t in (0, 1, 2, WIDE_TIER, 3)}
     for voice, files in voices.items():
         for sid, path in sorted(files.items()):
             ref = sentences[sid]
@@ -216,9 +222,16 @@ def measure(
 
             clean_text, words = tiers.hear(source, source_sr)
             heard = {0: (clean_text, source_bytes, 0, 0)}
-            for tier, codec in ((1, tiers.opus), (2, tiers.mimi)):
+            codecs = (
+                (1, tiers.opus),
+                (2, tiers.mimi),
+                (WIDE_TIER, lambda p: tiers.mimi(p, WIDE_CODEBOOKS)),
+            )
+            for tier, codec in codecs:
                 decoded, frames = codec(pcm)
-                n_bytes, n_wire = sum(len(f) for f in frames), wire_bytes(frames, tier, "audio")
+                wire_tier = 2 if tier == WIDE_TIER else tier
+                n_bytes = sum(len(f) for f in frames)
+                n_wire = wire_bytes(frames, wire_tier, "audio")
                 n_bin = wire_bin_bytes(frames) if telephone else 0
                 heard[tier] = (tiers.hear(to_float(decoded))[0], n_bytes, n_wire, n_bin)
             transcript = Transcript(text=clean_text, words=tuple(words), audio=source)

@@ -288,3 +288,18 @@ def test_markdown_json_and_binary_wire_columns_side_by_side() -> None:
     assert (
         "kademe 1 5 250, kademe 2 1 850, kademe 3 98 bayt (kademe 1'de JSON'dan 3,4 kat az)" in md
     )
+
+
+def test_markdown_shows_tier_2_at_16_codebooks_as_its_own_row() -> None:
+    clips = {
+        0: [clip("a", "s01", "bir iki üç dört", 240000)],
+        1: [clip("a", "s01", "bir iki üç dört", 3750)],
+        2: [clip("a", "s01", "bir iki", 700)],
+        4: [clip("a", "s01", "bir iki üç", 1390)],
+        3: [clip("a", "s01", "bir iki üç dört", 40)],
+    }
+    rows = [tier_row(t, f"kademe {t}", c) for t, c in clips.items()]
+    md = render_markdown(rows, clips, "not")
+    assert "| 2 (16) | kademe 4 | 2 780 |" in md
+    assert md.index("| 2 | kademe 2") < md.index("| 2 (16) |") < md.index("| 3 | kademe 3")
+    assert "- Kademe 2 geniş (Mimi 16): 10 saniyede 2 780 bayt, WER %25,0" in md
