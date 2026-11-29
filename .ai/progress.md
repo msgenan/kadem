@@ -1,12 +1,12 @@
 # Kadem ilerleme (Süreç kartı tutar)
 
 ## Şu an
-- **Saat:** 28 Kas 23:12
-- **Aktif kilometre taşı:** N3 uçtan uca (son 29 Kas 03:00): 24 işin 13'ü kapalı, 11 açık. Sonra N4 prova (09:00): 3 açık.
-- **Durum:** Sahne 1 gerçek iki telefonla çalışıyor (22:39, iki yön 1-2-3-2-1, kopma yok). Kartlar sıfırlandı ve 23:10'da yeniden açıldı (Süreç, lider, yönetici); main 6332f92, etiket snapshot-gateway-2250.
-- **Dağılım (sahip, handoff sırası):** 1) #144 k1 kalite+gecikme, #145 geçişler (ikisi yazarda, Opus); 2) #138 ve #143 birleşti, #137 sırada; 3) #130 (#146), #142, #124 birleşti (sahip onayı), sadeleştirme #149 Opus yazarda (önce sahibe taslak), #80 canlı iki geçit kontrolü için açık; 4) #84 Salih, #17/#18. Salih: #109, #80, #84, #18.
-- **En büyük risk:** N3'e 4 saat kala 11 açık iş; #130 k3 gecikmesi yük altında ~10 sn.
-- **Sıradaki sabit an:** 03:00-07:00 nöbetli uyku; 07:00-09:00 iki prova + yedek video (#19); 09:00 özellik kapanışı, 12:30 kod dondurma, 13:45 sahne kontrolü, 14:00 sunum.
+- **Saat:** 29 Kas 05:20
+- **Aktif kilometre taşı:** N4 prova (09:00): 7 açık, 2 kapalı. N1-N3 kapandı.
+- **Durum:** Tur 2 (04:48-04:54) gerçek iki telefonla kopmasız; k1 relay 23-33 ms, k2 110 ms, inişte tepe 0,35 sn, düşen 0. Sahip: pıt pıt, tekrar, takılma yok; kalan genel netlik, cızırtı, gecikme hissi. Kart sıfırlaması 05:15 (sahip onayı, Süreç kalır); handoff.md güncel.
+- **Sıradaki 2 saat:** yeni lider + yönetici; P0 #187 Mimi 16 sahnede, #188 oynatma tamponu, #189 play_paced, #190 gecikme+cızırtı ölçümü (08:30). 07:00 prova 1 (o anki main).
+- **En büyük risk:** yedek video yok; genel netlik/cızırtı; tur ve sahnede Mac sakin olmalı (en çok 4 aktif kart).
+- **Sıradaki sabit an:** 07:00 prova 1, ~11:00 prova 2, 12:30 kod dondurma, 13:45 sahne kontrolü, 14:00 sunum.
 
 ## Günlük
 - 11:20 Süreç kartı açıldı. Kilometre taşları: M0 2 açık/2 kapalı, M1 4/1, M2 5/0, M3 3/0, M4 2/0, M5 1/0.
@@ -133,3 +133,18 @@
 - 23:30 Lider: #124 sahip onayıyla birleşti; #80 canlı iki geçit kontrolü için açık. #149 açıldı (görüşme ve kapasite görünümü, kontroller ayrı sayfa), Opus yazar, önce sahibe taslak.
 - 23:40 GitHub: Salih #151'i yük üretici açısından onayladı (yorum). Lidere iletildi.
 - 23:50 Lider: #153 birleşti (#150 tek düğmeyle arama + demo hazırlığı, `python -m kadem.gateway.demo`, 127.0.0.1:8700). Testçide #154 (#144 k1 gecikme 444->284 ms) ve #152 (#17 telefon kaydını parçalama). #155 açıldı (ortak: Opus 12/6 kbps, karar tur 1 sonrası sahipte). Gerçek telefon turu 1 #154 birleşince.
+- 23:50 Süreç: N3 17/24 kapalı. #152 birleşti. Açık PR #154, #156, #157.
+- 00:02 Sahip kararları: #155 onaylı (Opus 12/6 kbps + relay latency varsayılanı 20, sözleşme+kod tek PR, Opus yazar). #149 yeniden: ayrı sayfa yok, tek seyirci ekranı, kontroller kapalı kenar panelinde. Paralel Opus: #137 kalan, #130 (#146), #132 (#142). Birleşti: #154 (#144), #152, #157. #156 güncelleniyor, sonra tur 1. #17 tablosu yazar-17b'de.
+- 00:20 Süreç: #156 birleşti (#145, #151 kapandı), #158 birleşti. N4'te yalnız #19 açık. #149 için Higgsfield en çok 32 kredi sahip onaylı.
+- 00:50 Süreç: tur 1 yapıldı; sahip: k1 sesi boğuk (P0). Karar C (opus-wide-kbps 6). Birleşti #159 (ikinci konuşmacı cümleleri), #162 (relay 127.0.0.1, #161). Açık PR #160, #164; #163 yazarda. N3 17/24, N4 yalnız #19.
+- 01:00 GitHub: Salih #169 açtı (merkez varsayılan olarak loopback dinler). Lidere iletildi.
+- 01:05 Lider: #169 (Salih, merkez loopback, #165) ve #160 (#155 Opus geniş hız bayrağı, varsayılan 6) birleşti. Bulgu #137/#168: ses kaybı Mac CPU açlığından (10+ kart, yük 42); kural: tur 2 ve sahnede Mac'te ağır iş yok, en az kart. #170 açıldı (Opus NB kilidi + geniş varsayılan 16, sahip kulak kararı).
+- 01:20 Süreç: birleşti #164 (#17 kayıt bölme), #166 (k3 geçişinde konuşmayı kes, #151), #167 (relay eski kademe sesini düşürür, #163), #168 (#137 duran geçit sayaçları). Açık PR #173 (#172 kıyas araması). Sahip kararı A: 16 NB. Mac yükü 8,8 -> 4,4. N3 hâlâ 17/24 (issue'lar açık).
+- 01:50 Süreç: birleşti #173 (Kadem'siz kıyas araması, #172), #175 (Opus NB kilidi, 16 kbps geniş varsayılan, #170), #178 (geçici kartlar API anahtar dosyasıyla faturalanabilir). Testte #179. Sahip kararı: token tasarrufu için Mimi ikinci koşusu atlandı. N3 17/24, N4 yalnız #19.
+- 02:20 Süreç: birleşti #179 (k1 teşhis + Mimi codebook ölçüm betikleri), #181 (#176 k1 ses hep açık, VAD yalnız k2). Düzeltmede #180 (#174, karar B), #182 (#149). Mac yükü 2,3. N3 17/24.
+- 02:28 Süreç: N3 sayımı 7 açık (P0 #137, #130, #109). Lidere öneri: #109 ve #137 kapat/N4, #130 N4, kes #101, #132 anons kısmı, #18; #17 N4. #19 sahipsiz. Nöbetli uyku hatırlatıldı.
+- 02:35 Lider: kota doldu. #137 kapandı, N3 açıkları N4'e taşındı. #19 deste bitti (kadem-deck/sunum, yedek video yok). Gece birleştirme yetkisi yöneticide. Sabah ilk iş: sunucu relay güncellemesi + tur 2.
+- 04:20 Süreç: 04:01'de #180 (k2 isteğe bağlı 16 Mimi codebook, varsayılan kapalı, #174) ve #182 (#149 tek seyirci ekranı + operatör çekmecesi) birleşti. Yeni #184 (P0, son 08:30) yazarda. Açık PR yalnız taslak #146, #142. N4 7 açık.
+- 04:50 Süreç: birleşti #185 (#184: k1 yalnız taban konuşma taşırken genişler) ve #186 (sahne takviminde son 64 kbps adımı 40 sn). Kuru koşu 2 yazarda. Açık PR yalnız taslak #146, #142.
+- 05:15 Lider: tur 2 (04:48-04:54) kopmasız, k1 relay 23-33 ms, k2 110 ms; Kadem'siz kıyasla k1 aynı (tavan PSTN G.711). Mimi 16'da Salih robot duymadı. Kart sıfırlaması (sahip onayı, Süreç kalır). Plan: P0 #187-#190 09:00'a kadar, P1 #171 #177 #191 11:00, P2 #183 + yedek video.
+- 05:20 Süreç: handoff.md sıfırlama için güncellendi, docs PR açılıyor.
