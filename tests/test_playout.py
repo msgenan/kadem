@@ -200,6 +200,34 @@ def test_audio_backlog_behind_speech_drains_in_tier1_pauses() -> None:
     assert p.skipped_bytes > 0
 
 
+def test_audio_backlog_behind_speech_is_capped() -> None:
+    # #206: at most `MAX_BACKLOG_S` (2.5 s) of backlog; audio past it and the 0.8 s bound goes,
+    # oldest first, as before. Here 5.12 s of tier 2 audio queues behind a 1 s read-out.
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.8, max_s=30.0, comfort_db=None)
+    p.add(tone(1.0, 1000), 0.0, speech=True)
+    for i in range(16):
+        p.add(tone(0.32, 2000 + i), 0.0)
+    assert p.dropped_bytes == 0  # nothing is cut while the read-out is queued
+    for _ in range(50):
+        assert p.pull(0.0)[1] is True
+    p.add(tone(0.32, 2016), 0.0)  # the next frame after the read-out: the bound applies
+    assert p.queued_s == pytest.approx(0.8 + 2.5)
+    assert p.dropped_bytes == round((5.12 + 0.32 - 3.3) * 8000) * 2
+    assert p.pull(0.0) == (tone(0.02, 2006), False)  # frames 0-5 and part of 6 went
+
+
+def test_audio_backlog_under_the_cap_is_not_dropped() -> None:
+    p = Playout(prebuffer_s=0.0, max_audio_s=0.8, max_s=30.0, comfort_db=None)
+    p.add(tone(1.0, 1000), 0.0, speech=True)
+    for _ in range(10):  # 3.2 s behind the read-out: 0.8 + 2.4 s, just under the cap
+        p.add(tone(0.32, 2000), 0.0)
+    for _ in range(50):
+        p.pull(0.0)
+    p.add(tone(0.02, 2000), 0.0)
+    assert p.dropped_bytes == 0
+    assert p.queued_s == pytest.approx(3.22)
+
+
 def test_quiet_audio_is_not_skipped_without_a_backlog() -> None:
     p = Playout(prebuffer_s=0.0, max_audio_s=0.8, comfort_db=None)
     out = run_line(p, 100, lambda _: tone(0.02, 0))

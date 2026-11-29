@@ -15,11 +15,12 @@ Two pure stages per inbound leg; times are seconds on one monotonic clock, passe
   in dBFS (`off` plays digital silence). Decoded audio queued past `max_audio_s` is dropped,
   oldest first, to bound the delay. Queued TTS speech is never cut, and audio that arrives while
   TTS is queued (playing or held) waits behind it whole (#206: a 2-5 s tier 3 read-out would
-  otherwise drop the tier 2 audio of the step back). That backlog raises the bound, so it is not
-  dropped when the read-out ends, and drains in the far side's pauses: while it lasts, quiet 20 ms
-  frames (rms under `quiet_db`) after the first `QUIET_KEEP` of a pause are skipped. Tier 1 sends
-  frames through pauses too, so the queue alone would never run dry. The whole queue is bounded by
-  `max_s`. Turn-taking (#201): `pull(hold_speech=True)` (the near
+  otherwise drop the tier 2 audio of the step back). That backlog, at most `max_backlog_s`, raises
+  the bound, so it is not dropped when the read-out ends (audio past it is, oldest first), and
+  drains in the far side's pauses: while it lasts, quiet 20 ms frames (rms under `quiet_db`) after
+  the first `QUIET_KEEP` of a pause are skipped. Tier 1 sends frames through pauses too, so the
+  queue alone would never run dry; on a line too noisy for the skip, the cap bounds the delay.
+  The whole queue is bounded by `max_s`. Turn-taking (#201): `pull(hold_speech=True)` (the near
   side is speaking) does not start queued TTS speech; audio before it plays up to its first sample,
   then comfort noise, until the hold ends or the speech has waited `max_hold_s`. Speech already
   playing is never paused.
@@ -45,6 +46,7 @@ MAX_S = 30.0  # bound for queued TTS speech
 MAX_HOLD_S = 8.0  # TTS waits at most this long for the near side to stop speaking (#201)
 QUIET_DB = -45.0  # a 20 ms frame of decoded audio under this rms (dBFS) is a pause (#206)
 QUIET_KEEP = 5  # the first frames of a pause are kept, so words do not run together (#206)
+MAX_BACKLOG_S = 2.5  # audio behind TTS kept past `max_audio_s` at most; the rest is dropped (#206)
 COMFORT_DB = -70.0  # rms of the comfort noise in dBFS; None plays digital silence (#195: was -62)
 COMFORT_POLE = 0.75  # one-pole low-pass on the comfort noise: 2-4 kHz about 9 dB under 0-1 kHz
 COMFORT_ENV = "KADEM_COMFORT_DB"
@@ -153,11 +155,13 @@ class Playout:
         seed: int | None = None,
         max_hold_s: float = MAX_HOLD_S,
         quiet_db: float = QUIET_DB,
+        max_backlog_s: float = MAX_BACKLOG_S,
     ) -> None:
         self.prebuffer_s = prebuffer_s
         self.max_audio_s = max_audio_s
         self.max_s = max_s
         self.max_hold_s = max_hold_s
+        self.max_backlog_s = max_backlog_s
         self._quiet = 10 ** (quiet_db / 20) * 32768
         self._quiet_run = 0  # quiet frames in a row at the end of the queued audio
         self._held_since: float | None = None  # when TTS speech at the head started waiting
@@ -198,7 +202,8 @@ class Playout:
             self._audio_bytes += len(pcm)
             bound = round(self.max_audio_s * SAMPLE_RATE) * 2
             if self._bytes > self._audio_bytes:  # TTS is queued: the audio waits behind it whole,
-                self._backlog = max(self._backlog, self._bytes - bound)  # as late as the queue
+                cap = round(self.max_backlog_s * SAMPLE_RATE) * 2  # (up to `max_backlog_s`)
+                self._backlog = min(max(self._backlog, self._bytes - bound), cap)
             elif (excess := self._audio_bytes - bound - self._backlog) > 0:
                 self._take(excess)  # no TTS is queued, so this is the oldest audio
                 self.dropped_bytes += excess
