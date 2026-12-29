@@ -1,7 +1,7 @@
 # Windows notları
 
 RTX dizüstünde denendi ([#35](https://github.com/msgenan/kadem/issues/35)). Kurulum komutları
-[README](../README.md#çalıştırma)'de.
+[README](../README.md#run-it)'de.
 
 - `--extra cuda` tek başına yetmez, `--extra models` de gerekir: faster-whisper cuBLAS/cuDNN'i torch'un
   `torch/lib` klasöründen alır ve torch yoksa açık bir hata verir.
