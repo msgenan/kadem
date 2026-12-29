@@ -27,3 +27,8 @@ and saved as JPEG. They are generated illustrations, not photographs, and show n
 | `media/g3-skyline.jpg` | crop of a G-series image (city skyline strip) |
 | `media/g5-wave.jpg` | crop of G5-a (seismograph wave) |
 | `media/g6-a.jpg` | G6-a (derived from G1-a) |
+
+## Reuse outside the deck
+
+`docs/assets/hero.jpg` and `docs/assets/hero-phone.jpg` (README) are built from `media/g1-a.jpg` and set in Spectral and
+IBM Plex. The README diagrams `docs/assets/*.svg` carry their text as outlines of the same fonts; no font file is embedded.
