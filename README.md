@@ -21,7 +21,7 @@ gitmez.
 - **64 kbps'ten 0,12 kbps'e.** Telefon sesi 64 kbps, en dar kademedeki anlam paketi 0,12 kbps ölçüldü; o kademede ses
   değil, konuşmanın yazısı gider ve karşıda okunur.
 
-[Canlı sunum](https://msgenan.github.io/kadem/presentation/) · [Ölçümler](#ölçümler) · [Çalıştırma](#çalıştırma) ·
+[Sunum](docs/presentation/sunum.pdf) · [Ölçümler](#ölçümler) · [Çalıştırma](#çalıştırma) ·
 [Soru-cevap](docs/qa.md)
 
 > **In English.** Kadem keeps an ordinary phone call alive when the link between two phones narrows. It measures the
@@ -166,10 +166,9 @@ paylaşılır.
 
 ## Sunum ve belgeler
 
-IZUVERSE sunumu (16 slayt) tarayıcıda canlı deste: **<https://msgenan.github.io/kadem/presentation/>**. PDF sürümü
-[docs/presentation/sunum.pdf](docs/presentation/sunum.pdf). Yerelde
-[docs/presentation/index.html](docs/presentation/index.html) dosyasını açın; ok tuşlarıyla ilerler, `K` konuşmacı
-görünümü, `?static` tüm slaytlar.
+IZUVERSE sunumu (16 slayt): [docs/presentation/sunum.pdf](docs/presentation/sunum.pdf). Animasyonlu sürüm için repoyu
+indirip [docs/presentation/index.html](docs/presentation/index.html) dosyasını açın; ok tuşlarıyla ilerler, `K`
+konuşmacı görünümü, `?static` tüm slaytlar.
 
 KVKK, baz istasyonu entegrasyonu, gecikme ve sınırlar: [docs/qa.md](docs/qa.md).
 
